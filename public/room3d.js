@@ -87,7 +87,12 @@ function initialise() {
   const leftWall=wallBetween([-2.25,2.4],[-2.25,-2.05],2.65);
   const rightWall=wallBetween([2.25,-2.05],[2.25,2.4],2.65);
   const frontWall=new THREE.Group();room.add(frontWall);
-  box(2.9,2.65,.12,-.8,1.325,2.4,wall,frontWall);box(.6,2.65,.12,1.95,1.325,2.4,wall,frontWall);
+  // Keep the guest-couch backdrop visible from inside. Its exterior face is
+  // culled so it does not block the outside dollhouse camera.
+  const guestWall=new THREE.Mesh(new THREE.PlaneGeometry(2.9,2.65),wall);
+  guestWall.position.set(-.8,1.325,2.4);guestWall.rotation.y=Math.PI;guestWall.receiveShadow=true;room.add(guestWall);
+  box(2.9,.13,.045,-.8,.09,2.35,trim);
+  box(.6,2.65,.12,1.95,1.325,2.4,wall,frontWall);
   box(1,.46,.12,1.15,2.42,2.4,wall,frontWall);
   const door=box(.9,2.12,.06,1.15,1.06,2.35,trim,frontWall);
   for(const yy of [.62,1.57]) box(.66,.65,.025,1.15,yy,2.30,mat('doorInset','#d9d4c8'),frontWall);
@@ -112,8 +117,10 @@ function initialise() {
   for(let i=0;i<24;i++)box(.022,.44,.03,-.79+i*.068,.32,-2.397,mat('radiatorLines','#b4b5ac'));
   cyl(.035,.035,.15,.92,.3,-2.45,metal);
   // A decorative round object on the sill, as in the photos.
-  sphere(.15,-.6,.83,-2.48,mat('sillOrb','#795345',{roughness:.5}));
-  for(const x of [-2.18,2.18]) {box(.045,.13,4.35,x,.09,.16,trim);box(.09,.09,4.35,x,2.57,.16,trim);}
+  sphere(.15,0,.83,-2.48,mat('sillOrb','#795345',{roughness:.5}));
+  for(const x of [-2.18,2.18])box(.045,.13,4.35,x,.09,.16,trim);
+  box(.09,.09,4.35,-2.18,2.57,.16,trim);
+  const rightTopTrim=box(.09,.09,4.35,2.18,2.57,.16,trim);
   // Sofa along the right wall, rotated as a complete object.
   const sofa=placeRoomObject(new THREE.Group(),'workingCouch');room.add(sofa);
   for(const x of [-.9,.9])for(const z of [-.28,.28])cyl(.045,.04,.16,x,.08,z,black,sofa);
@@ -127,8 +134,8 @@ function initialise() {
   box(.6,.04,.64,-.25,.65,-.08,mat('throw','#c9c6bc'),sofa);
   for(let i=0;i<5;i++)box(.012,.006,.64,-.5+i*.11,.675,-.08,mat('throwStripe','#a9aaa5'),sofa);
   const guestSofa=placeRoomObject(sofa.clone(true),'guestCouch');guestSofa.scale.x=.8;room.add(guestSofa);
-  box(1.85,.56,.11,-.35,.49,2.29,trim);
-  for(let i=0;i<25;i++)box(.018,.47,.018,-1.2+i*.071,.49,2.225,mat('radiatorLines','#b4b5ac'));
+  box(1.85,.72,.11,-.1,.79,2.29,trim);
+  for(let i=0;i<25;i++)box(.018,.63,.018,-.95+i*.071,.79,2.225,mat('radiatorLines','#b4b5ac'));
   // Curved floor lamp behind the sofa's bay end.
   cyl(.23,.25,.045,1.77,.035,-1.55,black);
   const curve=new THREE.CatmullRomCurve3([new THREE.Vector3(1.77,.08,-1.55),new THREE.Vector3(1.78,1.65,-1.55),new THREE.Vector3(1.55,2.1,-1.5),new THREE.Vector3(1.03,2.18,-1.42),new THREE.Vector3(.84,2.06,-1.35)]);
@@ -243,7 +250,7 @@ function initialise() {
     }
   }
   function mode(value) {
-    state.mode=value;orbit.enabled=value==='overview';frontWall.visible=value==='inside';rightWall.visible=value==='inside';
+    state.mode=value;orbit.enabled=value==='overview';frontWall.visible=value==='inside';rightWall.visible=value==='inside';rightTopTrim.visible=rightWall.visible;
     if(value==='overview'){camera.position.set(6.7,5.9,7.6);camera.fov=43;orbit.target.set(0,.85,-.15);orbit.update();}
     else {camera.position.set(.45,1.32,1.85);camera.fov=72;camera.lookAt(-.15,1.15,-1.5);}
     camera.updateProjectionMatrix();

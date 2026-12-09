@@ -8,9 +8,9 @@ export const ROOM_LAYOUT = Object.freeze({
   guestCouch: anchor([-.1, 0, 1.91]),
   guestDesk: anchor([-.25, 0, 1.04]),
   solderingDesk: anchor([-1.8, 0, .25], Math.PI / 2),
-  printerReturn: anchor([-1.64, 0, -.92], Math.PI / 2),
+  printerReturn: anchor([-1.64, 0, -.92]),
   gamingChair: anchor([-.95, 0, .25], -Math.PI / 2),
-  toolRacks: anchor([-2.17, 0, .99], Math.PI / 2),
+  toolRacks: anchor([-1.79, 0, 1.14], Math.PI),
   printerWardrobe: anchor([-1.79, 0, 1.69], Math.PI / 2),
 });
 export function placeRoomObject(object, name) {

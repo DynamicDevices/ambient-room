@@ -20,6 +20,14 @@ test('named layout anchors are immutable, finite and inside the approximate foot
   assert.ok(Math.abs(ROOM_LAYOUT.guestDesk.position[2]-ROOM_LAYOUT.guestCouch.position[2])<1);
 });
 
+test('return shelving crosses the main bench and tool racks sit on the wardrobe side', () => {
+  const {solderingDesk,printerReturn,toolRacks,printerWardrobe}=ROOM_LAYOUT;
+  assert.ok(Math.abs(Math.cos(solderingDesk.rotationY-printerReturn.rotationY))<1e-10);
+  assert.equal(toolRacks.rotationY,Math.PI);
+  assert.equal(toolRacks.position[0],printerWardrobe.position[0]);
+  assert.ok(toolRacks.position[2]<printerWardrobe.position[2]);
+});
+
 test('workshop produces separate printer, wardrobe and tool assemblies without WebGL', () => {
   const room=new THREE.Group(),materials={};
   const mat=(name,color,options={})=>materials[name]??=new THREE.MeshStandardMaterial({color,...options});
