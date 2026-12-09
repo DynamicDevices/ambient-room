@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Alex J Lennon. Assisted-by: Briar.
+[Unit]
+Description=Ambient Room default-deny guest firewall
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f /etc/ambient-room/firewall.nft
+RemainAfterExit=yes
+# No ExecStop: stopping the service must not remove the firewall.
+
+[Install]
+WantedBy=sysinit.target

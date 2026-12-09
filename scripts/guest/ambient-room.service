@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Alex J Lennon. Assisted-by: Briar.
+# h/t Hans Scharler — inspired by https://cheerlights.com/live/
+[Unit]
+Description=Ambient Room unlisted YouTube trial
+After=network-online.target
+Wants=network-online.target
+Requires=ambient-room-firewall.service
+After=ambient-room-firewall.service
+ConditionPathExists=/etc/ambient-room/stream-key.cred
+
+[Service]
+Type=exec
+User=ambient
+Group=ambient
+Environment=STOP_AT=2026-12-10T01:39:00Z
+LoadCredentialEncrypted=stream-key:/etc/ambient-room/stream-key.cred
+ExecStart=/usr/bin/python3 /opt/ambient-room/stream-room.py --media /opt/ambient-room/room.mp4
+Restart=no
+RuntimeMaxSec=23h
+TimeoutStopSec=15s
+KillMode=control-group
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+LimitCORE=0
+TasksMax=32
+MemoryMax=512M
+CPUQuota=100%
+# Outer unprivileged LXC supplies namespace isolation. Do not enable nesting to
+# accommodate systemd options needing mount/network namespaces inside the guest.
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+StandardOutput=journal
+StandardError=null

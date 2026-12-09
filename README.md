@@ -2,7 +2,7 @@
 
 An original pixel-art workshop rendered live on the server as H.264 video, plus a photo-referenced interactive 3D room. Change the fairy lights, switch the weather, wake the cat, or explore the 3D model.
 
-This is a **local-only prototype**: no public broadcast, cloud account, chat integration, Home Assistant or CheerLights connection. The 2D video is silent; the 3D page has an optional original browser-synthesised soundtrack. Briar helped build this.
+The web services are **loopback-only prototypes**. A separate lightweight-container sender has been used for an unlisted YouTube 360° trial with original music. Home Assistant state discovery has been tested read-only, but the room does not yet follow physical devices. There is no viewer-to-home control, chat integration or CheerLights connection. Briar helped build this.
 
 ## Run
 
@@ -18,6 +18,8 @@ Open <http://127.0.0.1:8787>. Allow about five seconds for video startup. Contro
 
 If the feed fails, open the mechanics section and choose **Reload video**. If the encoder has stopped, inspect the server terminal and restart the server. An occupied port or unavailable FFmpeg is an error, not a working stream.
 
+To include the original 72 BPM composition in the 2D video itself, start with `STREAM_AUDIO=1 npm start`. The server synthesises a repeating PCM soundtrack from the same score as the interactive page and encodes it as 128 kbps AAC alongside H.264. No microphone, external recordings or music service is used. It stays silent by default. The soundtrack file is private temporary output and is removed with the video segments on normal shutdown. This is audio preparation for broadcasting, not a YouTube connection.
+
 ## Interactive 3D experiment
 
 Open <http://127.0.0.1:8787/explore/> for a photo-referenced 3D interpretation of Alex's room: bay window and vertical blinds, radiator, sofa, curved lamp, work desk, office chair, equipment shelves and white table. Geometry and hidden surfaces are approximate, not a photogrammetry scan. Reference photos and their metadata are kept outside the repository and are not served. Screens use invented graphics, not the photographed contents.
@@ -28,11 +30,37 @@ Drag/scroll to orbit and zoom the dollhouse view, or select **Look around** for 
 
 The build bundles pinned three.js and OrbitControls locally using esbuild; no CDN is contacted. Three.js is MIT-licensed; see the served third-party notices. WebGL support is required. The source, model and procedural composition are GPL-3.0-or-later, with the same P0 h/t to Hans.
 
-## 2D video mechanics
+## Local spherical-video trial
+
+There is now a separate local 360-degree video player at <http://127.0.0.1:8788/> when started below. Choose **Enter the room · play music**, then drag or use the directional buttons/arrow keys. The video contains our original composition, not a third-party recording. Hans's credit remains visible in the player.
+
+The capture renders six cube-camera views of the actual Three.js scene and maps them to a complete longitude/latitude frame, including a ceiling and floor. This trial encodes a **static** spherical room as 2560×1440 H.264 at 20 fps with 48 kHz AAC audio. It is not live room-state animation, Home Assistant integration or a YouTube broadcast. The MP4 has equirectangular pixels but no automatic spherical-player metadata; the local player explicitly maps it onto a sphere. YouTube live requires its separate 360 setting and real playback validation.
+
+With the original service running on port 8787, and within your approved development window:
+
+```sh
+npm run render:panorama
+npm run encode:trial
+STOP_AT='your-approved-future-ISO-timestamp' npm run trial
+```
+
+Replace the placeholder with your actual deadline. The renderer uses a fresh, credential-free headless Chrome profile with its default sandbox retained. Generated files stay in ignored `artifacts/`. Encoding refuses to overwrite an existing trial; choose deliberate artifact retention/removal before re-encoding. Stop the viewer with Ctrl+C; it also stops at `STOP_AT`. The original room service stays separate.
+
+## 2D encoder details
 
 `scene.mjs` draws a deterministic 640×360 scene with `@napi-rs/canvas` at 20 fps. `server.mjs` pipes RGBA frames into FFmpeg, which upscales with nearest-neighbour filtering to 1280×720 and software-encodes H.264. One-second HLS segments live in a temporary directory, with a rolling playlist; temporary output is removed on normal shutdown. An abrupt crash can leave that named temporary directory behind. The browser uses locally served hls.js (or native HLS) to play the video. No CDN requests or third-party media are needed.
 
-The 1 Mbps target is not a guaranteed measured bitrate. `/api/state` reports recent encoded segment bitrate, generated frame rate and skipped ticks. Audio, platform ingestion and public distribution are not implemented. HLS demonstrates server-side video generation; a YouTube/Twitch publisher would use a separate RTMP/RTMPS output. The public platforms would handle viewer fan-out, not this development HTTP server.
+The 1 Mbps video target is not a guaranteed measured bitrate; optional audio adds a 128 kbps encoding target plus container overhead. `/api/state` reports recent encoded segment bitrate, generated frame rate and skipped ticks. HLS demonstrates server-side video/audio generation. The separate RTMPS sender below handles platform ingestion; YouTube handles viewer fan-out, not this development HTTP server.
+
+## Lightweight YouTube trial
+
+`scripts/guest/stream-room.py` paces and repeats pre-encoded H.264/AAC packets to YouTube over verified RTMPS. The guest needs Python/PyAV, FFmpeg for diagnostics, CA certificates and nftables—not Chrome, a GPU or a full desktop. This is a static spherical video loop, not a live Home Assistant digital twin.
+
+The guest templates are examples, not an unattended installer: select the approved network/resolvers, dedicated non-root user, media location, encrypted credential delivery and independent stop deadlines before use. Their fixed trial dates deliberately do not renew themselves. Do not copy a privileged vault token into a guest or put a stream key in a URL argument, log or source file. Host-key systemd credential encryption on an unencrypted disk does not protect against guest-root or full-disk compromise.
+
+See the project-local [streaming guide](.agents/skills/ambient-rooms/references/lightweight-youtube-streaming.md), [audio and live-validation lessons](.agents/skills/ambient-rooms/references/audio-and-live-validation.md), and [read-only digital-twin design](.agents/skills/ambient-rooms/references/digital-twin-state.md). The trial demonstrated actual YouTube playback, listener-confirmed audio and drag-to-look-around. A low-bitrate warning on the highly compressible static picture remains unresolved. Personal reference photos, stream credentials and private deployment records are not included.
+
+For an optional original synth-metal experiment, `node scripts/encode-metal-trial.mjs` preserves the video and generates new music in ignored `artifacts/`. Preview before broadcasting: the initial double-kick version was much more intense than the desired ambient mood. The gentle score remains the default.
 
 ## Licence and credits
 

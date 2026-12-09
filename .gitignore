@@ -4,3 +4,9 @@ node_modules/
 artifacts/
 public/room3d.bundle.js
 public/room3d.bundle.js.LEGAL.txt
+# Private, deployment-specific template attestation; retain locally, not in source releases.
+scripts/verify-home-template.sh
+*.cred
+.env.*
+__pycache__/
+*.pyc

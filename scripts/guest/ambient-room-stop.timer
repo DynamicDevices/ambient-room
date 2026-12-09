@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Alex J Lennon. Assisted-by: Briar.
+[Unit]
+Description=Ambient Room encoder trial deadline
+[Timer]
+OnCalendar=2026-12-10 01:39:00 UTC
+Unit=ambient-room-stop.service
+Persistent=yes

@@ -1,0 +1,7 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later; Assisted-by: Briar -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ambient · 360° trial</title><link rel="stylesheet" href="/trial.css"><script type="module" src="/trial.js"></script></head>
+<body><header><span>DD / AMBIENT</span><strong>Inside the room</strong><span>LOCAL 360° TRIAL</span></header>
+<main><canvas id="sphere" tabindex="0" aria-label="360-degree room video. Drag to look around or use arrow keys."></canvas><div class="panel"><p id="status" role="status">Preparing the spherical player…</p><button id="play" type="button">Enter the room · play music ♫</button><button id="mute" type="button" aria-pressed="false" hidden>Mute</button><div class="turn"><button id="left" aria-label="Look left">←</button><button id="up" aria-label="Look up">↑</button><button id="down" aria-label="Look down">↓</button><button id="right" aria-label="Look right">→</button></div><p class="hint">Drag to look around · arrow keys to turn</p></div></main>
+<video id="video" src="/trial.mp4" loop muted playsinline preload="auto" hidden></video>
+<footer><span>A static spherical-room video with original 72 BPM music. Not a YouTube broadcast.</span><span>h/t <a href="https://cheerlights.com/live/" target="_blank" rel="noopener noreferrer">Hans Scharler — CheerLights Live / Dial-Up Dusk</a></span><span>GPL-3.0-or-later · Assisted-by: Briar · <a href="/THIRD_PARTY_NOTICES.txt">Third-party notices</a></span></footer></body></html>

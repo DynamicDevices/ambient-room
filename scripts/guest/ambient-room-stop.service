@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Alex J Lennon. Assisted-by: Briar.
+[Unit]
+Description=Stop the finite Ambient Room encoder trial
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl stop ambient-room.service

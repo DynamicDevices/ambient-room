@@ -8,7 +8,7 @@ description: Create interactive ambient pixel-art rooms and local server-rendere
 SPDX-License-Identifier: GPL-3.0-or-later
 Copyright (C) 2026 Alex J Lennon. Assisted-by: Briar.
 
-Use this skill when asked to create or adapt an ambient room, a quiet interactive scene, or an ambient live-video prototype. It is an optional project-local skill, not an always-loaded core component. It does not authorise purchases, publication, global installation, public broadcasting, access to a user's photographs or security changes. Follow the active host's authority, privacy, review and delivery controls.
+Use this skill when asked to create or adapt an ambient room, a quiet interactive scene, an ambient live-video prototype or a room-state digital twin. It is an optional project-local skill, not an always-loaded core component. It does not authorise purchases, publication, global installation, public broadcasting, access to a user's photographs or security changes. Follow the active host's authority, privacy, review and delivery controls.
 
 ## P0 — Carry the h/t forward
 
@@ -56,5 +56,21 @@ Use project-pinned dependencies and a lockfile. Serve player dependencies locall
 Self-tests and static skill scans do not replace required review or CI. Distinguish local acceptance, source publication and public broadcast. Do not claim a queued browser tab is open or that a public repo contains source that remains local.
 
 ## 5. Hand over clearly
+
+For a lightweight container streaming a pre-rendered room to YouTube, use
+[lightweight YouTube streaming](references/lightweight-youtube-streaming.md).
+It lists runtime dependencies, offline provisioning, credential boundaries and
+the checks needed before claiming a live broadcast. Load it only for that phase;
+this skill does not contain credentials or grant infrastructure access.
+
+For changes to music or an active YouTube feed, read
+[audio and live validation](references/audio-and-live-validation.md). Start with
+a short local preview and explicit listener acceptance; do not treat successful
+encoding as proof that the music suits the room or can be heard by viewers.
+
+For a room that follows real devices, read
+[digital-twin state](references/digital-twin-state.md). Begin with one read-only
+Home Assistant entity and an on/off lamp layer. Do not equate an Alexa command,
+scene activation timestamp or unavailable device with the lamp's actual state.
 
 Give the working local URL or artifact, controls to try, important limitations and stop instructions. Keep evidence in the project's existing record. State what was actually tested and what remains unpublished or untested. Do not start background monitoring or spend money without the user's specific request and the host's required authority.

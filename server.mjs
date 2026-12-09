@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Alex J Lennon. Assisted-by: Briar.
 import http from 'node:http';
-import { readFile, readdir, stat, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, writeFile, readdir, stat, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { makeScene, initialState, updateState } from './scene.mjs';
+import { renderSoundtrackWav } from './soundtrack.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 8787);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('PORT must be 1024–65535');
 const work = await mkdtemp(join(tmpdir(), 'ambient-room-'));
+const streamAudio = process.env.STREAM_AUDIO === '1';
+const soundtrack = join(work, 'soundtrack.wav');
+if (streamAudio) await writeFile(soundtrack, renderSoundtrackWav(), { mode: 0o600 });
 const fps = 20;
 const started = performance.now();
 const elapsed = () => (performance.now() - started) / 1000;
@@ -22,7 +26,8 @@ let frames = 0, skipped = 0, encodeReady = false, encoderFailure = '', stderr = 
 const ffmpeg = spawn(process.env.FFMPEG || 'ffmpeg', [
   '-hide_banner', '-loglevel', 'warning', '-f', 'rawvideo', '-pixel_format', 'rgba',
   '-video_size', '640x360', '-framerate', String(fps), '-i', 'pipe:0',
-  '-an', '-vf', 'scale=1280:720:flags=neighbor', '-c:v', 'libx264', '-preset', 'veryfast',
+  ...(streamAudio ? ['-stream_loop', '-1', '-i', soundtrack, '-map', '0:v:0', '-map', '1:a:0', '-c:a', 'aac', '-b:a', '128k'] : ['-an']),
+  '-vf', 'scale=1280:720:flags=neighbor', '-c:v', 'libx264', '-preset', 'veryfast',
   '-tune', 'zerolatency', '-threads', '2', '-pix_fmt', 'yuv420p',
   '-b:v', '1000k', '-maxrate', '1200k', '-bufsize', '2000k',
   '-g', String(fps), '-keyint_min', String(fps), '-sc_threshold', '0',

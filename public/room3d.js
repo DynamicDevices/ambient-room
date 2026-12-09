@@ -4,10 +4,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeSoundtrack } from './room-audio.js';
+import { makePanorama } from './room-panorama.js';
 
 const canvas = document.querySelector('#room');
 const wrap = document.querySelector('#canvas-wrap');
 const failure = document.querySelector('#failure');
+const captureMode = new URLSearchParams(location.search).get('capture') === 'panorama';
 let renderer;
 try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false }); }
 catch { failure.hidden = false; failure.textContent = 'This browser could not start WebGL. Try Chrome with hardware acceleration enabled. The original 2D stream is still available from the link above.'; document.querySelector('#scene-status').textContent = '3D unavailable'; }
@@ -244,7 +246,23 @@ function initialise() {
   };
   document.querySelector('#volume').oninput=event=>soundtrack.setVolume(Number(event.target.value)/100);
   function resize(){const {width,height}=wrap.getBoundingClientRect();renderer.setSize(width,height,false);camera.aspect=width/height;camera.updateProjectionMatrix();}
-  const resizeObserver=new ResizeObserver(resize);resizeObserver.observe(wrap);resize();atmosphere();mode('overview');
+  const resizeObserver=new ResizeObserver(resize);
+  atmosphere();mode(captureMode?'inside':'overview');
+  if(captureMode){
+    // Close the dollhouse ceiling for a complete interior sphere. Never expose
+    // photographs or a real household screen through the capture path.
+    const ceilingMaterial=wall.clone();ceilingMaterial.side=THREE.DoubleSide;
+    const ceiling=new THREE.Mesh(floor.geometry.clone(),ceilingMaterial);
+    ceiling.rotation.x=-Math.PI/2;ceiling.position.y=2.65;room.add(ceiling);
+    document.body.classList.add('panorama-capture');
+    const panorama=makePanorama(renderer,scene);
+    panorama.render();
+    document.documentElement.dataset.panorama='ready';
+    document.title='Ambient Room · 360-degree frame ready';
+    window.addEventListener('pagehide',()=>{panorama.dispose();ceiling.geometry.dispose();ceilingMaterial.dispose();renderer.dispose();},{once:true});
+    return;
+  }
+  resizeObserver.observe(wrap);resize();
   let last=performance.now(),frameCount=0,animation;
   function frame(now){animation=requestAnimationFrame(frame);if(document.hidden)return;if(orbit.enabled)orbit.update();renderer.render(scene,camera);frameCount++;if(now-last>2000){document.querySelector('#frame-rate').textContent=`${Math.round(frameCount*1000/(now-last))} FPS · LOCAL WEBGL`;last=now;frameCount=0;}}
   animation=requestAnimationFrame(frame);
