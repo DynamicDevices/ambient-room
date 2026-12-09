@@ -118,7 +118,8 @@ function initialise() {
   cyl(.035,.035,.15,.92,.3,-2.45,metal);
   // A decorative round object on the sill, as in the photos.
   sphere(.15,0,.83,-2.48,mat('sillOrb','#795345',{roughness:.5}));
-  for(const x of [-2.18,2.18])box(.045,.13,4.35,x,.09,.16,trim);
+  box(.045,.13,4.35,-2.18,.09,.16,trim);
+  const rightSkirting=box(.045,.13,4.35,2.18,.09,.16,trim);
   box(.09,.09,4.35,-2.18,2.57,.16,trim);
   const rightTopTrim=box(.09,.09,4.35,2.18,2.57,.16,trim);
   // Sofa along the right wall, rotated as a complete object.
@@ -250,7 +251,7 @@ function initialise() {
     }
   }
   function mode(value) {
-    state.mode=value;orbit.enabled=value==='overview';frontWall.visible=value==='inside';rightWall.visible=value==='inside';rightTopTrim.visible=rightWall.visible;
+    state.mode=value;orbit.enabled=value==='overview';frontWall.visible=value==='inside';rightWall.visible=value==='inside';rightTopTrim.visible=rightWall.visible;rightSkirting.visible=rightWall.visible;
     if(value==='overview'){camera.position.set(6.7,5.9,7.6);camera.fov=43;orbit.target.set(0,.85,-.15);orbit.update();}
     else {camera.position.set(.45,1.32,1.85);camera.fov=72;camera.lookAt(-.15,1.15,-1.5);}
     camera.updateProjectionMatrix();

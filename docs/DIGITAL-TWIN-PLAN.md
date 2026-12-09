@@ -124,8 +124,9 @@ running service is not audience acceptance. Do not silently change bitrate.
 - Automated state/layout/geometry tests and the existing video integration test
   pass. These do not replace visual acceptance against the private references.
 - Full and reduced-quality isolated Brave captures timed out; no unsafe WebGL
-  flag or browser security relaxation was added. Interactive visual acceptance
-  is outstanding. Reduced capture mode is a development aid, not stream quality.
+  flag or browser security relaxation was added. Alex accepted the local preview
+  after screenshot-driven corrections. Reduced capture mode is a development
+  aid, not validation of a newly encoded 360-degree video or stream quality.
 - The active container, MQTT configuration and YouTube feed are unchanged.
 
 ## Optional ideas, not extra committed requirements

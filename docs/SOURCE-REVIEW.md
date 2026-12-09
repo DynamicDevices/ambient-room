@@ -53,4 +53,35 @@ Remaining: YouTube low-bitrate warning; approximate room accuracy; live HA
 subscription/render layers; broader compatibility, adversarial and production
 qualification. No new cloud service, household actuation or runtime policy change.
 
+## Configurable-room update — 9 December 2026
+
+Reviewer: Briar, local self-review; not an independent or Preloop review.
+Publication requires the update's separately signed review exception. Base:
+a0c48693f54a2fd6bbf807f94d1bf103e3d3523b. Scope covers every subsequent local
+development commit, final skirting fix, preview state, room/workshop placement,
+planning documents, reduced capture mode and standalone lamp-state validator/
+Python tests. Exact final head/tree and scan receipts are retained privately.
+
+Findings addressed: separate working/guest furniture; move the laptop onto its
+wooden working desk; correct return-shelf orientation and wardrobe-side racks;
+retain the guest-wall/radiator backdrop; centre the sill ornament; hide floating
+upper trim/skirting with the cutaway wall. Monitor toggles are independent.
+Preview values are allowlisted, not arbitrary URLs/HTML/commands. Lamp-state
+tests cover stale/future/duplicate/out-of-order inputs, reconnect and clock jumps.
+
+Fourteen npm tests and five Python tests pass, including real H.264/AAC service
+encoding and local request boundaries. Hans credit/GPLv3+ are retained. The final
+candidate/history are secret-scanned before push. Photos, credentials and private
+deployment bindings are excluded. Screens remain invented, not desktop captures.
+
+Alex accepted the local preview after screenshot-driven corrections. Automated
+full/reduced Brave captures timed out; no unsafe WebGL flag or browser-control
+bypass was added. This is not validation of a new encoded 360 broadcast. The live
+stream and HA/MQTT configuration are unchanged. Printer animation, display
+content selection, weather/heating/Panda and real MQTT state remain future work;
+the lamp-state helper is not a connected client.
+
+Repository readback: main is unprotected; ruleset list is empty. No policy change,
+fabricated review/check or remote CI claim is part of this source-only update.
+
 Assisted-by: Briar
