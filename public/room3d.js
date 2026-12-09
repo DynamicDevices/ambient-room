@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeSoundtrack } from './room-audio.js';
 import { makePanorama } from './room-panorama.js';
+import { createPreviewState, setPreviewValue } from './room-state.js';
 
 const canvas = document.querySelector('#room');
 const wrap = document.querySelector('#canvas-wrap');
@@ -187,7 +188,15 @@ function initialise() {
   // Small side table and a second warm lamp.
   box(.43,.035,.43,1.78,.53,1.7,wood);for(const x of [1.61,1.95])for(const z of [1.53,1.87])box(.025,.51,.025,x,.255,z,wood);
   sphere(.11,1.78,.67,1.7,mat('tableLampBase','#525e54'));
-  cyl(.12,.17,.21,1.78,.89,1.7,mat('smallShade','#e1cfaa',{emissive:'#ffd99f',emissiveIntensity:.25}));
+  const smallShade=cyl(.12,.17,.21,1.78,.89,1.7,mat('smallShade','#e1cfaa',{emissive:'#ffd99f',emissiveIntensity:.25}));
+  const smallLight=new THREE.PointLight('#ffd99f',4,3,2);smallLight.position.set(1.78,.87,1.7);room.add(smallLight);
+  // Main pendant: an independent light, not a change to daylight/ambient fill.
+  cyl(.19,.19,.018,0,2.63,0,trim);
+  rod([0,2.63,0],[0,2.43,0],.009,trim);
+  cyl(.19,.19,.22,0,2.34,0,mat('ceilingShade','#454953'));
+  const ceilingBulb=mat('ceilingBulb','#fff1d4',{emissive:'#fff1d4',emissiveIntensity:1});
+  cyl(.17,.17,.012,0,2.225,0,ceilingBulb);
+  const ceilingLight=new THREE.PointLight('#fff1d4',7,6,2);ceilingLight.position.set(0,2.2,0);room.add(ceilingLight);
   // Grey rug in front of the sofa.
   const rug=box(1.32,.014,2.05,.92,.012,.2,mat('rug','#c7c3b9'));rug.rotation.y=.02;
   // Lighting: deliberately simulated, not a connection to Home Assistant.
@@ -197,20 +206,30 @@ function initialise() {
   const windowGlow=new THREE.PointLight('#b7c8f3',8,7,2);windowGlow.position.set(0,1.7,-2.25);room.add(windowGlow);
   // Soft ground under the cutaway model.
   const ground=new THREE.Mesh(new THREE.PlaneGeometry(200,200),mat('ground','#303641'));ground.rotation.x=-Math.PI/2;ground.position.y=-.20;ground.receiveShadow=true;scene.add(ground);
-  const state={mode:'overview',lamp:true,desk:true,monitor:true,time:'dusk',hue:'warm'};
+  let roomState=createPreviewState();
+  const state={mode:'overview',monitor:true,hue:'warm'};
+  const lightControls=[['lamp','tall'],['small-lamp','small'],['desk-light','soldering'],['ceiling-light','ceiling']];
   function atmosphere() {
-    const night=state.time==='night',day=state.time==='day';
+    const night=roomState.outside.time==='night',day=roomState.outside.time==='day';
     ambient.intensity=day?2.8:night?.7:1.8;sun.intensity=day?3.5:night?.12:1.1;windowGlow.intensity=day?14:night?1.8:7;
     glass.color.set(day?'#abc7d4':night?'#24374d':'#7e8ba4');glass.emissive.set(day?'#829cb5':night?'#172d55':'#5f6b9d');
     const color=state.hue==='teal'?'#86dacc':state.hue==='violet'?'#bd9bff':'#ffd09b';
     floorLight.color.set(color);bulb.emissive.set(color);led.emissive.set(color);
-    floorLight.intensity=state.lamp?12:0;bulb.emissiveIntensity=state.lamp?1.5:0;
-    shade.material.emissiveIntensity=state.lamp?.17:0;taskLight.intensity=state.desk?5:0;deskBulb.emissiveIntensity=state.desk?1.8:0;
+    const tall=roomState.lights.tall==='on',small=roomState.lights.small==='on';
+    const soldering=roomState.lights.soldering==='on',ceiling=roomState.lights.ceiling==='on';
+    floorLight.intensity=tall?12:0;bulb.emissiveIntensity=tall?1.5:0;
+    shade.material.emissiveIntensity=tall?.17:0;
+    taskLight.intensity=soldering?5:0;deskBulb.emissiveIntensity=soldering?1.8:0;led.emissiveIntensity=soldering?1.5:0;
+    smallLight.intensity=small?4:0;smallShade.material.emissiveIntensity=small?.25:0;
+    ceilingLight.intensity=ceiling?7:0;ceilingBulb.emissiveIntensity=ceiling?1:0;
     screen.emissiveIntensity=state.monitor?.65:0;screen.color.set(state.monitor?'#152b40':'#14191e');
-    document.querySelector('#lamp strong').textContent=state.lamp?'On':'Off';
-    document.querySelector('#desk-light strong').textContent=state.desk?'On':'Off';
+    for(const [id,key] of lightControls){
+      const on=roomState.lights[key]==='on';
+      document.querySelector('#'+id+' strong').textContent=on?'On':'Off';
+      document.querySelector('#'+id).setAttribute('aria-pressed',String(on));
+    }
     document.querySelector('#monitor strong').textContent=state.monitor?'On':'Off';
-    for(const [id,key]of [['lamp','lamp'],['desk-light','desk'],['monitor','monitor']])document.querySelector('#'+id).setAttribute('aria-pressed',String(state[key]));
+    document.querySelector('#monitor').setAttribute('aria-pressed',String(state.monitor));
   }
   function mode(value) {
     state.mode=value;orbit.enabled=value==='overview';frontWall.visible=value==='inside';rightWall.visible=value==='inside';
@@ -235,8 +254,11 @@ function initialise() {
     if(state.mode==='inside'){camera.rotation.y+=dx;camera.rotation.x=THREE.MathUtils.clamp(camera.rotation.x+dy,-1.2,1.2);}
     else{const offset=camera.position.clone().sub(orbit.target);const spherical=new THREE.Spherical().setFromVector3(offset);spherical.theta+=dx;spherical.phi=THREE.MathUtils.clamp(spherical.phi-dy,.2,1.45);camera.position.copy(orbit.target).add(new THREE.Vector3().setFromSpherical(spherical));orbit.update();}
   });
-  for(const [id,key]of [['lamp','lamp'],['desk-light','desk'],['monitor','monitor']])document.querySelector('#'+id).onclick=()=>{state[key]=!state[key];atmosphere();};
-  document.querySelector('#time').onchange=event=>{state.time=event.target.value;atmosphere();};
+  for(const [id,key]of lightControls)document.querySelector('#'+id).onclick=()=>{
+    roomState=setPreviewValue(roomState,'lights.'+key,roomState.lights[key]==='on'?'off':'on');atmosphere();
+  };
+  document.querySelector('#monitor').onclick=()=>{state.monitor=!state.monitor;atmosphere();};
+  document.querySelector('#time').onchange=event=>{roomState=setPreviewValue(roomState,'outside.time',event.target.value);atmosphere();};
   document.querySelector('#hue').onchange=event=>{state.hue=event.target.value;atmosphere();};
   const soundtrack=makeSoundtrack();const musicButton=document.querySelector('#music');
   musicButton.onclick=async()=>{
