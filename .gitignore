@@ -1,0 +1,6 @@
+node_modules/
+*.log
+.env
+artifacts/
+public/room3d.bundle.js
+public/room3d.bundle.js.LEGAL.txt

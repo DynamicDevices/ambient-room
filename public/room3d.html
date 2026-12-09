@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your room · Ambient Room 3D</title><link rel="stylesheet" href="/room3d.css"><script type="module" src="/room3d.bundle.js"></script></head>
+<body>
+<main>
+  <header><a href="/" class="brand">DD <span>/ AMBIENT EXPERIMENTS</span></a><span class="tag">LOCAL ONLY · NO BROADCAST</span></header>
+  <section class="heading"><div><p class="eyebrow">A FAMILIAR PLACE, REIMAGINED</p><h1>Your room, in miniature<span>.</span></h1><p>Seven photographs. One little world to explore.</p></div><a class="back" href="/">← 2D stream</a></section>
+  <div class="workspace">
+    <section class="viewport" aria-label="Interactive 3D room">
+      <div class="view-toolbar"><span id="scene-status" role="status">Building the room…</span><div class="segmented" aria-label="Camera mode"><button id="overview" aria-pressed="true">Dollhouse</button><button id="inside" aria-pressed="false">Look around</button></div></div>
+      <div id="canvas-wrap"><canvas id="room" tabindex="0" aria-label="Interactive model of Alex’s room. Drag to orbit, scroll to zoom; use arrow keys to rotate. Use Look around for a fixed position inside."></canvas><div id="failure" role="alert" hidden></div></div>
+      <div class="view-bottom"><span id="camera-help">Drag to orbit · scroll to zoom · arrows to rotate</span><div class="camera-buttons"><button id="zoom-in" aria-label="Zoom in">＋</button><button id="zoom-out" aria-label="Zoom out">−</button><button id="reset">Reset view</button></div></div>
+      <div class="scene-caption"><span>PHOTO-REFERENCED · APPROXIMATE GEOMETRY</span><span id="frame-rate">WEBGL / LOCAL RENDERING</span></div>
+    </section>
+    <aside>
+      <section><p class="eyebrow">THE ATMOSPHERE</p><h2>Make an evening of it.</h2><p class="muted">The room is yours. The light is a preview.</p><label for="time">Outside</label><select id="time"><option value="dusk">Dusk</option><option value="night">Late night</option><option value="day">Daylight</option></select><label for="hue">Light colour</label><select id="hue"><option value="warm">Warm amber</option><option value="teal">Soft teal</option><option value="violet">Evening violet</option></select></section>
+      <section class="connections"><p class="eyebrow">READY FOR REAL-WORLD STATE</p><p class="connection-label">SIMULATED · HOME ASSISTANT NOT CONNECTED</p><button id="lamp" aria-pressed="true"><span>Curved floor lamp</span><strong>On</strong></button><button id="desk-light" aria-pressed="true"><span>Desk task light</span><strong>On</strong></button><button id="monitor" aria-pressed="true"><span>Desk monitor</span><strong>On</strong></button><p class="muted small">These controls affect this model only. Nothing in your home is being controlled or observed.</p></section>
+      <section class="music"><p class="eyebrow">A LITTLE SOUNDTRACK</p><h2>After-hours sketch</h2><p class="muted">An original, gently synthesised loop. No third-party recordings.</p><button id="music" aria-pressed="false">Play the tune ♫</button><label for="volume">Volume</label><input id="volume" type="range" min="0" max="100" value="35"><p id="audio-status" class="muted small" role="status">Sound is off. Browser playback only—not part of a broadcast.</p></section>
+    </aside>
+  </div>
+  <section class="notes"><div><h2>Recognisably yours.</h2><p>The bay window and blinds. The sofa and curved lamp. The desk, chair and shelves of equipment. The white table against the wall, leaving the middle clear.</p></div><div><h2>A model, not a scan.</h2><p>Dimensions and hidden surfaces are approximate. Screens are invented, and your reference photos aren’t served by this app. This is interactive browser 3D—not yet a YouTube 360° feed.</p></div></section>
+  <footer><span>AMBIENT ROOM / 002</span><p>h/t <a href="https://cheerlights.com/live/" target="_blank" rel="noreferrer">Hans Scharler · CheerLights Live / Dial-Up Dusk</a><br>Original model, code & synth sketch · GPLv3-or-later · Briar helped build this.<br><a href="/THIRD_PARTY_NOTICES.txt">Third-party notices</a></p></footer>
+</main>
+</body></html>

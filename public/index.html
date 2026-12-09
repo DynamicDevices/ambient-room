@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>After Hours · Ambient Room</title><link rel="stylesheet" href="/style.css"><script src="/hls.js" defer></script><script src="/app.js" defer></script></head>
+<body>
+<main>
+  <header><a class="wordmark" href="/">DD <span>/ EXPERIMENTS</span></a><span class="local">LOCAL PROTOTYPE · NO PUBLIC BROADCAST</span></header>
+  <section class="intro"><p class="eyebrow">A SMALL PLACE TO SLOW DOWN</p><h1>After Hours<span>.</span></h1><p>The rain keeps time. The kettle’s still warm.<br>A little workshop, waiting for your next idea.</p><p><a href="/explore/">Explore the new 3D room →</a></p></section>
+  <section class="feed" aria-label="Live workshop video">
+    <div class="feedbar"><span id="status" role="status">Connecting to the feed…</span><span id="clock">00:00</span></div>
+    <div class="picture"><video id="video" autoplay muted playsinline aria-label="Live pixel-art workshop with a cat, city window and changing lights"></video><div id="loading">Warming up the workshop…</div></div>
+    <div class="feedfoot"><span>SERVER-RENDERED VIDEO</span><span>720p / H.264 / SILENT</span></div>
+  </section>
+  <section class="controls" aria-label="Room controls">
+    <div><h2>Make yourself at home.</h2><p>Change the light. Watch it travel around the room.</p><div class="swatches" role="group" aria-label="Light colour">
+      <button data-color="amber" aria-pressed="true">Amber</button><button data-color="coral" aria-pressed="false">Coral</button><button data-color="mint" aria-pressed="false">Mint</button><button data-color="violet" aria-pressed="false">Violet</button><button data-color="blue" aria-pressed="false">Blue</button>
+    </div></div>
+    <div class="outside"><h2>Outside the window</h2><div class="weather" role="group" aria-label="Weather"><button data-weather="rain" aria-pressed="true">Rain</button><button data-weather="clear" aria-pressed="false">Clear</button><button data-weather="snow" aria-pressed="false">Snow</button></div><button id="wave">Say hello to the cat ↗</button></div>
+  </section>
+  <p id="feedback" role="status">Controls affect the live source. Allow a few seconds for the video to catch up.</p>
+  <details><summary>What’s happening behind the picture?</summary><p>Node.js draws original pixel art at 640 × 360, twenty times a second. FFmpeg scales it to 720p, encodes H.264 and writes short HLS segments. This browser plays those segments; it isn’t drawing the room. One encoder can feed many viewers via a streaming platform.</p><p id="metrics">Waiting for encoder measurements…</p><p>This prototype is silent. It is not connected to CheerLights, YouTube, Twitch or chat. It is bound to this computer only. <button id="reload">Reload video</button></p></details>
+  <footer><span>AMBIENT ROOM / 001</span><p>h/t <a href="https://cheerlights.com/live/" target="_blank" rel="noreferrer">Hans Scharler · CheerLights Live / Dial-Up Dusk</a>.<br>Original code & artwork · GPLv3-or-later · Briar helped build this.</p></footer>
+</main>
+</body></html>
