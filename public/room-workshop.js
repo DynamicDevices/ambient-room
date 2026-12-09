@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Assisted-by: Briar. h/t Hans Scharler — https://cheerlights.com/live/
+import * as THREE from 'three';
+import { placeRoomObject } from './room-layout.js';
+
+export function addWorkshop({ room, box, cyl, rod, sphere, mat, black, trim, metal, screen }) {
+  const group = name => { const object=placeRoomObject(new THREE.Group(),name);room.add(object);return object; };
+  const shelf=group('printerReturn'), wood=mat('benchWood','#795638');
+  box(1.03,.065,1.08,0,.76,0,wood,shelf);
+  for(const x of [-.46,.46])for(const z of [-.46,.46])box(.035,.72,.035,x,.36,z,black,shelf);
+  for(const x of [-.49,.49])for(const z of [-.12,-.48])box(.035,1.36,.035,x,1.46,z,black,shelf);
+  for(const y of [1.5,1.84,2.17])box(1.03,.035,.4,0,y,-.3,wood,shelf);
+  // A1 mini: bed, single upright, cross rail and head. Four-spool AMS Lite beside it.
+  const white=mat('printerWhite','#d4d8d5');
+  box(.31,.045,.38,-.24,.82,-.22,white,shelf);box(.045,.44,.05,-.13,1.06,-.08,white,shelf);
+  rod([-.42,1.1,-.21],[-.09,1.1,-.21],.014,metal,shelf);
+  box(.095,.12,.08,-.29,1.07,-.21,white,shelf);box(.23,.015,.24,-.24,.86,-.25,mat('printBed','#625339'),shelf);
+  for(const [i,y] of [1.06,1.32].entries())for(const [j,x] of [.12,.38].entries()){
+    const reel=cyl(.115,.115,.06,x,y,-.15,mat('reel'+i+j,['#e1e2d9','#596778','#b8c5b7','#586267'][i*2+j]),shelf);reel.rotation.x=Math.PI/2;
+    const hub=cyl(.035,.035,.065,x,y,-.15,black,shelf);hub.rotation.x=Math.PI/2;
+    rod([x,y,-.12],[.2,1.04,-.09],.008,trim,shelf);
+  }
+  const led=mat('led','#efd9ac',{emissive:'#ffd599',emissiveIntensity:1.5});
+  for(const y of [1.5,1.84,2.17])for(const x of [-.47,.47])sphere(.025,x,y,-.08,led,shelf);
+  box(.17,.07,.12,-.22,2.23,-.3,mat('piCase','#55715c'),shelf);
+  box(.19,.13,.025,.22,2.25,-.25,black,shelf);box(.16,.1,.008,.22,2.25,-.23,screen,shelf);
+  const tools=group('toolRacks');
+  for(let row=0;row<4;row++){
+    const y=.5+row*.43;box(.62,.41,.025,0,y,0,row%2?trim:black,tools);
+    for(let i=0;i<7;i++)for(let j=0;j<4;j++)box(.012,.026,.004,-.25+i*.082,y-.14+j*.085,.017,row%2?black:metal,tools);
+    box(.52,.055,.07,0,y-.1,.05,row%2?black:trim,tools);
+  }
+  for(let i=0;i<6;i++){
+    const x=-.23+i*.09;rod([x,1.64,.07],[x,1.91,.07],.008,metal,tools);
+    cyl(.022,.022,.12,x,1.92,.07,mat('tool'+i,['#b4463c','#d2a32c','#426b62'][i%3]),tools);
+  }
+  for(const x of [-.2,0,.2])box(.14,.14,.12,x,.58,.09,trim,tools);
+  // Open white wardrobe with H2C, two AMS units above and left-mounted TPU feeder.
+  const wardrobe=group('printerWardrobe');
+  for(const x of [-.5,.5])box(.045,2.35,.65,x,1.175,0,trim,wardrobe);
+  box(1.04,2.35,.025,0,1.175,-.31,trim,wardrobe);
+  for(const y of [.06,.4,.73,1.8,2.34])box(1.04,.035,.65,0,y,0,trim,wardrobe);
+  box(.55,.9,.51,.12,1.2,.01,black,wardrobe);
+  box(.47,.7,.008,.12,1.17,.27,mat('printerGlass','#26332f',{metalness:.2,roughness:.22}),wardrobe);
+  box(.16,.075,.015,-.03,1.58,.275,mat('printerDisplay','#516b68'),wardrobe);
+  box(.11,.23,.22,-.23,1.52,.04,black,wardrobe);
+  const tpu=cyl(.12,.12,.055,-.24,1.68,.04,black,wardrobe);tpu.rotation.z=Math.PI/2;
+  for(const x of [-.25,.25]){
+    box(.43,.23,.37,x,1.94,0,mat('amsBody','#4a5250'),wardrobe);
+    for(let i=0;i<4;i++)box(.065,.13,.012,x-.14+i*.094,1.94,.193,mat('amsWindow','#26302d'),wardrobe);
+  }
+  for(const x of [-.47,.47]){
+    const panel=new THREE.Group();panel.position.set(x,0,.32);panel.rotation.y=x<0?-1:1;wardrobe.add(panel);
+    const centre=x<0?.235:-.235;box(.47,2.3,.028,centre,1.19,0,trim,panel);
+    for(const y of [.55,1.3,2.02])box(.36,.5,.012,centre,y,.02,mat('wardrobeInset','#e1ddd2'),panel);
+  }
+  return { led };
+}

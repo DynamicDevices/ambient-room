@@ -25,8 +25,11 @@ To include the original 72 BPM composition in the 2D video itself, start with `S
 The next stage is tracked in [the configurable digital-twin plan](docs/DIGITAL-TWIN-PLAN.md):
 four independent light groups, two monitor surfaces, weather/daylight, printer
 activity, Panda and heating, with a future read-only MQTT connection to HA.
-The first local implementation adds a validated preview-state model and separate
-light controls. This does not change the live YouTube sender or connect to HA.
+The local implementation adds a validated preview-state model, four independent
+light controls, two independent monitor toggles and editable furniture anchors.
+It includes separate working/guest seating, an L-shaped workshop and printer
+wardrobe. Proportions still need visual review; monitor content and real MQTT
+integration are not implemented. This does not change the live YouTube sender.
 
 Open <http://127.0.0.1:8787/explore/> for a photo-referenced 3D interpretation of Alex's room: bay window and vertical blinds, radiator, sofa, curved lamp, work desk, office chair, equipment shelves and white table. Geometry and hidden surfaces are approximate, not a photogrammetry scan. Reference photos and their metadata are kept outside the repository and are not served. Screens use invented graphics, not the photographed contents.
 

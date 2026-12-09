@@ -6,11 +6,14 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { makeSoundtrack } from './room-audio.js';
 import { makePanorama } from './room-panorama.js';
 import { createPreviewState, setPreviewValue } from './room-state.js';
+import { placeRoomObject } from './room-layout.js';
+import { addWorkshop } from './room-workshop.js';
 
 const canvas = document.querySelector('#room');
 const wrap = document.querySelector('#canvas-wrap');
 const failure = document.querySelector('#failure');
 const captureMode = new URLSearchParams(location.search).get('capture') === 'panorama';
+const capturePreview = captureMode && new URLSearchParams(location.search).get('quality') === 'preview';
 let renderer;
 try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false }); }
 catch { failure.hidden = false; failure.textContent = 'This browser could not start WebGL. Try Chrome with hardware acceleration enabled. The original 2D stream is still available from the link above.'; document.querySelector('#scene-status').textContent = '3D unavailable'; }
@@ -18,7 +21,7 @@ if (renderer) initialise();
 
 function initialise() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.7));
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = !capturePreview; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.32;
   const scene = new THREE.Scene(); scene.background = new THREE.Color('#303641');
@@ -112,7 +115,7 @@ function initialise() {
   sphere(.15,-.6,.83,-2.48,mat('sillOrb','#795345',{roughness:.5}));
   for(const x of [-2.18,2.18]) {box(.045,.13,4.35,x,.09,.16,trim);box(.09,.09,4.35,x,2.57,.16,trim);}
   // Sofa along the right wall, rotated as a complete object.
-  const sofa=new THREE.Group();sofa.position.set(1.65,0,.33);sofa.rotation.y=Math.PI/2;room.add(sofa);
+  const sofa=placeRoomObject(new THREE.Group(),'workingCouch');room.add(sofa);
   for(const x of [-.9,.9])for(const z of [-.28,.28])cyl(.045,.04,.16,x,.08,z,black,sofa);
   roundBox(2.35,.33,.9,.09,0,.3,0,fabric,sofa);
   roundBox(2.3,.62,.22,.1,0,.72,.36,fabric,sofa);
@@ -123,6 +126,9 @@ function initialise() {
   // A folded throw, with understated bands.
   box(.6,.04,.64,-.25,.65,-.08,mat('throw','#c9c6bc'),sofa);
   for(let i=0;i<5;i++)box(.012,.006,.64,-.5+i*.11,.675,-.08,mat('throwStripe','#a9aaa5'),sofa);
+  const guestSofa=placeRoomObject(sofa.clone(true),'guestCouch');guestSofa.scale.x=.8;room.add(guestSofa);
+  box(1.85,.56,.11,-.35,.49,2.29,trim);
+  for(let i=0;i<25;i++)box(.018,.47,.018,-1.2+i*.071,.49,2.225,mat('radiatorLines','#b4b5ac'));
   // Curved floor lamp behind the sofa's bay end.
   cyl(.23,.25,.045,1.77,.035,-1.55,black);
   const curve=new THREE.CatmullRomCurve3([new THREE.Vector3(1.77,.08,-1.55),new THREE.Vector3(1.78,1.65,-1.55),new THREE.Vector3(1.55,2.1,-1.5),new THREE.Vector3(1.03,2.18,-1.42),new THREE.Vector3(.84,2.06,-1.35)]);
@@ -131,60 +137,59 @@ function initialise() {
   cyl(.27,.27,.012,.84,1.78,-1.35,bulb);
   const floorLight=new THREE.PointLight('#ffd29a',12,5,2);floorLight.position.set(.84,1.78,-1.35);floorLight.castShadow=true;floorLight.shadow.mapSize.set(512,512);room.add(floorLight);
   // Desk at the left of the bay.
-  const desk=new THREE.Group();desk.position.set(-1.72,0,-.58);desk.rotation.y=Math.PI/2;room.add(desk);
-  box(1.45,.065,.68,0,.76,0,wood,desk);
+  const benchWood=mat('benchWood','#795638');
+  const desk=placeRoomObject(new THREE.Group(),'solderingDesk');room.add(desk);
+  box(1.45,.065,.68,0,.76,0,benchWood,desk);
   for(const x of [-.63,.63])for(const z of [-.25,.25])box(.045,.72,.045,x,.36,z,black,desk);
-  box(.40,.006,.24,-.10,.8,.05,mat('deskmat','#26333b'),desk);
-  box(.64,.39,.035,0,1.12,.22,black,desk);box(.59,.34,.008,0,1.12,.195,screen,desk);
-  box(.035,.15,.035,0,.86,.22,metal,desk);box(.26,.018,.14,0,.8,.2,black,desk);
+  box(.73,.009,.38,-.04,.8,-.04,mat('solderMat','#278bb8'),desk);
+  for(let i=0;i<6;i++)box(.085,.006,.06,-.31+i*.107,.808,.1,mat('matGrooves','#57b6d6'),desk);
+  box(.83,.03,.23,0,.89,-.2,benchWood,desk);
+  for(const x of [-.35,.35])box(.025,.1,.19,x,.83,-.2,black,desk);
+  box(.64,.39,.035,0,1.22,-.22,black,desk);box(.59,.34,.008,0,1.22,-.195,screen,desk);
+  box(.035,.15,.035,0,.96,-.22,metal,desk);box(.26,.018,.14,0,.905,-.2,black,desk);
   box(.34,.018,.11,0,.81,-.13,mat('keyboard','#777e82'),desk);
   for(let i=0;i<10;i++)box(.014,.003,.075,-.145+i*.031,.822,-.13,trim,desk);
   sphere(.035,.3,.82,-.12,black,desk).scale.set(.8,.45,1.2);
   // Generic monitor graphics, never copied from the photographed screens.
-  for(let i=0;i<5;i++)box(.18+(i%3)*.06,.008,.003,-.08,1.22-i*.047,.189,mat('screenText','#83c5c0',{emissive:'#83c5c0',emissiveIntensity:.5}),desk);
+  const benchText=new THREE.Group();desk.add(benchText);
+  for(let i=0;i<5;i++)box(.18+(i%3)*.06,.008,.003,-.08,1.32-i*.047,-.189,mat('screenText','#83c5c0',{emissive:'#83c5c0',emissiveIntensity:.5}),benchText);
   // Small box, mug and desk lamp.
   box(.13,.21,.16,.52,.9,.16,mat('deskBox','#b58f68'),desk);
   cyl(.05,.045,.11,-.48,.85,-.12,mat('mug','#b9cac8'),desk);
   cyl(.1,.1,.02,-.58,.81,.21,black,desk);rod([-.58,.81,.21],[-.58,1.46,.21],.014,metal,desk);
   rod([-.58,1.46,.21],[-.32,1.53,.19],.012,metal,desk);box(.3,.028,.08,-.32,1.53,.19,deskBulb,desk);
-  const taskLight=new THREE.PointLight('#d9edff',5,3,2);taskLight.position.set(-1.45,1.4,-1.15);room.add(taskLight);
+  const taskLight=new THREE.PointLight('#ffd99f',5,3,2);taskLight.position.set(-1.55,1.4,-.4);room.add(taskLight);
   // Office chair, facing the desk.
-  const chair=new THREE.Group();chair.position.set(-.84,0,-.45);chair.rotation.y=-Math.PI/2;room.add(chair);
+  const chair=placeRoomObject(new THREE.Group(),'gamingChair');room.add(chair);
   cyl(.032,.032,.42,0,.28,0,metal,chair);
   for(let i=0;i<5;i++){const angle=i/5*Math.PI*2;const x=Math.sin(angle)*.32,z=Math.cos(angle)*.32;rod([0,.12,0],[x,.08,z],.022,black,chair);sphere(.045,x,.05,z,black,chair);}
   roundBox(.51,.11,.5,.06,0,.56,0,black,chair);
   roundBox(.47,.73,.11,.12,0,.97,.22,mat('chairFabric','#3c444c'),chair);
   roundBox(.3,.2,.12,.08,0,1.35,.22,black,chair);
   for(const x of [-.31,.31]){box(.04,.25,.04,x,.67,.04,metal,chair);box(.08,.04,.31,x,.81,.02,black,chair);}
-  // Black equipment shelving, with a printer-like frame and filament reels.
-  const shelf=new THREE.Group();shelf.position.set(-1.85,0,1.13);shelf.rotation.y=Math.PI/2;room.add(shelf);
-  for(const x of [-.49,.49])for(const z of [-.23,.23])box(.035,1.8,.035,x,.9,z,black,shelf);
-  for(const y of [.12,.58,1.06,1.53])box(1.02,.035,.5,0,y,0,wood,shelf);
-  box(.62,.10,.39,0,.66,0,black,shelf);box(.48,.015,.32,0,.72,0,metal,shelf);
-  for(const x of [-.27,.27])rod([x,.72,.1],[x,1.01,.1],.015,black,shelf);
-  rod([-.27,1.01,.1],[.27,1.01,.1],.015,black,shelf);box(.08,.09,.07,.07,.91,.08,mat('printerHead','#5e7885'),shelf);
-  for(const [x,y,z] of [[-.25,1.29,.04],[.18,1.29,.04],[.12,.32,0]]){
-    const reel=cyl(.16,.16,.07,x,y,z,mat('reel','#c0c6c2'),shelf);reel.rotation.x=Math.PI/2;
-    const hub=cyl(.045,.045,.075,x,y,z,black,shelf);hub.rotation.x=Math.PI/2;
-  }
-  box(.24,.22,.25,-.28,.26,.02,trim,shelf);box(.24,.20,.25,.28,.25,.02,mat('boxgrey','#7f898d'),shelf);
-  const led=mat('led','#efd9ac',{emissive:'#ffd599',emissiveIntensity:1.5});
-  box(.91,.018,.025,0,1.51,-.21,led,shelf);
-  box(.21,.17,.18,-.25,1.64,.01,mat('equipment','#465664'),shelf);box(.21,.22,.15,.07,1.67,.02,trim,shelf);
-  rod([-.39,1.56,0],[-.39,1.99,0],.014,metal,shelf);rod([-.39,1.99,0],[-.08,2.06,0],.014,metal,shelf);box(.3,.03,.07,-.08,2.06,0,deskBulb,shelf);
+  const {led}=addWorkshop({room,box,cyl,rod,sphere,mat,black,trim,metal,screen});
   // A small woven stool near the radiator.
   box(.45,.045,.4,-1.03,.43,-1.82,wood);
   for(const x of [-1.22,-.84])for(const z of [-1.98,-1.66])rod([x,.42,z],[x,.02,z],.02,wood);
   for(let i=0;i<9;i++)box(.018,.006,.38,-1.2+i*.043,.457,-1.82,mat('stoolWeave','#c2a57a'));
-  // White low storage table against the wall opposite the bay window.
-  const table=new THREE.Group();table.position.set(-.65,0,1.98);room.add(table);
+  // White guest desk stays beside the rear-wall couch, leaving the central path.
+  const table=placeRoomObject(new THREE.Group(),'guestDesk');room.add(table);
   box(1.22,.55,.69,0,.32,0,trim,table);box(1.28,.04,.74,0,.615,0,mat('tableTop','#f2eee5'),table);
   box(.006,.45,.012,0,.32,.35,mat('tableSeam','#b9b8b1'),table);
   roundBox(.35,.07,.2,.04,-.29,.67,-.08,mat('case','#1d2b3f'),table);
-  const laptop=new THREE.Group();laptop.position.set(.28,.65,.08);laptop.rotation.y=-.12;table.add(laptop);
+  // Wooden working desk is distinct from the white guest desk.
+  const workDesk=placeRoomObject(new THREE.Group(),'workingDesk');room.add(workDesk);
+  box(1.22,.065,.64,0,.61,0,wood,workDesk);
+  for(const x of [-.52,.52])for(const z of [-.24,.24])box(.065,.58,.065,x,.29,z,wood,workDesk);
+  box(1.06,.055,.45,0,.22,0,wood,workDesk);
+  const workingScreen=mat('workingScreen','#152b40',{emissive:'#315b7a',emissiveIntensity:.65,roughness:.4});
+  const laptop=new THREE.Group();laptop.position.set(-.26,.65,.08);laptop.rotation.y=-.12;workDesk.add(laptop);
   box(.38,.018,.26,0,.01,0,metal,laptop);
   const lid=new THREE.Group();lid.position.set(0,.02,-.12);lid.rotation.x=-.19;laptop.add(lid);
-  box(.38,.25,.015,0,.125,0,black,lid);box(.34,.21,.004,0,.125,.01,screen,lid);
+  box(.38,.25,.015,0,.125,0,black,lid);box(.34,.21,.004,0,.125,.01,workingScreen,lid);
+  rod([.38,.66,-.24],[.38,.9,-.24],.025,black,workDesk);
+  rod([.38,.9,-.24],[.19,1.09,-.1],.02,black,workDesk);
+  box(.61,.36,.027,.19,1.15,-.08,black,workDesk);box(.56,.31,.008,.19,1.15,-.059,workingScreen,workDesk);
   // Small side table and a second warm lamp.
   box(.43,.035,.43,1.78,.53,1.7,wood);for(const x of [1.61,1.95])for(const z of [1.53,1.87])box(.025,.51,.025,x,.255,z,wood);
   sphere(.11,1.78,.67,1.7,mat('tableLampBase','#525e54'));
@@ -207,7 +212,8 @@ function initialise() {
   // Soft ground under the cutaway model.
   const ground=new THREE.Mesh(new THREE.PlaneGeometry(200,200),mat('ground','#303641'));ground.rotation.x=-Math.PI/2;ground.position.y=-.20;ground.receiveShadow=true;scene.add(ground);
   let roomState=createPreviewState();
-  const state={mode:'overview',monitor:true,hue:'warm'};
+  const state={mode:'overview',hue:'warm'};
+  const monitorControls=[['monitor','working'],['bench-monitor','soldering']];
   const lightControls=[['lamp','tall'],['small-lamp','small'],['desk-light','soldering'],['ceiling-light','ceiling']];
   function atmosphere() {
     const night=roomState.outside.time==='night',day=roomState.outside.time==='day';
@@ -222,14 +228,19 @@ function initialise() {
     taskLight.intensity=soldering?5:0;deskBulb.emissiveIntensity=soldering?1.8:0;led.emissiveIntensity=soldering?1.5:0;
     smallLight.intensity=small?4:0;smallShade.material.emissiveIntensity=small?.25:0;
     ceilingLight.intensity=ceiling?7:0;ceilingBulb.emissiveIntensity=ceiling?1:0;
-    screen.emissiveIntensity=state.monitor?.65:0;screen.color.set(state.monitor?'#152b40':'#14191e');
+    for(const [id,key] of monitorControls){
+      const on=!['off','unknown','unavailable'].includes(roomState.monitors[key]);
+      const surface=key==='working'?workingScreen:screen;
+      surface.emissiveIntensity=on?.65:0;surface.color.set(on?'#152b40':'#14191e');
+      if(key==='soldering')benchText.visible=on;
+      document.querySelector('#'+id+' strong').textContent=on?'On':'Off';
+      document.querySelector('#'+id).setAttribute('aria-pressed',String(on));
+    }
     for(const [id,key] of lightControls){
       const on=roomState.lights[key]==='on';
       document.querySelector('#'+id+' strong').textContent=on?'On':'Off';
       document.querySelector('#'+id).setAttribute('aria-pressed',String(on));
     }
-    document.querySelector('#monitor strong').textContent=state.monitor?'On':'Off';
-    document.querySelector('#monitor').setAttribute('aria-pressed',String(state.monitor));
   }
   function mode(value) {
     state.mode=value;orbit.enabled=value==='overview';frontWall.visible=value==='inside';rightWall.visible=value==='inside';
@@ -257,7 +268,9 @@ function initialise() {
   for(const [id,key]of lightControls)document.querySelector('#'+id).onclick=()=>{
     roomState=setPreviewValue(roomState,'lights.'+key,roomState.lights[key]==='on'?'off':'on');atmosphere();
   };
-  document.querySelector('#monitor').onclick=()=>{state.monitor=!state.monitor;atmosphere();};
+  for(const [id,key] of monitorControls)document.querySelector('#'+id).onclick=()=>{
+    roomState=setPreviewValue(roomState,'monitors.'+key,roomState.monitors[key]==='off'?'project':'off');atmosphere();
+  };
   document.querySelector('#time').onchange=event=>{roomState=setPreviewValue(roomState,'outside.time',event.target.value);atmosphere();};
   document.querySelector('#hue').onchange=event=>{state.hue=event.target.value;atmosphere();};
   const soundtrack=makeSoundtrack();const musicButton=document.querySelector('#music');
@@ -277,7 +290,7 @@ function initialise() {
     const ceiling=new THREE.Mesh(floor.geometry.clone(),ceilingMaterial);
     ceiling.rotation.x=-Math.PI/2;ceiling.position.y=2.65;room.add(ceiling);
     document.body.classList.add('panorama-capture');
-    const panorama=makePanorama(renderer,scene);
+    const panorama=makePanorama(renderer,scene,capturePreview?{width:1280,height:720,faceSize:128}:{});
     panorama.render();
     document.documentElement.dataset.panorama='ready';
     document.title='Ambient Room · 360-degree frame ready';

@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Assisted-by: Briar. h/t Hans Scharler — https://cheerlights.com/live/
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { ROOM_LAYOUT, placeRoomObject } from '../public/room-layout.js';
+import { addWorkshop } from '../public/room-workshop.js';
+
+test('named layout anchors are immutable, finite and inside the approximate footprint', () => {
+  for(const [name,anchor] of Object.entries(ROOM_LAYOUT)){
+    const object=placeRoomObject(new THREE.Group(),name);
+    assert.deepEqual(object.position.toArray(),anchor.position);
+    assert.ok(object.position.toArray().every(Number.isFinite));
+    assert.ok(Math.abs(object.position.x)<2.25 && Math.abs(object.position.z)<2.4);
+    assert.equal(object.rotation.y,anchor.rotationY);
+    assert.ok(Object.isFrozen(anchor.position));
+  }
+  assert.throws(()=>placeRoomObject(new THREE.Group(),'__proto__'),TypeError);
+  assert.notDeepEqual(ROOM_LAYOUT.workingDesk.position,ROOM_LAYOUT.guestDesk.position);
+  assert.ok(Math.abs(ROOM_LAYOUT.guestDesk.position[2]-ROOM_LAYOUT.guestCouch.position[2])<1);
+});
+
+test('workshop produces separate printer, wardrobe and tool assemblies without WebGL', () => {
+  const room=new THREE.Group(),materials={};
+  const mat=(name,color,options={})=>materials[name]??=new THREE.MeshStandardMaterial({color,...options});
+  function mesh(geometry,x,y,z,material,parent){
+    const result=new THREE.Mesh(geometry,material);result.position.set(x,y,z);parent.add(result);return result;
+  }
+  const box=(w,h,d,x,y,z,m,p)=>mesh(new THREE.BoxGeometry(w,h,d),x,y,z,m,p);
+  const cyl=(a,b,h,x,y,z,m,p)=>mesh(new THREE.CylinderGeometry(a,b,h,6),x,y,z,m,p);
+  const sphere=(r,x,y,z,m,p)=>mesh(new THREE.SphereGeometry(r,6,4),x,y,z,m,p);
+  const rod=(a,b,r,m,p)=>{const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b);return cyl(r,r,start.distanceTo(end),...start.add(end).multiplyScalar(.5).toArray(),m,p);};
+  const {led}=addWorkshop({room,box,cyl,rod,sphere,mat,black:mat('black','#222222'),trim:mat('trim','#eeeeee'),metal:mat('metal','#888888'),screen:mat('screen','#123456')});
+  assert.deepEqual(room.children.map(child=>child.name),['printerReturn','toolRacks','printerWardrobe']);
+  assert.equal(led,materials.led);
+  assert.ok(room.getObjectByName('printerWardrobe').children.length>20);
+  let count=0;
+  room.traverse(object=>{assert.ok(object.position.toArray().every(Number.isFinite));if(object.isMesh){count++;object.geometry.computeBoundingBox();assert.ok(!object.geometry.boundingBox.isEmpty());object.geometry.dispose();}});
+  assert.ok(count>150);
+  Object.values(materials).forEach(material=>material.dispose());
+});

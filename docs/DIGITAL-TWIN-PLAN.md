@@ -111,6 +111,23 @@ where relevant, applicable review/security gates, and explicit local-versus-live
 status. Verify encoded output and actual YouTube playback after deployment; a
 running service is not audience acceptance. Do not silently change bitrate.
 
+## Local implementation checkpoint
+
+- Named placement anchors now separate the working/guest couches and desks,
+  L-shaped bench, gaming chair, tool racks and printer wardrobe. Coordinates
+  remain approximate and editable in `public/room-layout.js`.
+- Original procedural workshop geometry includes the blue mat, raised monitor
+  shelf, A1 mini/four-reel feeder, shelf LEDs, small lab display and open H2C
+  wardrobe with two AMS units and left-mounted TPU feeder.
+- Four light groups and two monitor controls operate independently in preview.
+  Display content selection, printer animation and real state remain later work.
+- Automated state/layout/geometry tests and the existing video integration test
+  pass. These do not replace visual acceptance against the private references.
+- Full and reduced-quality isolated Brave captures timed out; no unsafe WebGL
+  flag or browser security relaxation was added. Interactive visual acceptance
+  is outstanding. Reduced capture mode is a development aid, not stream quality.
+- The active container, MQTT configuration and YouTube feed are unchanged.
+
 ## Optional ideas, not extra committed requirements
 
 - Soldering scene: brighter bench and a small fictional project animation.
