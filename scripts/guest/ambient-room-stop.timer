@@ -3,6 +3,6 @@
 [Unit]
 Description=Ambient Room encoder trial deadline
 [Timer]
-OnCalendar=2026-12-10 01:39:00 UTC
+OnCalendar=2026-12-12 01:39:00 UTC
 Unit=ambient-room-stop.service
 Persistent=yes

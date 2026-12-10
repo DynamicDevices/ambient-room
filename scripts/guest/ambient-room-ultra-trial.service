@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Assisted-by: Briar. h/t Hans Scharler — https://cheerlights.com/live/
+[Unit]
+Description=Separate Ambient Room1080p Ultra-low-latency trial
+Requires=ambient-room-firewall.service ambient-lamp-broker.service
+After=network-online.target ambient-room-firewall.service ambient-lamp-broker.service
+ConditionPathExists=/etc/ambient-room/ultra-test-stream-key.cred
+
+[Service]
+Type=exec
+User=ambient
+Group=ambient
+Environment=STOP_AT=2026-12-10T00:47:12Z
+LoadCredentialEncrypted=stream-key:/etc/ambient-room/ultra-test-stream-key.cred
+LoadCredentialEncrypted=mqtt-password:/etc/ambient-room/mqtt-password.cred
+ExecStart=/usr/bin/python3 /opt/ambient-room/ultra-low-1080-trial/stream-ultra-trial.py --media /opt/ambient-room/room.mp4 --assets /opt/ambient-room/twin-lamp-observed-v5/assets --mqtt-config /opt/ambient-room/tall-lamp.json
+Restart=no
+RuntimeMaxSec=3h
+TimeoutStopSec=15s
+KillMode=control-group
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+LimitCORE=0
+TasksMax=32
+MemoryMax=256M
+CPUQuota=75%
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+StandardOutput=journal
+StandardError=null

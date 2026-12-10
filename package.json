@@ -5,8 +5,29 @@
   "description": "A small interactive world rendered on the server and streamed as H.264 video.",
   "license": "GPL-3.0-or-later",
   "type": "module",
-  "scripts": { "build": "esbuild public/room3d.js --bundle --format=esm --legal-comments=linked --outfile=public/room3d.bundle.js", "prestart": "npm run build", "start": "node server.mjs", "pretest": "npm run build", "test": "node --test", "render:panorama": "npm run build && node scripts/render-panorama.mjs", "encode:trial": "node scripts/encode-panorama-trial.mjs", "build:trial": "esbuild public/trial.js --bundle --format=esm --legal-comments=linked --outfile=artifacts/trial.bundle.js", "pretrial": "npm run build:trial", "trial": "node scripts/trial-viewer.mjs" },
-  "engines": { "node": ">=22" },
-  "dependencies": { "@napi-rs/canvas": "0.1.100", "hls.js": "1.7.5", "three": "0.187.0" },
-  "devDependencies": { "esbuild": "0.28.2" }
+  "scripts": {
+    "build": "esbuild public/room3d.js --bundle --format=esm --legal-comments=linked --outfile=public/room3d.bundle.js",
+    "prestart": "npm run build",
+    "start": "node server.mjs",
+    "pretest": "npm run build",
+    "test": "node --test test/*.test.mjs",
+    "render:panorama": "npm run build && node scripts/render-panorama.mjs",
+    "encode:trial": "node scripts/encode-panorama-trial.mjs",
+    "build:trial": "esbuild public/trial.js --bundle --format=esm --legal-comments=linked --outfile=artifacts/trial.bundle.js",
+    "pretrial": "npm run build:trial",
+    "trial": "node scripts/trial-viewer.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.100",
+    "hls.js": "1.7.5",
+    "jose": "6.3.1",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "wrangler": "4.172.1"
+  }
 }

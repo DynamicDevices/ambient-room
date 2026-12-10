@@ -24,6 +24,21 @@ score and soundtrack-metal.mjs for an experimental original synth-metal score.
 The latter is synthetic instrumentation, not a recorded guitar performance.
 These are project assets, not installed by copying this skill.
 
+For mode-dependent browser music, preserve explicit play/pause, volume and mute
+across changes. A stale/unknown seasonal helper can fall back to the accepted
+everyday score as a playback policy; do not describe that fallback as an observed
+off state. Share the actual PCM/instrument renderer with the listening preview,
+not an approximate second arrangement. Prepare a costly fixed score on a
+dedicated worker before selecting it; do not stall the room's rendering thread
+inside a state-change callback. Bound the worker request/reply, cancel/terminate
+on failure or disposal, and keep at most a current and one fading track.
+
+Test rapid changes, same-state acknowledgements, paused/muted changes, stale
+fallback, preparation failure, background-tab backlog and disposal during
+resume. A real worker PCM round trip and mocked audio-graph tests do not prove
+browser worker/CSP support, audible crossfades, loop joins or listener acceptance.
+Keep the accepted room/broadcast path unchanged until those delivery checks pass.
+
 ## Validate and preserve rollback
 
 - Test deterministic PCM generation, intended duration/rate/channels, non-silent
@@ -67,6 +82,31 @@ the lightweight guest should continue packet-copy delivery.
 Keep agreed shutdown timers and expiry intact. An unlisted link can be forwarded
 and watched by anyone who receives it; it is not private access control. Tell
 the user what is live, what remains unverified and when the trial will stop.
+
+## Interactive room broadcasts: latency and single-sender operation
+
+For this project, Alex accepted1080p Ultra-low latency with360° look-around,
+the existing HA lamp and gentle original music. Keep this as the preferred
+YouTube configuration unless Alex chooses a different trade-off. Studio's
+observed Ultra-low mode excludes1440p/4K: verify the current UI rather than
+assuming360° itself is incompatible. The trial played at1920×1080, reported
+about2.4s live latency and showed a real lamp change about3s after the request,
+versus about6s previously. These finite observations are not guarantees.
+
+Use one encoder. In the trial, an additional sender initially started cleanly,
+but the original later tripped its two-second real-time lag guard. Short offline
+tests and apparent spare resources did not qualify sustained concurrency.
+Stop a comparison sender on interference; do not increase resources or remove
+the guard to disguise backlog. Preserve/restore the original stream under its
+actual authority and plan an explicit single-sender cutover for adoption.
+
+Changing the latency mode of a live event needs a new event/link; ending the
+old event cannot be undone. Cover the complete cutover and recovery upfront,
+reuse a dedicated encrypted key when permitted and keep agreed shutdowns.
+Do not treat the user's acceptance of faster playback as authority for24/7
+operation, other household entities, public visibility or security changes.
+See the project's docs/youtube-ultra-low.md for the retained decision and
+qualification limits; private receipts and operational identifiers stay private.
 
 ## Explain the current interface, not a remembered layout
 

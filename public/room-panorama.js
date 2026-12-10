@@ -31,15 +31,58 @@ export function makePanorama(renderer, scene, { width = 2560, height = 1440, fac
     depthTest: false, depthWrite: false
   });
   const geometry = new THREE.PlaneGeometry(2, 2);
-  screen.add(new THREE.Mesh(geometry, material));
+  // Ordinary render targets bypass renderer tone mapping/output conversion.
+  // This readback shader explicitly matches the room's ACES/sRGB display path
+  // and exports straight alpha instead of a black-premultiplied fringe.
+  const exportMaterial=new THREE.ShaderMaterial({
+    toneMapped:false,depthTest:false,depthWrite:false,
+    uniforms:{panorama:{value:cube.texture},toneMappingExposure:{value:renderer.toneMappingExposure}},
+    vertexShader:material.vertexShader,
+    fragmentShader:`uniform samplerCube panorama; varying vec2 sphereUV;
+      #include <tonemapping_pars_fragment>
+      void main(){
+        float longitude=(sphereUV.x-0.5)*6.28318530718;
+        float latitude=(sphereUV.y-0.5)*3.14159265359;
+        vec3 direction=vec3(sin(longitude)*cos(latitude),sin(latitude),-cos(longitude)*cos(latitude));
+        vec4 color=textureCube(panorama,direction);
+        if(color.a>0.0)color.rgb/=color.a;
+        color.rgb=ACESFilmicToneMapping(color.rgb);
+        gl_FragColor=sRGBTransferOETF(color);
+      }`
+  });
+  const quad=new THREE.Mesh(geometry,material);screen.add(quad);
+  const linearMaterial=new THREE.ShaderMaterial({
+    toneMapped:false,depthTest:false,depthWrite:false,
+    uniforms:{panorama:{value:cube.texture}},vertexShader:material.vertexShader,
+    fragmentShader:`uniform samplerCube panorama; varying vec2 sphereUV;
+      void main(){
+        float longitude=(sphereUV.x-0.5)*6.28318530718;
+        float latitude=(sphereUV.y-0.5)*3.14159265359;
+        gl_FragColor=textureCube(panorama,vec3(sin(longitude)*cos(latitude),sin(latitude),-cos(longitude)*cos(latitude)));
+      }`
+  });
+  let exportTarget,linearTarget;
   return {
-    render() {
+    render({readPixels=false,readLinearPixels=false}={}) {
       renderer.setPixelRatio(1);
       renderer.setSize(width, height, false);
       capture.update(renderer, scene);
-      renderer.setRenderTarget(null);
+      if(readPixels&&!exportTarget)exportTarget=new THREE.WebGLRenderTarget(width,height,{type:THREE.UnsignedByteType,format:THREE.RGBAFormat});
+      if(readLinearPixels&&!linearTarget)linearTarget=new THREE.WebGLRenderTarget(width,height,{type:THREE.FloatType,format:THREE.RGBAFormat,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter});
+      exportMaterial.uniforms.toneMappingExposure.value=renderer.toneMappingExposure;
+      quad.material=readLinearPixels?linearMaterial:readPixels?exportMaterial:material;
+      renderer.setRenderTarget(readLinearPixels?linearTarget:readPixels?exportTarget:null);
       renderer.render(screen, camera);
+      if(readPixels||readLinearPixels){
+        const pixels=readLinearPixels?new Float32Array(width*height*4):new Uint8Array(width*height*4);
+        const upright=readLinearPixels?new Float32Array(pixels.length):new Uint8ClampedArray(pixels.length);
+        try{
+          renderer.readRenderTargetPixels(readLinearPixels?linearTarget:exportTarget,0,0,width,height,pixels);
+          for(let y=0;y<height;y++)upright.set(pixels.subarray((height-1-y)*width*4,(height-y)*width*4),y*width*4);
+          return upright;
+        }finally{renderer.setRenderTarget(null);}
+      }
     },
-    dispose() { cube.dispose(); geometry.dispose(); material.dispose(); }
+    dispose() { cube.dispose(); geometry.dispose(); material.dispose(); exportMaterial.dispose();linearMaterial.dispose();exportTarget?.dispose();linearTarget?.dispose(); }
   };
 }

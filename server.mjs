@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { makeScene, initialState, updateState } from './scene.mjs';
 import { renderSoundtrackWav } from './soundtrack.mjs';
+import { makeCheerLightsFeed } from './cheerlights.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 8787);
@@ -21,6 +22,7 @@ const fps = 20;
 const started = performance.now();
 const elapsed = () => (performance.now() - started) / 1000;
 const state = initialState();
+const cheerlights = makeCheerLightsFeed();
 const scene = makeScene();
 let frames = 0, skipped = 0, encodeReady = false, encoderFailure = '', stderr = '', stopping = false;
 const ffmpeg = spawn(process.env.FFMPEG || 'ffmpeg', [
@@ -75,6 +77,7 @@ const server = http.createServer(async (req, res) => {
     if (req.headers.origin && req.headers.origin !== `http://${host}`) return send(res, 403, { error: 'Same-origin only' });
     if (req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, { error: 'Cross-site request rejected' });
     const path = new URL(req.url, `http://${host}`).pathname;
+    if(path==='/api/cheerlights' && req.method==='GET')return send(res,200,await cheerlights());
     if (path === '/api/state' && req.method === 'GET') {
       let bytes = 0, duration = 0;
       try {

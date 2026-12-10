@@ -14,7 +14,7 @@ export function addWorkshop({ room, box, cyl, rod, sphere, mat, black, trim, met
   const white=mat('printerWhite','#d4d8d5');
   box(.31,.045,.38,-.24,.82,-.22,white,shelf);box(.045,.44,.05,-.13,1.06,-.08,white,shelf);
   rod([-.42,1.1,-.21],[-.09,1.1,-.21],.014,metal,shelf);
-  box(.095,.12,.08,-.29,1.07,-.21,white,shelf);box(.23,.015,.24,-.24,.86,-.25,mat('printBed','#625339'),shelf);
+  const a1Head=box(.095,.12,.08,-.29,1.07,-.21,white,shelf);box(.23,.015,.24,-.24,.86,-.25,mat('printBed','#625339'),shelf);
   for(const [i,y] of [1.06,1.32].entries())for(const [j,x] of [.12,.38].entries()){
     const reel=cyl(.115,.115,.06,x,y,-.15,mat('reel'+i+j,['#e1e2d9','#596778','#b8c5b7','#586267'][i*2+j]),shelf);reel.rotation.x=Math.PI/2;
     const hub=cyl(.035,.035,.065,x,y,-.15,black,shelf);hub.rotation.x=Math.PI/2;
@@ -22,6 +22,16 @@ export function addWorkshop({ room, box, cyl, rod, sphere, mat, black, trim, met
   }
   const led=mat('led','#efd9ac',{emissive:'#ffd599',emissiveIntensity:1.5});
   for(const y of [1.5,1.84,2.17])for(const x of [-.47,.47])sphere(.025,x,y,-.08,led,shelf);
+  // Separate RGB strip under the first shelf above the A1 Mini. The existing
+  // warm workshop bulbs remain on their own shared power/control circuit.
+  const cheerMaterial=mat('cheerlightsStrip','#e7e7e7',{emissive:'#ffffff',emissiveIntensity:0});
+  const cheerStrip=box(.88,.012,.025,0,1.472,-.115,mat('cheerlightsBacking','#303632'),shelf);cheerStrip.name='cheerlightsStrip';
+  // Photo reference: exposed individual SMD points, not a continuous diffuser.
+  for(let i=0;i<32;i++){
+    const pixel=box(.012,.006,.010,-.418+i*.836/31,1.464,-.101,cheerMaterial,shelf);
+    pixel.name='cheerlightsPixel';
+  }
+  const cheerLight=new THREE.PointLight('#ffffff',0,1.5,2);cheerLight.position.set(0,1.43,-.115);shelf.add(cheerLight);
   box(.17,.07,.12,-.22,2.23,-.3,mat('piCase','#55715c'),shelf);
   box(.19,.13,.025,.22,2.25,-.25,black,shelf);box(.16,.1,.008,.22,2.25,-.23,screen,shelf);
   const tools=group('toolRacks');
@@ -35,13 +45,17 @@ export function addWorkshop({ room, box, cyl, rod, sphere, mat, black, trim, met
     cyl(.022,.022,.12,x,1.92,.07,mat('tool'+i,['#b4463c','#d2a32c','#426b62'][i%3]),tools);
   }
   for(const x of [-.2,0,.2])box(.14,.14,.12,x,.58,.09,trim,tools);
-  // Open white wardrobe with H2C, two AMS units above and left-mounted TPU feeder.
+  // White wardrobe with independently hinged doors, H2C, AMS pair and TPU feeder.
   const wardrobe=group('printerWardrobe');
   for(const x of [-.5,.5])box(.045,2.35,.65,x,1.175,0,trim,wardrobe);
   box(1.04,2.35,.025,0,1.175,-.31,trim,wardrobe);
   for(const y of [.06,.4,.73,1.8,2.34])box(1.04,.035,.65,0,y,0,trim,wardrobe);
-  box(.55,.9,.51,.12,1.2,.01,black,wardrobe);
-  box(.47,.7,.008,.12,1.17,.27,mat('printerGlass','#26332f',{metalness:.2,roughness:.22}),wardrobe);
+  // Open-front shell: activity belongs inside the printer, not on its glass.
+  box(.55,.9,.025,.12,1.2,-.235,black,wardrobe);
+  for(const x of [-.143,.383])box(.025,.9,.51,x,1.2,.01,black,wardrobe);
+  for(const y of [.762,1.638])box(.55,.025,.51,.12,y,.01,black,wardrobe);
+  box(.47,.7,.008,.12,1.17,.27,mat('printerGlass','#26332f',{metalness:.2,roughness:.22,transparent:true,opacity:.32,depthWrite:false}),wardrobe);
+  const h2cHead=box(.08,.07,.07,.12,1.32,.19,metal,wardrobe);
   box(.16,.075,.015,-.03,1.58,.275,mat('printerDisplay','#516b68'),wardrobe);
   box(.11,.23,.22,-.23,1.52,.04,black,wardrobe);
   const tpu=cyl(.12,.12,.055,-.24,1.68,.04,black,wardrobe);tpu.rotation.z=Math.PI/2;
@@ -49,10 +63,31 @@ export function addWorkshop({ room, box, cyl, rod, sphere, mat, black, trim, met
     box(.43,.23,.37,x,1.94,0,mat('amsBody','#4a5250'),wardrobe);
     for(let i=0;i<4;i++)box(.065,.13,.012,x-.14+i*.094,1.94,.193,mat('amsWindow','#26302d'),wardrobe);
   }
+  const doors=[];
   for(const x of [-.47,.47]){
     const panel=new THREE.Group();panel.position.set(x,0,.32);panel.rotation.y=x<0?-1:1;wardrobe.add(panel);
+    panel.name=x<0?'wardrobeDoorLeft':'wardrobeDoorRight';doors.push(panel);
     const centre=x<0?.235:-.235;box(.47,2.3,.028,centre,1.19,0,trim,panel);
     for(const y of [.55,1.3,2.02])box(.36,.5,.012,centre,y,.02,mat('wardrobeInset','#e1ddd2'),panel);
+    cyl(.009,.009,.12,x<0?.41:-.41,1.15,.045,metal,panel);
   }
-  return { led };
+  let angle=1.35,target=1.35,last=null;
+  const pose=()=>{doors[0].rotation.y=angle===0?0:-angle;doors[1].rotation.y=angle;};pose();
+  const wardrobeControl={
+    root:wardrobe,
+    setDoor(value,{immediate=false}={}){
+      if(!['open','closed'].includes(value))throw new TypeError('Invalid wardrobe door state');
+      wardrobe.userData.door=value;target=value==='open'?1.35:0;
+      if(immediate){angle=target;pose();}
+    },
+    animate(seconds){
+      if(!Number.isFinite(seconds))throw new TypeError('Finite animation time required');
+      const elapsed=last===null?0:Math.max(0,Math.min(.1,seconds-last));last=seconds;
+      angle+=(target-angle)*(1-Math.exp(-elapsed*5));
+      if(Math.abs(target-angle)<.0001)angle=target;
+      pose();
+    }
+  };
+  wardrobeControl.setDoor('open',{immediate:true});
+  return { led, wardrobe:wardrobeControl, printerAnchors:{a1:{root:shelf,head:a1Head},h2c:{root:wardrobe,head:h2cHead}}, cheerlights:{material:cheerMaterial,mesh:cheerStrip,light:cheerLight} };
 }

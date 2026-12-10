@@ -4,6 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPreviewState, setPreviewValue, ROOM_CHANNELS } from '../public/room-state.js';
 
+test('wardrobe doors are preview-only and independent of printer status',()=>{
+  const initial=createPreviewState(),closed=setPreviewValue(initial,'wardrobe.door','closed');
+  assert.equal(initial.wardrobe.door,'open');assert.equal(closed.wardrobe.door,'closed');
+  assert.deepEqual(closed.printers,initial.printers);assert.deepEqual(closed.lights,initial.lights);
+  assert.throws(()=>setPreviewValue(initial,'wardrobe.door','unlocked'));
+});
+
 test('four lights are independent and updates do not mutate old state', () => {
   const initial = createPreviewState();
   for (const light of ['tall', 'small', 'soldering', 'ceiling']) {

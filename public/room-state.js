@@ -13,6 +13,10 @@ export const ROOM_CHANNELS = Object.freeze({
   'outside.weather': Object.freeze(['clear', 'cloud', 'rain', 'storm', 'unknown']),
   'printers.a1': printer, 'printers.h2c': printer,
   'panda.presence': Object.freeze(['present', 'absent', 'unknown']),
+  'riley.presence': Object.freeze(['present', 'absent', 'unknown']),
+  'christmas.mode': Object.freeze(['off', 'on']),
+  'wardrobe.door': Object.freeze(['open', 'closed']),
+  'scalextric.mode': Object.freeze(['off', 'on']),
   'heating.demand': power,
 });
 
@@ -24,6 +28,9 @@ export function createPreviewState() {
     outside: { time: 'dusk', weather: 'clear' },
     printers: { a1: 'unknown', h2c: 'unknown' },
     panda: { presence: 'unknown' }, heating: { demand: 'unknown' },
+    riley: { presence: 'unknown' }, christmas: { mode: 'off' },
+    wardrobe: { door: 'open' },
+    scalextric: { mode: 'off' },
   };
 }
 

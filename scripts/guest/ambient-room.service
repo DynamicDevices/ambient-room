@@ -13,7 +13,7 @@ ConditionPathExists=/etc/ambient-room/stream-key.cred
 Type=exec
 User=ambient
 Group=ambient
-Environment=STOP_AT=2026-12-10T01:39:00Z
+Environment=STOP_AT=2026-12-12T01:39:00Z
 LoadCredentialEncrypted=stream-key:/etc/ambient-room/stream-key.cred
 ExecStart=/usr/bin/python3 /opt/ambient-room/stream-room.py --media /opt/ambient-room/room.mp4
 Restart=no

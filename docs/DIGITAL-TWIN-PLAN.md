@@ -12,6 +12,24 @@ Home Assistant through MQTT. Start read-only: no viewer-to-home control and no
 automatic physical actuation. Keep the current gentle soundtrack and known-good
 YouTube loop until a replacement has passed local and live acceptance.
 
+Alex added on10December2026: Christmas mode should play Christmassy ambient
+tunes. Use a gentle original seasonal score while `christmas.mode` is on and
+return to the accepted everyday music when off. Keep browser playback opt-in
+and retain user volume/mute settings across mode changes. Do not copy commercial
+recordings or assume that a familiar carol arrangement has broadcast rights.
+Preview and obtain listener acceptance before changing active audio. Automatic
+mode switching, transition/loop qualification and actual guest/YouTube listening
+remain required; an offline music preview does not complete this integration.
+
+Local candidate: the async `prepareSeasonalSoundtrack` entry point prepares the
+same original seasonal PCM in a dedicated worker, then exposes opt-in playback
+and explicit fresh/unknown Christmas-state selection. Twelve focused tests cover
+PCM identity, bounded track transitions, mute/pause, stale fallback and worker
+cleanup. The room page and sender do not select it yet. Obtain listener
+acceptance and qualify actual browser transitions before wiring it into the
+existing scene and the separately constrained broadcast audio path. Do not
+rebuild a frozen scene bundle while its capture workload still uses it.
+
 Photos, annotations identifying people/vehicles, EXIF, readable screens, household
 entity IDs, addresses and credentials stay outside this public repository.
 Screens use invented or explicitly approved content, not desktop mirroring.
@@ -48,6 +66,7 @@ object placement configurable rather than baking it into the state transport.
 | Tall lamp | on/off; later supported brightness/colour | Bulb, shade and warm light spill |
 | Small lamp | on/off; later supported brightness | Shade glow and light around its table/couch |
 | Bench LEDs | One group on/off; later brightness | Individual warm points and bench illumination |
+| CheerLights Easter egg | Public CheerLights colour, separate from HA lamp/bench circuits | Exposed RGB LED points under the front edge of the shelf above the A1 Mini, with gentle coloured spill onto the printer and wall |
 | Ceiling light | on/off; later supported brightness/colour | Pendant glow and general room lighting |
 | Working monitor | Independent enabled/content selection | Safe procedural project/code/music/status graphics |
 | Bench monitor | Independent enabled/content selection | Safe project/printing/Remote Lab graphics |
@@ -61,6 +80,23 @@ markings and claim them accurate. A manual HA presence helper is the initial
 proposal, not inferred occupancy. Printer status/progress does not reveal the
 actual printed model unless separately agreed. Heating demand is not measured
 radiator temperature. Real weather and creative weather must be visibly distinct.
+
+### CheerLights shelf strip
+
+Alex requested this additional feature on 9 December and supplied another private
+photo to confirm the placement. Keep the warm spotlights separate. Use the public
+CheerLights channel's validated hex colour, not executable scene commands. The
+local server fetches a fixed HTTPS endpoint on demand with a shared 20-second
+cache, timeout, response-size limit and no credentials. A failed or stale feed
+goes dark rather than inventing a fresh colour. A colour unchanged for hours is
+still current when the public endpoint has been successfully checked recently.
+
+The interactive scene now has the separate strip and feed client in local source;
+this is not yet a deployed YouTube feature. Offline panorama capture deliberately
+does not fetch changing public data. A streaming implementation must composite
+the strip's colour dynamically and needs separately covered public-feed egress
+or an approved local relay. The existing one-lamp live-change approval does not
+silently authorise this new network path. Retain the audience-facing h/t to Hans.
 
 ## State and delivery design
 
@@ -90,6 +126,24 @@ radiator temperature. Real weather and creative weather must be visibly distinct
   independent flat masks. Compare that approach against full scene rendering.
 
 ## Delivery order and acceptance
+
+### Restricted receiving broker design (not deployed)
+
+The existing Home Assistant addon authentication plugin did not enforce the
+attempted per-user native ACL as expected. Keep its original household setup;
+do not weaken or repeatedly patch that authentication path. The current design
+is a one-way exact-topic native bridge into a separate TLS-only Mosquitto broker
+in the ambient container. Enforce separate write-only bridge and read-only
+renderer credentials there. This adds an inbound service/firewall exception and
+needs its own exact security review and signed approval before deployment.
+
+The subscriber supports an optional absolute `ca_file`, scoped to its SSL
+context, with certificate-chain and DNS-name verification unchanged. It does
+not install global roots or turn on an actual connection by itself. Package
+security, bridge identity, real ACL denials, freshness/reconnect, guest isolation
+and actual YouTube lamp playback are still delivery gates. Local fixture
+AppArmor denials must be resolved through permitted configuration paths, never
+by bypassing or disabling the profile.
 
 1. **Local foundation (started):** save this plan, introduce independently tested
    scene-state values, add four independent light controls to the existing model.

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Assisted-by: Briar. h/t Hans Scharler — https://cheerlights.com/live/
+// Settings are private deployment metadata, never checked into this public repo.
+import {readFile,writeFile,mkdir,mkdtemp,copyFile,readdir} from 'node:fs/promises';
+import {resolve,dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {build} from 'esbuild';
+import {accessSettings} from '../cloudflare/worker.mjs';
+
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+if(process.argv.length!==3)throw new Error('Provide one private deployment settings JSON path');
+const settings=JSON.parse(await readFile(process.argv[2],'utf8'));
+accessSettings(settings);
+await mkdir(join(root,'artifacts'),{recursive:true});
+const stage=await mkdtemp(join(root,'artifacts/cloudflare-preview-'));
+const assets=join(stage,'assets');await mkdir(assets,{mode:0o700});
+await build({entryPoints:[join(root,'public/room3d.js')],bundle:true,format:'esm',legalComments:'linked',outfile:join(assets,'room3d.bundle.js')});
+const html=(await readFile(join(root,'public/room3d.html'),'utf8'))
+  .replace('<head>','<head><meta name="ambient-live" content="tall">')
+  .replace('The room is yours. The light is a preview.','The tall lamp follows Home Assistant. Everything else is a local preview.')
+  .replace('SIMULATED · HOME ASSISTANT NOT CONNECTED','TALL LAMP LIVE · OTHER CONTROLS SIMULATED')
+  .replace('Nothing in your home is being controlled or observed.','The tall lamp’s reported state is observed read-only. Nothing in your home is controlled.')
+  .replace('LOCAL ONLY · NO BROADCAST','PRIVATE PREVIEW · NO HOME CONTROL')
+  .replace('href="/">← 2D stream','href="/explore/">Room preview')
+  .replace('Third-party notices</a>','Third-party notices</a> · <a href="/source.tar.gz">Source (GPLv3+)</a>');
+await writeFile(join(assets,'room3d.html'),html,{mode:0o600});
+for(const file of ['room3d.css'])await copyFile(join(root,'public',file),join(assets,file));
+for(const file of ['LICENSE','ATTRIBUTION.md'])await copyFile(join(root,file),join(assets,file));
+await writeFile(join(assets,'THIRD_PARTY_NOTICES.txt'),await readFile(join(root,'public/THIRD_PARTY_NOTICES.txt'),'utf8')+'\n\nWorker JWT verification: jose 6.3.1\n\n'+await readFile(join(root,'node_modules/jose/LICENSE.md'),'utf8'),{mode:0o600});
+// Exact corresponding source, not a repository archive: no photos, artifacts,
+// private deployment settings, credentials or email allowlist can enter it.
+const source=join(stage,'source');await mkdir(source,{mode:0o700});
+const sourceNames=['LICENSE','ATTRIBUTION.md','AGENTS.md','package.json','package-lock.json','cheerlights.mjs','cloudflare/worker.mjs','cloudflare/lamp-live.mjs','scripts/build-cloudflare-preview.mjs','public/room3d.html','public/room3d.css','public/THIRD_PARTY_NOTICES.txt',
+  ...(await readdir(join(root,'public'))).filter(name=>/^room[\w-]*\.js$/.test(name)&&!name.endsWith('.bundle.js')).map(name=>'public/'+name)];
+for(const name of sourceNames){await mkdir(dirname(join(source,name)),{recursive:true});await copyFile(join(root,name),join(source,name));}
+await writeFile(join(source,'BUILD.txt'),'Ambient Room private preview. Assisted-by: Briar.\nGPL-3.0-or-later; h/t Hans Scharler — https://cheerlights.com/live/\nRun npm ci, then npm run build to rebuild the browser bundle.\nThe hosted HTML changes its local-only label and adds the source-download link.\nCloudflare deployment requires private ACCESS_ISSUER, ACCESS_AUD and ACCESS_EMAILS settings; none are included.\n',{mode:0o600});
+execFileSync('tar',['-czf',join(assets,'source.tar.gz'),'-C',source,'.'],{timeout:10000});
+const config={name:'ambient-room-preview',account_id:'51e90cf10e3adee37feb278efd429c74',main:join(root,'cloudflare/worker.mjs'),
+  compatibility_date:'2026-12-09',compatibility_flags:['nodejs_compat'],workers_dev:false,preview_urls:false,
+  routes:[{pattern:'ambient.dynamicdevices.co.uk',custom_domain:true},{pattern:'ambient-feed.dynamicdevices.co.uk',custom_domain:true}],
+  durable_objects:{bindings:[{name:'TALL_LAMP',class_name:'TallLamp'}]},
+  migrations:[{tag:'tall-lamp-v1',new_sqlite_classes:['TallLamp']}],
+  assets:{directory:assets,binding:'ASSETS',run_worker_first:true,html_handling:'none',not_found_handling:'none'},
+  vars:{ACCESS_ISSUER:settings.ACCESS_ISSUER,ACCESS_AUD:settings.ACCESS_AUD,ACCESS_EMAILS:settings.ACCESS_EMAILS},
+  observability:{enabled:false}};
+await writeFile(join(stage,'wrangler.json'),JSON.stringify(config,null,2)+'\n',{mode:0o600});
+const names=['room3d.html','room3d.css','room3d.bundle.js','room3d.bundle.js.LEGAL.txt','LICENSE','ATTRIBUTION.md','THIRD_PARTY_NOTICES.txt','source.tar.gz'];
+const hashes={};for(const name of names)hashes[name]=createHash('sha256').update(await readFile(join(assets,name))).digest('hex');
+hashes['worker.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/worker.mjs'))).digest('hex');
+hashes['lamp-live.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/lamp-live.mjs'))).digest('hex');
+await writeFile(join(stage,'manifest.json'),JSON.stringify({files:hashes,privatePhotosIncluded:false,source:root},null,2)+'\n',{mode:0o600});
+console.log(JSON.stringify({config:join(stage,'wrangler.json'),manifest:join(stage,'manifest.json'),assetCount:names.length}));
