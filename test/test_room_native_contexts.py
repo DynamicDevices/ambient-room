@@ -291,7 +291,7 @@ class ContextSelectionTests(unittest.TestCase):
         self.graphs[0].close.assert_called_once()
 
     @patch('room_native_config.load_offline_runtime')
-    def test_slow_retirement_holds_without_starting_another_graph(self, load):
+    def test_slow_retirement_keeps_labelled_previous_room_without_second_graph(self, load):
         load.side_effect = self.load
         entered,release = threading.Event(),threading.Event()
         def delayed_close():
@@ -301,15 +301,17 @@ class ContextSelectionTests(unittest.TestCase):
             owner.prime(self.a,NOW,0,timeout=1)
             self.graphs[0].close.side_effect = delayed_close
             try:
-                with self.assertRaises(ValueError):owner(self.b,NOW,.05)
+                previous=owner(self.b,NOW,.05)
+                self.assertEqual(owner.presentation_state,'room-context-updating')
+                self.assertTrue(np.all(previous==1))
                 self.assertTrue(entered.wait(1))
                 start = time.monotonic()
                 source = RoomFrameSource(lambda:self.b,owner,
                     np.full((4,8,3),80,np.uint8),np.full((4,8,3),160,np.uint8),
                     width=8,height=4,now=lambda:NOW)
                 image,state=source.frame(.1)
-                self.assertEqual(state,'holding')
-                self.assertTrue(np.all(image==80))
+                self.assertEqual(state,'room-context-updating')
+                self.assertFalse(np.all(image==80))
                 self.assertLess(time.monotonic()-start,.2)
                 self.assertEqual(load.call_count,1)
             finally:release.set()
@@ -318,6 +320,44 @@ class ContextSelectionTests(unittest.TestCase):
             image,state=source.frame(.2)
             self.assertEqual(state,'room')
             self.assertTrue(np.all(image==2))
+
+    @patch('room_native_config.load_offline_runtime')
+    def test_previous_frame_is_owned_and_new_requests_cannot_renew_its_deadline(self, load):
+        load.side_effect=self.load
+        instant=[0.]
+        owner=self.runtime();owner._clock=lambda:instant[0]
+        with owner:
+            returned=owner.prime(self.a,NOW,0,timeout=1)
+            returned[:]=99
+            with owner._graph:
+                old=owner(self.b,NOW,.05)
+                self.assertTrue(np.all(old==1))
+                self.assertFalse(old.flags.writeable)
+                for elapsed in (-1,float('nan'),float('inf'),True):
+                    with self.assertRaisesRegex(ValueError,'finite video phase'):
+                        owner(self.b,NOW,elapsed)
+                instant[0]=MAX_AGE/1000+1
+                with self.assertRaisesRegex(ValueError,'expired'):
+                    owner(self.b,NOW,.1)
+
+    @patch('room_native_config.load_offline_runtime')
+    def test_player_contexts_never_cache_audio_clock_dependent_pixels(self, load):
+        load.side_effect=self.load
+        with self.runtime([member(self.a,player=True),member(self.b,player=True)]) as owner:
+            owner.prime(self.a,NOW,0,timeout=1)
+            with owner._graph:
+                with self.assertRaisesRegex(ValueError,'no valid previous'):
+                    owner(self.b,NOW,.05)
+            self.assertIsNone(owner._previous)
+
+    @patch('room_native_config.load_offline_runtime')
+    def test_render_failure_invalidates_previous_presentation(self, load):
+        load.side_effect=self.load
+        with self.runtime() as owner:
+            owner.prime(self.a,NOW,0,timeout=1)
+            self.graphs[0].side_effect=ValueError('bad renderer')
+            with self.assertRaisesRegex(ValueError,'bad renderer'):owner(self.a,NOW,.05)
+            self.assertIsNone(owner._previous)
 
 
 @unittest.skipUnless(BINARY,'set AMBIENT_NATIVE_COMPOSITOR to compiled diagnostic')
@@ -402,6 +442,29 @@ class ContextCatalogTests(unittest.TestCase):
             self.assertIs(current,owner._active)
         self.assertEqual(current.motion._native.process.returncode,0)
         self.assertFalse(current.preparer._thread.is_alive())
+
+    def test_real_native_previous_frame_survives_only_a_supported_pending_switch(self):
+        owner,state=self.load()
+        changed=copy.deepcopy(state)
+        for row in changed['records']:
+            if row['channel']=='panda.presence':row['value']='present'
+        with owner:
+            first=owner.prime(state,NOW,0,timeout=1)
+            old=owner._active
+            with owner._graph:
+                previous=owner(changed,NOW,.05)
+                np.testing.assert_array_equal(previous,first)
+                self.assertFalse(previous.flags.writeable)
+                self.assertEqual(owner.presentation_state,'room-context-updating')
+                self.assertIs(owner._active,old)
+            owner.prime(changed,NOW,.1,timeout=1)
+            self.assertIsNot(owner._active,old)
+            self.assertEqual(old.motion._native.process.returncode,0)
+            unsupported=copy.deepcopy(changed)
+            for row in unsupported['records']:
+                if row['channel']=='riley.presence':row['value']='present'
+            with self.assertRaisesRegex(ValueError,'no unique'):owner(unsupported,NOW,.15)
+            self.assertIsNone(owner._previous)
         self.assertFalse(owner._thread.is_alive())
 
     def test_changed_member_refused_before_any_native_construction(self):

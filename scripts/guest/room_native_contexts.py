@@ -12,6 +12,8 @@ from pathlib import Path
 import threading
 import time
 
+import numpy as np
+
 from room_animation_assets import _digest, _fields, _read, _sha
 from room_compositor import render_plan
 from room_light_response import response_key
@@ -23,6 +25,10 @@ class ContextRequest:
     member: dict
     observed_now: int | float
     valid_until: float
+
+
+class ContextPreparing(ValueError):
+    """A supported exact context is loading, not an asset/render failure."""
 
 
 class NativeRoomContexts:
@@ -40,6 +46,7 @@ class NativeRoomContexts:
         self._clock=clock;self.shutdown_timeout=shutdown_timeout
         self.has_prepared_player=any(member['has_player'] for member in members)
         self.presentation_state='holding'
+        self._previous=None
 
     def start(self):
         with self._condition:
@@ -72,6 +79,7 @@ class NativeRoomContexts:
                 # Unsupported input cancels pending publication, not just its
                 # current render. A slow old request must not become current.
                 self._desired=None;self._version+=1;self._condition.notify_all()
+                self._previous=None
                 raise
             selected=candidates[0];key=selected['geometry']
             if self._failed==key:raise ValueError('native context failed; no unchanged automatic retry')
@@ -137,24 +145,60 @@ class NativeRoomContexts:
     def _acquire(self,request,*,timeout=None):
         acquired=(self._graph.acquire(False) if timeout is None
                   else self._graph.acquire(timeout=max(0.,timeout)))
-        if not acquired:raise ValueError('native context is preparing')
+        if not acquired:raise ContextPreparing('native context is preparing')
         try:
             with self._condition:
                 self._check()
                 if not self._current(request) or self._key!=request.member['geometry']:
-                    raise ValueError('native context is preparing or superseded')
+                    raise ContextPreparing('native context is preparing or superseded')
                 return self._active
         except BaseException:
             self._graph.release()
             raise
 
+    def _remember(self,image,request,state):
+        # One owned frame, not another native graph. Never retain player pixels:
+        # their track/level indication must follow the actual produced audio.
+        width,height=self._size
+        if (not isinstance(image,np.ndarray) or image.dtype!=np.uint8
+                or image.shape!=(height,width,3) or state not in ('room','room-updating')):
+            raise ValueError('matching complete RGB context frame required')
+        if self.has_prepared_player or state!='room':return
+        frame=image.copy();frame.flags.writeable=False
+        with self._condition:
+            if self._current(request):
+                self._previous=(frame,request.member['geometry'],request.valid_until)
+
+    def _pending_frame(self,request):
+        with self._condition:
+            self._check()
+            if (self.has_prepared_player or not self._current(request)
+                    or self._failed==request.member['geometry'] or self._previous is None):
+                raise ContextPreparing('no valid previous room presentation')
+            frame,key,deadline=self._previous
+            if key==request.member['geometry'] or deadline<=self._clock():
+                raise ContextPreparing('previous room presentation expired')
+            # Clearly labelled old presentation, never claimed as the new state.
+            # New requests cannot renew this frame's original observation life.
+            self.presentation_state='room-context-updating'
+            return frame
+
     def __call__(self,snapshot,now,elapsed):
         self.presentation_state='holding'
-        runtime=self._acquire(self._request(snapshot,now))
+        if (type(elapsed) not in (int,float) or not math.isfinite(elapsed)
+                or elapsed<0 or not math.isfinite(elapsed*20)):
+            raise ValueError('finite video phase required')
+        request=self._request(snapshot,now)
+        try:runtime=self._acquire(request)
+        except ContextPreparing:return self._pending_frame(request)
         try:
             image=runtime(snapshot,now,elapsed)
             self.presentation_state=runtime.presentation_state
+            self._remember(image,request,runtime.presentation_state)
             return image
+        except BaseException:
+            with self._condition:self._previous=None
+            raise
         finally:self._graph.release()
 
     def render_with_playback(self,snapshot,now,elapsed,playback):
@@ -184,13 +228,16 @@ class NativeRoomContexts:
             if self._failed==request.member['geometry']:
                 raise ValueError('native context failed; no unchanged automatic retry')
         runtime=self._acquire(request,timeout=deadline-time.monotonic())
-        try:return runtime.prime(snapshot,now,elapsed,timeout=max(0.,deadline-time.monotonic()))
+        try:
+            image=runtime.prime(snapshot,now,elapsed,timeout=max(0.,deadline-time.monotonic()))
+            self._remember(image,request,runtime.presentation_state)
+            return image
         finally:self._graph.release()
 
     def close(self):
         with self._condition:
             if self._closed:return
-            self._closing=True;self._desired=None;self._condition.notify_all()
+            self._closing=True;self._desired=None;self._previous=None;self._condition.notify_all()
             thread=self._thread
         deadline=time.monotonic()+self.shutdown_timeout
         if thread is not None:

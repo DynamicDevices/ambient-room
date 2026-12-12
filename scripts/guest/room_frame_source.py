@@ -45,17 +45,23 @@ class RoomFrameSource:
             'N': (17,25,25,21,19,19,17), 'G': (14,17,16,23,17,17,14),
             'L': (16,16,16,16,16,16,31), 'H': (17,17,17,31,17,17,17),
             'S': (15,16,16,14,1,1,30), '.': (0,0,0,0,0,6,6),
+            'R': (30,17,17,30,20,18,17), 'O': (14,17,17,17,17,17,14),
+            'M': (17,27,21,21,17,17,17),
             ' ': (0,0,0,0,0,0,0),
         }
-        badge = np.empty((18, 132, 3), dtype=np.uint8)
-        badge[:] = (22, 32, 38)
-        for column, letter in enumerate('UPDATING LIGHTS...'):
-            for row, bits in enumerate(glyphs[letter]):
-                for bit in range(5):
-                    if bits & (1 << (4-bit)):
-                        badge[5+row, 5+column*6+bit] = (235, 186, 98)
-        self._updating_badge = np.repeat(np.repeat(badge, 2, axis=0), 2, axis=1)
-        self._updating_badge.flags.writeable = False
+        self._updating_badges = {}
+        for state, label in (('room-updating', 'UPDATING LIGHTS...'),
+                             ('room-context-updating', 'UPDATING ROOM...')):
+            badge = np.empty((18, 132, 3), dtype=np.uint8)
+            badge[:] = (22, 32, 38)
+            for column, letter in enumerate(label):
+                for row, bits in enumerate(glyphs[letter]):
+                    for bit in range(5):
+                        if bits & (1 << (4-bit)):
+                            badge[5+row, 5+column*6+bit] = (235, 186, 98)
+            badge = np.repeat(np.repeat(badge, 2, axis=0), 2, axis=1)
+            badge.flags.writeable = False
+            self._updating_badges[state] = badge
 
     def _check(self, frame):
         if (not isinstance(frame, np.ndarray) or frame.dtype != np.uint8
@@ -104,12 +110,12 @@ class RoomFrameSource:
                      self.render_with_playback(selected, before, elapsed, copy.deepcopy(playback)))
             self._check(image)
             state = getattr(self.render, 'presentation_state', 'room')
-            if state not in ('room', 'room-updating'):
+            if state not in ('room', 'room-updating', 'room-context-updating'):
                 raise ValueError('valid room presentation status required')
-            if state == 'room-updating':
+            if state in self._updating_badges:
                 image = image.copy()
                 h, w = min(36, self.height), min(264, self.width)
-                image[:h, :w] = self._updating_badge[:h, :w]
+                image[:h, :w] = self._updating_badges[state][:h, :w]
                 image.flags.writeable = False
         except Exception:
             # Never log renderer exceptions, which might contain private data.

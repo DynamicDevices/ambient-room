@@ -75,6 +75,19 @@ class RoomFrameTests(unittest.TestCase):
         self.assertEqual(state,'unavailable')
         np.testing.assert_array_equal(frame,self.unavailable)
 
+    def test_context_update_has_a_distinct_label_and_never_mutates_rendered_pixels(self):
+        image=np.full((64,320,3),91,np.uint8)
+        def render(*unused):return image
+        render.presentation_state='room-context-updating'
+        provider=RoomFrameSource(lambda:self.snapshot,render,image,image,width=320,height=64,now=lambda:self.clock)
+        room,state=provider.frame(0)
+        self.assertEqual(state,'room-context-updating')
+        self.assertTrue(np.all(image==91))
+        render.presentation_state='room-updating'
+        lights,_=provider.frame(.05)
+        self.assertFalse(np.array_equal(room[:36,:264],lights[:36,:264]))
+        np.testing.assert_array_equal(room[36:],image[36:])
+
     def playback_adapter(self, render):
         return RoomFrameSource(lambda: self.snapshot, self.renderer, self.holding, self.unavailable,
             width=4, height=2, now=lambda: self.clock, render_with_playback=render)

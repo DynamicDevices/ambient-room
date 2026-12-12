@@ -2,6 +2,19 @@
 
 ## Latest delivery evidence
 
+- Prepared-context transitions, 12 December: supported non-player room changes
+  retain one immutable, still-valid previous image labelled Updating room while
+  the next native context loads. The writer counts these frames separately;
+  they are not current-state frames. Unknown contexts, expired observations,
+  failed rendering and changed-source assets are not admitted by this fallback.
+  Player catalogs deliberately do not cache audio-clock-dependent pixels.
+  All 554 Python tests pass, including actual Rust subprocess transition and
+  retirement checks. A separate local synthetic writer smoke encoded/decoded
+  240 frames at 1080p/20fps: 160 current, 80 context-updating, zero holding,
+  unavailable or black frames, with ordered nonzero AAC. This is not full-room
+  or guest qualification. Matching corrected-scene assets and full integrated
+  lighting/animation/music/resource acceptance remain outstanding. Printers are
+  deferred at Alex's request; no full capture or live-stream change was made.
 - Remaining-work update, 12 December: all 199 JavaScript tests pass after fixing
   the Cloudflare test clock, without changing production trial expiry or auth
   checks. The native-player ownership fixture now exposes the current renderer
