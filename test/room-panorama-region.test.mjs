@@ -31,3 +31,26 @@ test('invalid cube regions are rejected before invoking the graphics backend',()
     assert.deepEqual(calls,[]);
   }finally{panorama.dispose();}
 });
+
+test('only an opaque colour background selects complete-room coverage on every output path',()=>{
+  const scene=new THREE.Scene(),draws=[];
+  const renderer={toneMappingExposure:1.05,setPixelRatio(){},setSize(){},setRenderTarget(){},
+    render(screen){
+      const shader=screen.children[0].material;
+      draws.push({opaque:shader.uniforms.opaqueBackground.value,fragment:shader.fragmentShader});
+    },readRenderTargetPixels(target,x,y,w,h,pixels){pixels.fill(0);}};
+  const update=THREE.CubeCamera.prototype.update;
+  THREE.CubeCamera.prototype.update=()=>{};
+  const panorama=makePanorama(renderer,scene,{width:16,height:8,faceSize:8});
+  try{
+    for(const background of [new THREE.Color('#303641'),null,new THREE.Texture(),new THREE.Color('#000000')]){
+      scene.background=background;
+      for(const options of [{},{readPixels:true},{readLinearPixels:true}]){
+        panorama.render(options);
+        const draw=draws.at(-1);
+        assert.equal(draw.opaque,background?.isColor===true);
+        assert.match(draw.fragment,/if\s*\(opaqueBackground\)/);
+      }
+    }
+  }finally{panorama.dispose();THREE.CubeCamera.prototype.update=update;}
+});

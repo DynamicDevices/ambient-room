@@ -2,6 +2,17 @@
 
 ## Latest delivery evidence
 
+- Opaque panorama export, 12 December: the first corrected-scene single-pose
+  capture failed strict reference validation because 24,275 pixels had alpha
+  0.99951171875 rather than 1. The panorama now declares complete coverage only
+  when the scene has an opaque colour background; transparent object exports
+  retain sampled coverage. An actual hardware comparison reproduced the old
+  full-room reference exactly, then found zero RGB changes and zero partial
+  full-room pixels after the fix. The separately captured status layer remained
+  byte-identical, including 205 fractional-alpha pixels. All 200 JavaScript
+  tests pass. New source-bound single-pose lighting samples and numerical checks
+  are in progress; the rejected captures are preserved, not modified or admitted.
+  This does not qualify animation, native lighting, audio, guest or live video.
 - Prepared-context transitions, 12 December: supported non-player room changes
   retain one immutable, still-valid previous image labelled Updating room while
   the next native context loads. The writer counts these frames separately;
