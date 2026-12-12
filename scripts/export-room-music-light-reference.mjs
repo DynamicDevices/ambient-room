@@ -22,7 +22,7 @@ async function bound(path,limit){
 }
 
 export async function exportMusicLightReference({source,expectedScene,expectedGraphics,parent,resume,
-    session,clock=Date.now,deadline=clock()+150000,onCheckpoint=async()=>{}}){
+    session,seconds=0,clock=Date.now,deadline=clock()+150000,onCheckpoint=async()=>{}}){
   assert.ok(Buffer.isBuffer(source)&&source.length>0&&source.length<=16*1024*1024);
   assert.match(expectedScene,/^[0-9a-f]{64}$/);assert.equal(sha(source),expectedScene);
   assert.ok(expectedGraphics&&typeof expectedGraphics==='object'&&!Array.isArray(expectedGraphics));
@@ -30,7 +30,7 @@ export async function exportMusicLightReference({source,expectedScene,expectedGr
   assert.ok(resume===undefined||/^joint-light-music-[A-Za-z0-9]+$/.test(resume));
   assert.ok(typeof clock==='function'&&Number.isFinite(deadline)&&typeof onCheckpoint==='function');
   const bytes=Buffer.from(source),graphics=structuredClone(expectedGraphics);
-  const original=lightInteractionCases('pets',0);
+  const original=lightInteractionCases('pets',seconds);
   const music=values=>values.map(row=>row.channel==='monitors.soldering'?{...row,value:'music'}:{...row});
   const design={...original,active:music(original.active),rows:original.rows.map(row=>({...row,values:music(row.values)}))};
   const directory=resume?join(parent,resume):await mkdtemp(join(parent,'joint-light-music-'));
@@ -64,7 +64,7 @@ export async function exportMusicLightReference({source,expectedScene,expectedGr
       await checkpoint();
       for(let index=manifest.completed.length;index<design.rows.length;index++){
         if(clock()>deadline)break;
-        const captured=await capture(design.rows[index].values,0);
+        const captured=await capture(design.rows[index].values,design.seconds);
         assert.ok(Buffer.isBuffer(captured));assert.equal(captured.length,size);
         const file=`frame-${index}.rgba16`,path=join(directory,file);
         try{await writeFile(path,captured,{flag:'wx',mode:0o600});}
@@ -79,7 +79,7 @@ export async function exportMusicLightReference({source,expectedScene,expectedGr
       }
       manifest.complete=manifest.completed.length===40;await checkpoint();
     }
-    return {directory,complete:manifest.complete,completed:manifest.completed.length,frames:40,seconds:0,
+    return {directory,complete:manifest.complete,completed:manifest.completed.length,frames:40,seconds:design.seconds,
       synthetic_fixture:true,continuous_cycle_qualified:false,live_acceptance:false};
   };
   return session?work(session):withOfflineRoomCapture(work,{sceneBundle:bytes});
