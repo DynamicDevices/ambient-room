@@ -26,10 +26,10 @@ diagnostic = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(diagnostic)
 
 
-def main(directory, codec='zlib'):
+def main(directory, codec='zlib', *, scene_bundle=None):
     if codec not in ('zlib', 'lz4-block'):
         raise ValueError('known response codec required')
-    manifest, files = diagnostic.read_capture(directory)
+    manifest, files = diagnostic.read_capture(directory, scene_bundle=scene_bundle)
     directory = directory.resolve(strict=True)
     now = 1796896800000
     stamp = datetime.fromtimestamp(now/1000, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
@@ -68,12 +68,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('capture', type=Path)
     parser.add_argument('--codec', choices=('zlib', 'lz4-block'), default='zlib')
+    parser.add_argument('--scene-bundle', type=Path, help='Exact saved candidate; defaults to the frozen served bundle')
     arguments = parser.parse_args()
     def deadline(signum, frame):
         raise TimeoutError('finite response packing exceeded180seconds')
     signal.signal(signal.SIGALRM, deadline)
     signal.alarm(180)
     try:
-        print(json.dumps(main(arguments.capture, arguments.codec), separators=(',', ':')))
+        print(json.dumps(main(arguments.capture, arguments.codec, scene_bundle=arguments.scene_bundle), separators=(',', ':')))
     finally:
         signal.alarm(0)

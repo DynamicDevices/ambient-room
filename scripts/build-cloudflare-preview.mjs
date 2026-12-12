@@ -10,7 +10,8 @@ import {build} from 'esbuild';
 import {accessSettings} from '../cloudflare/worker.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-if(process.argv.length!==3)throw new Error('Provide one private deployment settings JSON path');
+if(![3,4].includes(process.argv.length)||(process.argv.length===4&&process.argv[3]!=='--room'))throw new Error('Provide private settings JSON path and optional --room');
+const roomLive=process.argv[3]==='--room';
 const settings=JSON.parse(await readFile(process.argv[2],'utf8'));
 accessSettings(settings);
 await mkdir(join(root,'artifacts'),{recursive:true});
@@ -18,15 +19,16 @@ const stage=await mkdtemp(join(root,'artifacts/cloudflare-preview-'));
 const assets=join(stage,'assets');await mkdir(assets,{mode:0o700});
 await build({entryPoints:[join(root,'public/room3d.js')],bundle:true,format:'esm',legalComments:'linked',outfile:join(assets,'room3d.bundle.js')});
 const html=(await readFile(join(root,'public/room3d.html'),'utf8'))
-  .replace('<head>','<head><meta name="ambient-live" content="tall">')
-  .replace('The room is yours. The light is a preview.','The tall lamp follows Home Assistant. Everything else is a local preview.')
-  .replace('SIMULATED · HOME ASSISTANT NOT CONNECTED','TALL LAMP LIVE · OTHER CONTROLS SIMULATED')
-  .replace('Nothing in your home is being controlled or observed.','The tall lamp’s reported state is observed read-only. Nothing in your home is controlled.')
+  .replace('<head>',`<head><meta name="ambient-live" content="${roomLive?'room':'tall'}">`)
+  .replace('The room is yours. The light is a preview.',roomLive?'Read-only room observations. Missing sources remain unknown.':'The tall lamp follows Home Assistant. Everything else is a local preview.')
+  .replace('SIMULATED · HOME ASSISTANT NOT CONNECTED',roomLive?'LIVE OBSERVATION · READ ONLY':'TALL LAMP LIVE · OTHER CONTROLS SIMULATED')
+  .replace('Nothing in your home is being controlled or observed.',roomLive?'Reported room state is observed read-only. Modes follow manual HA helpers. Nothing in your home is controlled.':'The tall lamp’s reported state is observed read-only. Nothing in your home is controlled.')
   .replace('LOCAL ONLY · NO BROADCAST','PRIVATE PREVIEW · NO HOME CONTROL')
   .replace('href="/">← 2D stream','href="/explore/">Room preview')
   .replace('Third-party notices</a>','Third-party notices</a> · <a href="/source.tar.gz">Source (GPLv3+)</a>');
 await writeFile(join(assets,'room3d.html'),html,{mode:0o600});
-for(const file of ['room3d.css'])await copyFile(join(root,'public',file),join(assets,file));
+const musicModules=['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js'];
+for(const file of ['room3d.css',...musicModules])await copyFile(join(root,'public',file),join(assets,file));
 for(const file of ['LICENSE','ATTRIBUTION.md'])await copyFile(join(root,file),join(assets,file));
 await writeFile(join(assets,'THIRD_PARTY_NOTICES.txt'),await readFile(join(root,'public/THIRD_PARTY_NOTICES.txt'),'utf8')+'\n\nWorker JWT verification: jose 6.3.1\n\n'+await readFile(join(root,'node_modules/jose/LICENSE.md'),'utf8'),{mode:0o600});
 // Exact corresponding source, not a repository archive: no photos, artifacts,
@@ -46,7 +48,7 @@ const config={name:'ambient-room-preview',account_id:'51e90cf10e3adee37feb278efd
   vars:{ACCESS_ISSUER:settings.ACCESS_ISSUER,ACCESS_AUD:settings.ACCESS_AUD,ACCESS_EMAILS:settings.ACCESS_EMAILS},
   observability:{enabled:false}};
 await writeFile(join(stage,'wrangler.json'),JSON.stringify(config,null,2)+'\n',{mode:0o600});
-const names=['room3d.html','room3d.css','room3d.bundle.js','room3d.bundle.js.LEGAL.txt','LICENSE','ATTRIBUTION.md','THIRD_PARTY_NOTICES.txt','source.tar.gz'];
+const names=['room3d.html','room3d.css','room3d.bundle.js','room3d.bundle.js.LEGAL.txt',...musicModules,'LICENSE','ATTRIBUTION.md','THIRD_PARTY_NOTICES.txt','source.tar.gz'];
 const hashes={};for(const name of names)hashes[name]=createHash('sha256').update(await readFile(join(assets,name))).digest('hex');
 hashes['worker.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/worker.mjs'))).digest('hex');
 hashes['lamp-live.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/lamp-live.mjs'))).digest('hex');

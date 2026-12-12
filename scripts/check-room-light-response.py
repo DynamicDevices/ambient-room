@@ -36,8 +36,8 @@ diagnostic = module('light_diagnostic', 'check-room-light-interactions.py')
 qualification = module('animation_qualification', 'finalize-room-animation.py')
 
 
-def main(capture, response_path):
-    source, files = diagnostic.read_capture(capture)
+def main(capture, response_path, *, scene_bundle=None):
+    source, files = diagnostic.read_capture(capture, scene_bundle=scene_bundle)
     now = 1796896800000
     stamp = datetime.fromtimestamp(now/1000, timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
     snapshot = {'schema': 1, 'records': [{**row, 'observed_at': stamp, 'expires_at': now+90000} for row in source['active']]}
@@ -143,12 +143,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('capture', type=Path)
     parser.add_argument('response', type=Path)
+    parser.add_argument('--scene-bundle', type=Path, help='Exact saved candidate; defaults to the frozen served bundle')
     arguments = parser.parse_args()
     def deadline(signum, frame):
         raise TimeoutError('finite response qualification exceeded180seconds')
     signal.signal(signal.SIGALRM, deadline)
     signal.alarm(180)
     try:
-        print(json.dumps(main(arguments.capture, arguments.response), separators=(',', ':')))
+        print(json.dumps(main(arguments.capture, arguments.response, scene_bundle=arguments.scene_bundle), separators=(',', ':')))
     finally:
         signal.alarm(0)

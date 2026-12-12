@@ -2,11 +2,13 @@
 
 The shared preview is designed for `ambient.dynamicdevices.co.uk`, not as a
 tunnel into a laptop, container or Home Assistant. The Worker serves an explicit
-asset list and the existing, fixed public CheerLights feed. Scene switches stay
-inside each visitor's browser; they do not operate household devices.
+asset list and the existing, fixed public CheerLights feed. In whole-room
+observation mode, the room follows the protected state feed and model-state
+controls are disabled. Camera and local listening controls do not operate
+household devices. A separate local preview may use simulated state.
 
 Cloudflare Access must protect the entire hostname with its existing email
-one-time-code provider and exactly the four addresses Alex selected. Keep the
+one-time-code provider and exactly the email allowlist Alex approved. Keep the
 allowlist, account credentials and deployment settings private. Do not copy the
 ConnectAssist application's public-path bypasses into this application.
 
@@ -18,10 +20,15 @@ Responses are private/no-store and unsupported methods and paths are rejected.
 
 ## Build and acceptance
 
-Use the pinned dependencies in the lockfile. Run `npm test` and create the
-allowlisted package with `scripts/build-cloudflare-preview.mjs`, passing a
+Use the pinned dependencies in the lockfile. While a qualified frozen browser
+bundle is in use, do not run `npm test`, `npm start` or `npm run build`: their
+build steps overwrite `public/room3d.bundle.js`. Run the relevant tests directly
+with `node --test` instead. Create a separate allowlisted candidate package with
+`scripts/build-cloudflare-preview.mjs`, passing a
 private JSON settings file containing `ACCESS_ISSUER`, `ACCESS_AUD` and the
-JSON-string `ACCESS_EMAILS`. This creates a fresh directory under ignored
+JSON-string `ACCESS_EMAILS`, and `--room` for whole-room observations. That
+builder writes its own candidate bundle without replacing the frozen one.
+This creates a fresh directory under ignored
 `artifacts/`, a private Wrangler configuration and an integrity manifest.
 
 The package contains original procedural geometry, the browser bundle, CSS,
@@ -34,7 +41,7 @@ in isolated Brave using a short-lived synthetic JWT and a loopback-only fixture.
 It is not a real Cloudflare sign-in or evidence that the remote gate is correct.
 
 Before handover, independently read back the exact Access application, its OTP
-provider and four-email policy, check unauthenticated/forged-session denial for
+provider and exact approved email policy, check unauthenticated/forged-session denial for
 the HTML, JS, source download and API, and confirm alternate endpoints are
 disabled. An actual authorised sign-in still requires a real email code; do not
 trigger codes for other people or claim that a fixture tested their mailboxes.

@@ -5,20 +5,25 @@ import { placeRoomObject } from './room-layout.js';
 
 export function addWorkshop({ room, box, cyl, rod, sphere, mat, black, trim, metal, screen }) {
   const group = name => { const object=placeRoomObject(new THREE.Group(),name);room.add(object);return object; };
-  const shelf=group('printerReturn'), wood=mat('benchWood','#795638');
+  // Satin finishes catch the existing CheerLights point source as actual light
+  // spill. Keep receiver albedo/emission neutral; missing colour extinguishes
+  // the source rather than leaving a painted-on live colour on the furniture.
+  const shelf=group('printerReturn'), wood=mat('benchWood','#795638',{roughness:.62});
   box(1.03,.065,1.08,0,.76,0,wood,shelf);
   for(const x of [-.46,.46])for(const z of [-.46,.46])box(.035,.72,.035,x,.36,z,black,shelf);
   for(const x of [-.49,.49])for(const z of [-.12,-.48])box(.035,1.36,.035,x,1.46,z,black,shelf);
   for(const y of [1.5,1.84,2.17])box(1.03,.035,.4,0,y,-.3,wood,shelf);
   // A1 mini: bed, single upright, cross rail and head. Four-spool AMS Lite beside it.
-  const white=mat('printerWhite','#d4d8d5');
-  box(.31,.045,.38,-.24,.82,-.22,white,shelf);box(.045,.44,.05,-.13,1.06,-.08,white,shelf);
-  rod([-.42,1.1,-.21],[-.09,1.1,-.21],.014,metal,shelf);
-  const a1Head=box(.095,.12,.08,-.29,1.07,-.21,white,shelf);box(.23,.015,.24,-.24,.86,-.25,mat('printBed','#625339'),shelf);
+  const a1=new THREE.Group();a1.name='a1Assembly';a1.rotation.y=Math.PI/2;shelf.add(a1);
+  const white=mat('printerWhite','#d4d8d5',{roughness:.52});
+  // Front faces the room (+X), with the bed projecting ahead of the rear upright.
+  box(.31,.045,.38,-.24,.82,.02,white,a1);box(.045,.44,.05,-.13,1.06,-.12,white,a1);
+  rod([-.42,1.1,-.09],[-.09,1.1,-.09],.014,metal,a1);
+  const a1Head=box(.095,.12,.08,-.29,1.07,.01,white,a1);box(.23,.015,.24,-.24,.86,.06,mat('printBed','#625339'),a1);
   for(const [i,y] of [1.06,1.32].entries())for(const [j,x] of [.12,.38].entries()){
-    const reel=cyl(.115,.115,.06,x,y,-.15,mat('reel'+i+j,['#e1e2d9','#596778','#b8c5b7','#586267'][i*2+j]),shelf);reel.rotation.x=Math.PI/2;
-    const hub=cyl(.035,.035,.065,x,y,-.15,black,shelf);hub.rotation.x=Math.PI/2;
-    rod([x,y,-.12],[.2,1.04,-.09],.008,trim,shelf);
+    const reel=cyl(.115,.115,.06,x,y,-.15,mat('reel'+i+j,['#e1e2d9','#596778','#b8c5b7','#586267'][i*2+j]),a1);reel.rotation.x=Math.PI/2;
+    const hub=cyl(.035,.035,.065,x,y,-.15,black,a1);hub.rotation.x=Math.PI/2;
+    rod([x,y,-.12],[.2,1.04,-.09],.008,trim,a1);
   }
   const led=mat('led','#efd9ac',{emissive:'#ffd599',emissiveIntensity:1.5});
   for(const y of [1.5,1.84,2.17])for(const x of [-.47,.47])sphere(.025,x,y,-.08,led,shelf);
@@ -35,10 +40,25 @@ export function addWorkshop({ room, box, cyl, rod, sphere, mat, black, trim, met
   box(.17,.07,.12,-.22,2.23,-.3,mat('piCase','#55715c'),shelf);
   box(.19,.13,.025,.22,2.25,-.25,black,shelf);box(.16,.1,.008,.22,2.25,-.23,screen,shelf);
   const tools=group('toolRacks');
+  const holePositions=new Map([[black,[]],[metal,[]]]);
   for(let row=0;row<4;row++){
     const y=.5+row*.43;box(.62,.41,.025,0,y,0,row%2?trim:black,tools);
-    for(let i=0;i<7;i++)for(let j=0;j<4;j++)box(.012,.026,.004,-.25+i*.082,y-.14+j*.085,.017,row%2?black:metal,tools);
+    for(let i=0;i<7;i++)for(let j=0;j<4;j++)holePositions.get(row%2?black:metal).push([-.25+i*.082,y-.14+j*.085,.017]);
     box(.52,.055,.07,0,y-.1,.05,row%2?black:trim,tools);
+  }
+  // Identical static holes share two draws per pass, not112. Use the existing
+  // box factory's geometry/scale and shadow flags; printer heads and wardrobe
+  // hinges remain independent animated objects. Materials stay shared/live.
+  for(const [material,positions] of holePositions){
+    const prototype=box(.012,.026,.004,0,0,0,material,tools);
+    tools.remove(prototype);
+    const holes=new THREE.InstancedMesh(prototype.geometry,material,positions.length);
+    holes.name='toolRackHoles';holes.castShadow=prototype.castShadow;holes.receiveShadow=prototype.receiveShadow;
+    const matrix=new THREE.Matrix4(),position=new THREE.Vector3();
+    positions.forEach((value,index)=>{
+      matrix.compose(position.fromArray(value),prototype.quaternion,prototype.scale);holes.setMatrixAt(index,matrix);
+    });
+    holes.instanceMatrix.needsUpdate=true;tools.add(holes);
   }
   for(let i=0;i<6;i++){
     const x=-.23+i*.09;rod([x,1.64,.07],[x,1.91,.07],.008,metal,tools);
@@ -71,7 +91,7 @@ export function addWorkshop({ room, box, cyl, rod, sphere, mat, black, trim, met
     for(const y of [.55,1.3,2.02])box(.36,.5,.012,centre,y,.02,mat('wardrobeInset','#e1ddd2'),panel);
     cyl(.009,.009,.12,x<0?.41:-.41,1.15,.045,metal,panel);
   }
-  let angle=1.35,target=1.35,last=null;
+  let angle=0,target=0,last=null;wardrobe.userData.door='closed';
   const pose=()=>{doors[0].rotation.y=angle===0?0:-angle;doors[1].rotation.y=angle;};pose();
   const wardrobeControl={
     root:wardrobe,
@@ -88,6 +108,6 @@ export function addWorkshop({ room, box, cyl, rod, sphere, mat, black, trim, met
       pose();
     }
   };
-  wardrobeControl.setDoor('open',{immediate:true});
-  return { led, wardrobe:wardrobeControl, printerAnchors:{a1:{root:shelf,head:a1Head},h2c:{root:wardrobe,head:h2cHead}}, cheerlights:{material:cheerMaterial,mesh:cheerStrip,light:cheerLight} };
+  wardrobeControl.setDoor('closed',{immediate:true});
+  return { led, wardrobe:wardrobeControl, printerAnchors:{a1:{root:a1,head:a1Head},h2c:{root:wardrobe,head:h2cHead}}, cheerlights:{material:cheerMaterial,mesh:cheerStrip,light:cheerLight} };
 }

@@ -3,7 +3,7 @@
 // One bounded native-GPU session per invocation, never an agent watcher.
 import assert from 'node:assert/strict';
 import {constants} from 'node:fs';
-import {open,mkdir,mkdtemp,lstat,writeFile,rename} from 'node:fs/promises';
+import {open,mkdir,mkdtemp,lstat,readFile,writeFile,rename} from 'node:fs/promises';
 import {join,basename} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
@@ -13,6 +13,15 @@ import {newLightCycle,validateLightCycle,validateCaptureAdvance,sha} from './roo
 import {captureStopControl} from './capture-stop.mjs';
 
 const args=process.argv.slice(2),seeds=[];
+const candidateIndex=args.indexOf('--scene-bundle');
+let sceneBundle;
+if(candidateIndex>=0){
+  const path=args[candidateIndex+1];
+  assert.ok(typeof path==='string'&&path.length>0,'Explicit candidate bundle path required');
+  const info=await lstat(path);assert.ok(info.isFile()&&!info.isSymbolicLink(),'Regular candidate bundle required');
+  sceneBundle=await readFile(path);assert.ok(sceneBundle.length>0,'Nonempty candidate bundle required');
+  args.splice(candidateIndex,2);
+}
 const timingIndex=args.indexOf('--timings'),timings=timingIndex>=0?{frames:0,render_ms:0,reply_and_decode_ms:0,host_decode_ms:0,first:null}:null;
 if(timingIndex>=0)args.splice(timingIndex,1);
 for(let index=args.indexOf('--seed');index>=0;index=args.indexOf('--seed')){
@@ -45,6 +54,7 @@ async function captureMetadata(name){
 }
 const deadline=Date.now()+150000;
 const stop=captureStopControl();
+let startupReported=false;
 try{
 await withOfflineRoomCapture(async session=>{
   const expected=newLightCycle(mode,session.sceneSha256,session.graphics);
@@ -66,11 +76,17 @@ await withOfflineRoomCapture(async session=>{
   await save();
   const capture=async(index,resume)=>exportJointLightCapture(mode,{seconds:index/20,resume,session,deadline,acceptComplete:true,
     onCheckpoint:async progress=>{
+      const previous=catalog.phases.find(row=>row.index===index);
       const record={index,seconds:index/20,directory:basename(progress.directory),capture_sha256:progress.capture_sha256,
         captured:progress.completed,complete:progress.complete};
       const position=catalog.phases.findIndex(row=>row.index===index);
       if(position<0)catalog.phases.push(record);else catalog.phases[position]=record;
       await save();
+      if(!startupReported&&progress.completed>(previous?.captured??0)){
+        startupReported=true;
+        console.log(JSON.stringify({phase:'capture-advanced',directory,index,captured:progress.completed,
+          scene_sha256:session.sceneSha256,capture_sha256:progress.capture_sha256}));
+      }
     }});
   for(const seed of seeds){
     if(stop.signal.aborted)break;
@@ -92,7 +108,7 @@ await withOfflineRoomCapture(async session=>{
     captured_phases:catalog.phases.filter(row=>row.complete).length,required_phases:320,
     partial:catalog.phases.filter(row=>!row.complete).map(({index,captured})=>({index,captured})),
     catalogue_sha256:sha(await readRegular(join(directory,'cycle.json')))}));
-},{signal:stop.signal,onTiming:timings?sample=>{
+},{signal:stop.signal,sceneBundle,onTiming:timings?sample=>{
   timings.frames++;
   for(const key of ['render_ms','reply_and_decode_ms','host_decode_ms'])timings[key]+=sample[key];
   timings.first??=sample;

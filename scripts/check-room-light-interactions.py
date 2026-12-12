@@ -66,7 +66,23 @@ def predict(samples, mask, color):
     return result
 
 
-def read_capture(directory, *, verify_files=True):
+def verify_scene_bundle(expected, scene_bundle=None):
+    """Verify actual bundle bytes, never accept a caller's bare digest claim."""
+    if type(expected) is not str or re.fullmatch('[0-9a-f]{64}', expected) is None:
+        raise ValueError('exact scene SHA256 required')
+    path = (Path(__file__).resolve().parents[1]/'public/room3d.bundle.js'
+            if scene_bundle is None else Path(scene_bundle))
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError('regular scene bundle required')
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(65536), b''):
+            digest.update(chunk)
+    if digest.hexdigest() != expected:
+        raise ValueError('capture no longer matches selected source bundle')
+
+
+def read_capture(directory, *, verify_files=True, scene_bundle=None):
     if type(verify_files) is not bool:
         raise ValueError('explicit file-verification mode required')
     if directory.is_symlink():
@@ -80,9 +96,7 @@ def read_capture(directory, *, verify_files=True):
             or (manifest['width'], manifest['height']) != (1920, 1080)
             or len(manifest['rows']) != 40 or len(manifest['completed']) != 40):
         raise ValueError('complete original full-resolution40-capture diagnostic required')
-    scene_path = Path(__file__).resolve().parents[1]/'public/room3d.bundle.js'
-    if sha(scene_path.read_bytes()) != manifest['scene_sha256']:
-        raise ValueError('capture no longer matches current served source')
+    verify_scene_bundle(manifest['scene_sha256'], scene_bundle)
     files = []
     ids = set()
     for index, (row, record) in enumerate(zip(manifest['rows'], manifest['completed'])):
@@ -130,8 +144,8 @@ def capture_strip(manifest, files, strip, y, basis_only=False):
     return samples
 
 
-def main(directory):
-    manifest, files = read_capture(directory)
+def main(directory, *, scene_bundle=None):
+    manifest, files = read_capture(directory, scene_bundle=scene_bundle)
     directory = directory.resolve(strict=True)
     heldouts = [row for row in manifest['rows'] if not row['basis']]
     results = {row['id']: {'mask': row['mask'], 'color': row['color'], 'linear_max_error': 0.,
@@ -173,12 +187,13 @@ def main(directory):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('capture', type=Path)
+    parser.add_argument('--scene-bundle', type=Path, help='Exact saved candidate; defaults to the frozen served bundle')
     arguments = parser.parse_args()
     def deadline(signum, frame):
         raise TimeoutError('finite joint-light proof exceeded180seconds')
     signal.signal(signal.SIGALRM, deadline)
     signal.alarm(180)
     try:
-        print(json.dumps(main(arguments.capture), separators=(',', ':')))
+        print(json.dumps(main(arguments.capture, scene_bundle=arguments.scene_bundle), separators=(',', ':')))
     finally:
         signal.alarm(0)

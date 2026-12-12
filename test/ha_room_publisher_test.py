@@ -46,6 +46,24 @@ def render(channel, state='unknown', attrs=None, binding=None, extra_states=None
 
 
 class PublisherTests(unittest.TestCase):
+    def test_components_can_preserve_the_permanent_legacy_lamp_topic(self):
+        bindings={'lights.tall':{'entity_id':'light.fixture_tall','confirmed':True},
+                  'lights.small':{'entity_id':'switch.fixture_small','confirmed':True}}
+        config=build_publisher(bindings,DEADLINE,legacy_tall=True)
+        publications=[action for action in config['actions'] if action.get('action')=='mqtt.publish']
+        self.assertEqual(len(publications),16)
+        self.assertEqual({action['data']['topic'] for action in publications},
+                         set(TOPICS.values())-{TOPICS['cheerlights.color'],TOPICS['lights.tall']})
+        self.assertEqual(config['id'],'ambient_room_components_state_v1')
+        self.assertNotEqual(config['id'],build_publisher({},DEADLINE)['id'])
+        self.assertNotIn('light.fixture_tall',config['triggers'][1]['entity_id'])
+        self.assertIn('switch.fixture_small',config['triggers'][1]['entity_id'])
+        self.assertEqual(len(config['actions']),32)
+        self.assertTrue(all(action['condition']=='template' for action in config['actions'][::2]))
+        self.assertTrue(all(DEADLINE in action['value_template'] for action in config['actions'][::2]))
+        self.assertEqual((config['mode'],config['max']),('queued',2))
+        with self.assertRaises(ValueError):build_publisher({},DEADLINE,legacy_tall=1)
+
     def test_candidate_only_publishes_exact_topics_with_deadline_and_narrow_triggers(self):
         config=build_publisher({},DEADLINE)
         self.assertEqual(len(config['actions']),34)

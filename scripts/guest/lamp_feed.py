@@ -158,11 +158,11 @@ def main():
                     pending = None
                 else:
                     connection.close()
-                    print('Lamp publish unavailable', flush=True)
+                    print('Room publish HTTP ' + str(status) if room else 'Lamp publish HTTP ' + str(status), flush=True)
                     stopped.wait(.1)
-            except (OSError, http.client.HTTPException):
+            except (OSError, http.client.HTTPException) as error:
                 connection.close()
-                print('Lamp publish unavailable', flush=True)
+                print(('Room' if room else 'Lamp') + ' publish transport: ' + type(error).__name__, flush=True)
                 stopped.wait(.1)
     finally:
         connection.close()

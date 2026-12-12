@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Alex J Lennon. Original composition. Assisted-by: Briar.
 // h/t Hans Scharler — ambient-room inspiration: https://cheerlights.com/live/
-import {stepSeconds,stepNotes,noteHz} from './room-score.js';
+import {stepSeconds,stepNotes,noteHz,loopSeconds as everydayLoopSeconds} from './room-score.js';
+import {playerSnapshot} from './room-player-display.js';
 import {christmasSampleRate} from './room-christmas-pcm.js';
 import {loopSeconds as christmasLoopSeconds} from './room-christmas-score.js';
 import {prepareChristmasPcm16} from './room-christmas-prepare.js';
@@ -13,8 +14,9 @@ export async function prepareSeasonalSoundtrack({signal,createWorker,...options}
   return makeSeasonalSoundtrack({...options,pcm:()=>samples});
 }
 
-// Local candidate: not selected by room3d or the sender while listener acceptance
-// is outstanding. One opt-in context plays either score, with bounded fades.
+// Browser source selects this via room-music-controls; the frozen served bundle
+// and YouTube sender are not changed by that source edit. One opt-in context
+// plays either score, with bounded fades. Listener acceptance is still required.
 export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
   if(typeof pcm!=='function')throw new TypeError('Prepare seasonal PCM off the main thread first');
   createContext??=()=>{
@@ -24,7 +26,7 @@ export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
   };
   clock??={every:(fn,delay)=>globalThis.setInterval(fn,delay),cancelEvery:id=>globalThis.clearInterval(id),
     later:(fn,delay)=>globalThis.setTimeout(fn,delay),cancelLater:id=>globalThis.clearTimeout(id)};
-  let context,master,buffer,current,retiring,cleanup,starting=false,disposed=false;
+  let context,master,analyser,frequencyBins,buffer,current,retiring,cleanup,starting=false,disposed=false,lastPlayback=null;
   let playing=false,volume=.35,requested='everyday';
   const tracks=new Set();
   function destroy(track) {
@@ -81,7 +83,7 @@ export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
     // Prepare before altering active audio; reject malformed PCM transactionally.
     const prepared=requested==='christmas'?christmasBuffer():null,at=context.currentTime;
     clock.cancelLater(cleanup);cleanup=undefined;destroy(retiring);retiring=undefined;
-    const track={gain:context.createGain(),sources:new Map(),tick:0,next:at+.01};
+    const track={gain:context.createGain(),sources:new Map(),tick:0,next:at+.01,startedAt:at+.01,fadeUntil:at+.18,kind:requested};
     track.gain.connect(master);track.gain.gain.setValueAtTime(0,at);track.gain.gain.linearRampToValueAtTime(1,at+.18);
     tracks.add(track);
     try{
@@ -104,7 +106,29 @@ export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
     }
     current=track;
   }
+  function getPlaybackSnapshot(){
+    const kind=current?.kind??requested;
+    const trackTitle=kind=>kind==='christmas'?'Original winter bells and felt piano':'Original gentle synth sketch';
+    const title=trackTitle(kind);
+    const durationSeconds=kind==='christmas'?christmasLoopSeconds:everydayLoopSeconds;
+    const active=playing&&!disposed&&context?.state==='running';
+    const positionSeconds=current?Math.max(0,context.currentTime-current.startedAt):lastPlayback;
+    let levels=null;
+    if(active&&analyser&&volume>0){
+      analyser.getByteFrequencyData(frequencyBins);
+      levels=Array.from({length:24},(_,column)=>{
+        const start=Math.floor(column*frequencyBins.length/24),end=Math.floor((column+1)*frequencyBins.length/24);
+        let peak=0;for(let i=start;i<end;i++)peak=Math.max(peak,frequencyBins[i]);return peak/255;
+      });
+    }
+    // Audio time, not the cleanup timer: throttled background timers must not
+    // keep the outgoing score on screen after its scheduled fade has ended.
+    const transitionTitle=active&&retiring&&context.currentTime<current.fadeUntil?trackTitle(retiring.kind):null;
+    return playerSnapshot({playlist:[{id:kind,title,durationSeconds}],positionSeconds,
+      known:!disposed&&positionSeconds!==null,playing:active,levels,transitionTitle});
+  }
   return {
+    getPlaybackSnapshot,
     get playing(){return playing;},
     get selection(){return requested;},
     get description(){return requested==='christmas'?'Original gentle winter bells and felt piano · 66 BPM':'Original gentle synth sketch · 72 BPM';},
@@ -117,15 +141,23 @@ export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
       if(next===requested)return false;
       const previous=requested;requested=next;
       if(playing)try{switchTrack();}catch(error){requested=previous;throw error;}
+      else lastPlayback=null;
       return true;
     },
     async toggle() {
       if(disposed)throw new Error('Soundtrack is disposed');
       if(starting)throw new Error('Audio start is in progress');
-      if(playing){clearTracks();playing=false;await context.suspend();return false;}
+      if(playing){lastPlayback=Math.max(0,context.currentTime-current.startedAt);clearTracks();playing=false;await context.suspend();return false;}
       starting=true;
       try{
-        if(!context){context=createContext();master=context.createGain();master.gain.value=volume;master.connect(context.destination);}
+        if(!context){
+          context=createContext();master=context.createGain();master.gain.value=volume;
+          // Measure after volume, never from random values or scheduled notes.
+          if(typeof context.createAnalyser==='function'){
+            analyser=context.createAnalyser();analyser.fftSize=256;analyser.smoothingTimeConstant=.65;
+            frequencyBins=new Uint8Array(analyser.frequencyBinCount);master.connect(analyser);analyser.connect(context.destination);
+          }else master.connect(context.destination);
+        }
         await context.resume();if(disposed)return false;
         if(context.state!=='running')throw new Error('Audio could not start');
         switchTrack();playing=true;return true;
@@ -140,7 +172,7 @@ export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
     dispose() {
       if(disposed)return;
       disposed=true;playing=false;
-      if(context){clearTracks();return context.close();}
+      if(context){clearTracks();analyser?.disconnect();master.disconnect();return context.close();}
     }
   };
 }

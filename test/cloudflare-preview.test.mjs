@@ -51,6 +51,21 @@ test('all preview routes deny missing or forged Access assertions before reading
   assert.deepEqual([reads,feeds],before);
 });
 
+test('seasonal worker modules retain Access, fixed-path and read-only protections',async()=>{
+  const jwt=await token(),forged=await token({},alien.privateKey);
+  for(const name of ['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js']){
+    const path='/'+name,before=reads;
+    assert.equal((await handler(request(path),env)).status,401);
+    assert.equal((await handler(request(path,forged),env)).status,401);
+    assert.equal(reads,before);
+    const response=await handler(request(path,jwt),env);
+    assert.equal(response.status,200);assert.equal(await response.text(),path);
+    assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+    assert.equal((await handler(request(path,jwt,{method:'POST'}),env)).status,405);
+    assert.equal((await handler(request('/private/'+name,jwt),env)).status,404);
+  }
+});
+
 test('whole-room viewer route preserves origin, authentication and read-only gates',async()=>{
   let calls=0;
   const liveEnv={...env,TALL_LAMP:{idFromName:name=>{assert.equal(name,'tall-lamp');return name;},get:()=>({fetch:async(url,options)=>{

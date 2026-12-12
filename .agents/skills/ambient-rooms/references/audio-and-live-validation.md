@@ -33,11 +33,148 @@ dedicated worker before selecting it; do not stall the room's rendering thread
 inside a state-change callback. Bound the worker request/reply, cancel/terminate
 on failure or disposal, and keep at most a current and one fading track.
 
+For a prepared multi-track broadcast source, retain the per-track duration
+guard rather than loading the full playlist as one oversized loop. Keep both
+source sample clocks advancing through the existing seasonal crossfade; do not
+restart a tune or AAC encoder on each state acknowledgement. Require distinct,
+fresh, verified read-only playlist handles, refuse clock divergence and close
+them explicitly after writer shutdown/failure. Compare actual accepted samples
+across track boundaries/wraps as well as synthetic rapid-switch cases. Source
+mixing proof is not actual writer, monitor-clock, guest or audience acceptance.
+
+For native sample-clock display metadata, use the video frame's explicit sample
+position and refuse unrendered/future samples or history the source no longer
+retains. Keep track boundaries integer-based and describe both sources during a
+crossfade; never label a helper's new selection as the only audible score while
+the previous score is fading. Browser fade captions must follow audio time, not
+cleanup timers that can be delayed in background tabs. A native snapshot drawn
+by the real player proves a component handoff, not insertion into the spherical
+renderer, encoder synchronization or delivered viewer playback.
+
+Before a native screen overlay, capture the same metadata through the actual
+room material/depth/panorama path. Require the explicit music preset, a separate
+source-bound candidate and the existing message-size limit. Reset missing
+playback metadata to unavailable and compare before/after removal byte-for-byte;
+do not retain a previous title through another capture. Preserve nonmusic presets.
+Inspect the real monitor region and keep one-pose/lighting proof separate from
+arbitrary scene occlusion, native texture projection and full-cycle acceptance.
+
+Measure a monitor's colour response before implementing its native texture
+sampler. Fixed black/RGB probes can test additive radiance; hold out white/grey
+and compare both linear pixels and the actual display transform. Use the same
+texture dimensions, colour space, screen material and projection. Restore maps
+in a finally block and prove the ordinary capture is unchanged afterward.
+Report residuals without attributing them to quantization or colour decoding
+without further evidence. Solid-colour success does not prove mipmap filtering,
+arbitrary artwork, changing occlusion or all lighting combinations.
+
+If native texture colour differs from the renderer, measure its browser-canvas
+transfer independently of room colours or player screenshots. Bind that strip
+and actual texture PNG to the source/backend and compare a separate player
+frame. Keep mipmap averaging in linear light and report byte-quantization effects
+from evidence, not guesses. Qualify cube-to-sphere projection separately with
+independent one-hot texels before combining it with a texture reconstruction.
+Keep the native path diagnostic-only until room contexts, occlusion, audio-clock
+updates, actual encoding and constrained guest delivery have their own proof.
+
+When extracting a measured sampler for reuse, bind its source, graphics backend
+and exact room/time context. Own the input tables and outputs, precompute fixed
+bilinear coordinates, and reject changed context or invalid radiance instead of
+clipping it. Compare the extracted implementation byte-for-byte with the
+independent diagnostic on the existing source-bound player textures before
+making more captures. Keep explicit fixture refusal: agreement with two textures
+in one room context is not production admission or live playlist integration.
+For the combined screen output, retain only the cube texels required by the
+measured projection, apply texture radiance before HalfFloat storage, then
+project. Compare the cropped implementation byte-for-byte with the independent
+full-cube path and separately with the actual spherical reference. Bind the
+black background to the response coordinates; do not retain the old artwork.
+Use fixed synthetic profiles for additional captures and retain the original
+baseline exactly. A new light/motion context with its own fitted background and
+response proves that sampled reconstruction only, not reuse of one response
+through changing lights. Report whether the actual visible screen footprint
+changed: different room modes alone do not prove new occlusion coverage.
+
+An opt-in frame-source adapter can carry playback through the existing writer
+without changing its pacing or advancing audio. Convert its exact 20Hz video
+phase to integer 48kHz sample position (2400 samples per frame), require that
+sample to exist in the source's retained produced block, and refuse mismatched
+metadata or a provider that advances the single audio clock. Test the actual
+writer call order as well as adapter loops; codec doubles prove ordering, not
+AAC encoding, updating artwork, guest pacing or delivered synchronization.
+
+For this original player's static-EQ artwork, only the visible elapsed second,
+selected track, status and outgoing crossfade title change the prepared text.
+Prepare finite images with the same browser drawing code, and key them by exact
+48kHz track frames and visible metadata. Refuse measured levels rather than
+discarding them; a dynamic measured EQ needs its own layer. A native lookup must
+verify the drawing-source/PNG hashes, own a single-image cache, reject unsafe
+paths and return no artwork on a missing key, never the previous title.
+Treat the tiny colour indicator as a declared dynamic region. Preserve original
+browser PNGs and any small export variations; prepare a separate neutral base
+with only that slot changed and prove all other pixels identical. Keep strict
+loader checks and verify the full sphere after applying the current colour.
+Exercise the actual accepted PCM clock across all selected tracks, wraps and
+stale/recovered mode changes. Diagnostic everyday silence is not production
+music acceptance. Synthetic HA timestamps must use integer wire milliseconds
+and exact timestamp+90000 expiry; fractional PCM-clock milliseconds can produce
+invalid records and unnoticed fallback. Fail the probe unless expected tracks
+and transitions were actually covered, not merely because its loop completed.
+
+When adding playback to RoomFrameSource, use an explicit render callback and the
+same observation selection, holding/unavailable and post-render expiry checks.
+Copy display metadata before giving it to a renderer, preserve all room channels,
+and refuse an unconfigured callback or mismatched video/sample phase. Keep the
+old non-playback path unchanged. Bind a diagnostic monitor overlay to the full
+room context and exact animation phase, ignoring only wire freshness fields and
+record ordering. Do not extend one captured phase over a cycle by wrapping its
+key. Preserve nonmusic presets, release no old artwork on a lookup miss, and
+compare complete RGB frames with unchanged pixels outside the monitor region.
+A reference-backed whole-frame fixture is not the production motion renderer;
+its success does not qualify state-dependent background preparation, continuous
+encoding or the constrained guest.
+
 Test rapid changes, same-state acknowledgements, paused/muted changes, stale
 fallback, preparation failure, background-tab backlog and disposal during
 resume. A real worker PCM round trip and mocked audio-graph tests do not prove
 browser worker/CSP support, audible crossfades, loop joins or listener acceptance.
 Keep the accepted room/broadcast path unchanged until those delivery checks pass.
+
+When wiring async preparation into browser controls, prepare before enabling
+Play so Web Audio resume still happens directly in the user's click handler.
+Keep the latest mode and volume while preparation is pending, abort on page
+disposal, dispose late results and show worker failures without stopping the
+scene. Skip preparation entirely for offline scene captures. Allowlist the
+worker's complete static module graph behind the same authentication and
+read-only gates; do not broaden file serving or relax CSP to hide a missing
+dependency. An in-memory bundle build can validate source without overwriting
+a frozen bundle used by an active export. Source wiring is not deployed browser
+playback or a change to the YouTube soundtrack.
+
+A private, muted browser fixture can qualify the real production module graph
+without replacing a frozen room bundle. Serve only the named modules under the
+exact existing delivery CSP, with no inline-script or worker-policy exception.
+Exercise initial preparation, genuine click-to-play, mode changes, stale fallback,
+pause/resume and disposal in the explicitly selected browser. A real analyser
+before a zero-volume master can prove signal generation without playing sound
+aloud; keep that observation branch out of production. Record exact module/policy
+hashes and label the result as muted graph verification, not listener approval,
+musical crossfade/loop acceptance or deployed-page/broadcast acceptance. Close
+the audio context and stop the exact temporary loopback server after the check.
+
+Follow the isolated controls check with the actual room UI: its mode selector
+must reach the music binding, preserve pause/mute and display the correct score.
+Build a separate private candidate rather than overwrite any bundle used by an
+active capture. Retain the exact tested bundle and generated legal notices. A
+preview with an explicitly unavailable synthetic feed does not qualify live HA
+state, a protected deployed route or the broadcast soundtrack.
+
+Distinguish browser-local volume from YouTube player volume and sender audio.
+Check which control and deployed version the listener means before changing a
+path. A muted fixture or pre-master analyser proves neither slider attenuation
+across its range nor audible output. Qualify gain changes after the controlled
+gain stage, using a separate downstream safety mute for a silent diagnostic;
+keep that instrumentation out of production and retain listener acceptance.
 
 ## Validate and preserve rollback
 
@@ -107,6 +244,30 @@ Do not treat the user's acceptance of faster playback as authority for24/7
 operation, other household entities, public visibility or security changes.
 See the project's docs/youtube-ultra-low.md for the retained decision and
 qualification limits; private receipts and operational identifiers stay private.
+
+## Holding cards must be checked through the sphere
+
+A flat panorama is not evidence that a spherical message is readable. Project
+the actual card into rectilinear views at a panel centre, halfway between
+centres and across the longitude seam, at the intended viewing field of view.
+Inspect text and the visible Hans credit. The initial four-panel card split its
+message at a common forward heading; the revised baseline repeats eight narrow
+cards, including both seam halves. At a72degree horizontal equatorial view,
+45degree spacing and26.1degree-wide panels leave at least one complete card.
+This does not cover looking at the poles or zooming into a narrower view.
+
+Keep card dimensions explicit and equal to the selected encoder dimensions.
+Validate the new asset bytes with the actual decoder; earlier decoding of an
+older card is not evidence for a redesigned one. Distinguish PNG decoding,
+local spherical projection, actual video encode/decode, guest pacing and
+YouTube viewer acceptance. None alone proves the others. Do not deploy new
+cards or restart a healthy sender merely because source tests pass.
+
+Some mobile browsers display a raw360° panorama and explicitly require the
+YouTube app. Changing our thumbnail cannot replace that playing video. A
+separate invitation page can explain the limitation and link to the app/stream,
+but it cannot guarantee opening the app or change YouTube's unsupported-player
+behaviour. Treat such a page as separate work, not an already deployed fallback.
 
 ## Explain the current interface, not a remembered layout
 

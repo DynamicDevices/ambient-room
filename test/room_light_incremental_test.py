@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -64,6 +65,24 @@ class IncrementalTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             second.setflags(write=True)
         self.assertIs(response.render(1, '#83C5FF'), second)
+
+    def test_signed_unit_weights_skip_multiply_and_match_ordered_float64_reference(self):
+        rng = np.random.default_rng(42)
+        self.coefficients[:] = rng.uniform(-1, 1, self.coefficients.shape).astype('<f4')
+        self.pack()
+        response = self.load()
+        weights = np.zeros(28, dtype=np.float64)
+        weights[1], weights[2], weights[3] = 1, -1, .75
+        initial = rng.uniform(2, 4, self.coefficients.shape[1:]).astype(np.float64)
+        expected = initial.copy()
+        for index in (1, 2, 3):
+            expected += np.multiply(self.coefficients[index], weights[index], dtype=np.float64)
+        actual = initial.copy()
+        with patch('room_light_incremental.np.multiply', wraps=np.multiply) as multiply:
+            response._add(actual, weights)
+        self.assertEqual(multiply.call_count, 1, 'only the nonunit weight needs a multiply')
+        self.assertEqual(actual.tobytes(), expected.tobytes())
+        self.assertEqual(response.stats['blocks_read'], 3)
 
     def test_reversals_against_stateless_reference_without_accumulating_float32_drift(self):
         response = self.load()

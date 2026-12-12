@@ -39,6 +39,52 @@ materials, background and shadow settings are restored after every export.
 
 ## Evidence so far
 
+- The cube-region motion pack now uses the existing native loader's exact
+  `ambient-room-motion-light-response` schema-6 type. An explicit recovery path
+  preserves a failed candidate's original manifest and reuses its phase payloads;
+  it admits only the exact old-header/reference/phase plan and rechecks capture
+  provenance through the loader. Two selected poses pass 24 held-out lighting
+  comparisons within one display level. Four pack-plan/recovery tests and thirteen
+  status-cube tests pass. These are partial diagnostic fixtures, not a complete
+  status cycle, guest qualification or live acceptance.
+- The separate complete 320-pose lighting reference qualification passes all
+  3,840 comparisons within one display level for the preceding implementation.
+  Its subsequent one-CPU local
+  motion/lighting/encoding trial failed the unchanged two-second lag guard after
+  131 frames. Full-cycle real-time acceptance remains open. The live sender was
+  not interrupted or replaced, and a failed partial encode is not a full-cycle
+  performance measurement.
+- The motion loader now copies, accumulates and validates only the union
+  rectangle of each band's active correction blocks, not the whole frame width.
+  Block order, every signed coefficient, immutable reference ownership and
+  per-block digest/length/finite checks remain unchanged. Eight motion-lighting
+  and ten adapter tests pass. A paired 48-case comparison with a hash-verified
+  in-memory reconstruction of the preceding implementation is byte-identical;
+  fresh full-reference qualification now passes all320 poses/3840 cases within
+  one display level. The dependent local trial encoded and decoded all320
+  ordered phases at1080p/20fps, with all eight lighting generations represented.
+  Combined CPU cost was1.0548 CPU-seconds per video second on one CPU; maximum
+  lag1.9232s approached the unchanged2s guard and maximum request-to-write was
+  1.8969s. The finite16-second trial completed, but provides no sustainable
+  one-CPU headroom or target-cgroup acceptance. Audio packet order, listener and
+  live acceptance remain open. A separate profile of seven post-warmup lighting
+  preparations used2.5869 CPU-seconds, with accumulation and display mapping
+  prominent; profiling is not a corrected paced trial.
+- `scripts/guest/room_region_motion.py` reuses native motion manifest/phase
+  validation and the off-writer lighting snapshot/freshness protocol to produce
+  scene-linear small-region pixels before status composition/projection. It
+  requires explicit diagnostic admission and caller-owned region/backend
+  binding; dimensions are bounded to the measured 210×90 region. Seven tests
+  cover independent coefficients, immutable ownership, expiry during rendering,
+  invalid snapshots, malformed/corrupt payloads and negative/overflow refusal.
+  Actual assets pass 24 background cases across two poses. Independent actual
+  projected unknown/unavailable captures pass 24 status cases across those two
+  poses within one display level. Subsequent independent raw-background checks
+  pass3840 cases across all320 poses. A separate complete tall-lamp projected
+  status batch also passes3840 cases across320 poses in its fixed context.
+  These do not extend the room-frame handoff beyond its two sampled poses or
+  qualify another fixture/context, constrained guest or live video. The live
+  adapter's unknown-state refusal remains unchanged.
 - Eleven compositor tests plus existing transport/relay tests: 30 Python tests.
 - The 32 focused scene/transport Node tests and browser bundle build pass.
 - Isolated Brave exercises all eighteen synthetic channels, disconnect and
@@ -65,6 +111,182 @@ materials, background and shadow settings are restored after every export.
   of performance on the guest. Keep machine-specific numbers in private evidence.
 
 ## Still required before cutover
+
+### State-to-motion connection, not a complete catalogue
+
+`guest/room_motion_renderer.py` connects an already validated complete320phase
+motion cohort and its started lighting preparer to `RoomFrameSource`. It checks
+the frozen scene and complete nonlighting room-context key before requesting
+lighting; printer progress, monitors, weather, pets, modes, heating and wardrobe
+cannot silently inherit the available fixture's values. Light/RGB changes use
+the current prepared generation without blocking the writer. Missing readiness
+or a missing context selects the existing holding path. The adapter starts no
+worker and performs no context loading; native phase reads/decompression remain
+inside the delegated motion compositor.
+
+Ten prepared-component tests pass. One actual1920×1080 phase through the native
+loader/preparer/adapter/frame-source path exactly matches the existing standalone
+compositor, and changing a printing observation to unavailable refuses reuse
+before drawing. The actual worker stopped cleanly. The diagnostic fixture needs
+explicit opt-in; default production admission rejects it. This is native handoff
+evidence, not a full-cycle paced test, guest resource qualification or live feed.
+
+Only one exact context is connected here, not all requested room combinations.
+Unknown/unavailable ordinary lamps require qualified status artwork: in
+particular, the source tall-lamp model displays a status label, so an on/off
+basis cannot truthfully substitute off. These variants, context coverage and
+the actual sender/website integration remain required. Do not deploy the pets
+fixture as a complete room renderer or treat holding cards as feature delivery.
+
+`export-lamp-status-proof.mjs` and `check-lamp-status-proof.py` establish a
+limited artwork proof without rebuilding the frozen scene: tall off, unknown
+and unavailable at1.25seconds, all ordinary lights off, CheerLights unknown.
+Each status patch occupies106×33 pixels (3,235 changed pixels,41,976 bytes),
+reconstructs the full displayed capture with maximum error0 and leaves no stale
+label when removed. The actual cropped labels were visually checked. The
+checker rejects inconsistent state records, changed non-lamp values, exposure,
+phase, source identity or capture paths/digests; four exporter and six checker
+tests pass. Explicit optional phase/mask/colour arguments permit additional
+finite diagnostics without silently accepting the manifest's own settings.
+
+Two further three-state captures isolate combined other-lamp/RGB lighting
+(phase1.25,mask14,#83c5ff) and animation (phase9.75,mask0,unknownRGB) on the same
+frozen scene/backend. Each context's own signed patches reconstruct exactly and
+remove cleanly. The baseline delta does NOT transfer: all3,235 changed label
+pixels differ in the lit case, and39 differ at the later pose. Transplanting it
+predicts negative light (5pixels/minimum-0.3936767578125 for lighting;
+9pixels/minimum-1.08740234375 for motion). No display metric was fabricated by
+clipping those predictions. Production background binding would reject them.
+Thus a static status delta is unsuitable; status composition must account for
+the current background, projection/coverage and any occlusion. These few captures
+do not establish an alternative parameterization or complete state coverage.
+Keep the adapter's unknown-state guard until qualified artwork supports runtime
+states; these patches are diagnostic, not a production status atlas.
+
+### Diagnostic tall-lamp motion/status handoff
+
+`guest/room_status_motion_renderer.py` wraps a prepared `MotionFrameRenderer`
+without changing its production guard. Explicit diagnostic admission connects
+the complete cube-region motion response, its already-started lighting preparer,
+status compositor and backend-bound projector. It preserves the original state
+records: only internal illumination sees off for an explicit fresh unknown or
+unavailable tall lamp, and no frame returns unless its status artwork is ready.
+Missing/stale observations, another unknown lamp or another room context still
+refuse rendering. Known on/off removes the status overlay. The caller owns both
+workers and one writer; this stage starts no thread, loader, encoder or network.
+
+Eleven focused tests pass. Actual native motion/status/room-frame handoff matches
+24 independent projected reference regions across two poses within1 display
+level, leaves all other full-frame pixels unchanged and returns immutable room
+frames. Both generation/freshness checks run again after status composition.
+This does not qualify every pose/context, small-lamp artwork, encoder performance,
+aggregate memory, guest resources or live playback. The extra full-frame copy and
+second preparer need measured acceptance before production; a component handoff
+is not a full-room catalogue or a reason to interrupt the current sender.
+Output assembly now joins unchanged byte views and the small status region into
+one immutable output rather than making an intermediate mutable full-frame copy.
+Both statuses equal independent copy-and-replace reconstruction byte for byte;
+the actual24-case reference handoff still passes. Removed allocation is not a
+whole-sender memory measurement, and strided full-frame inputs are refused.
+
+### Separate status coverage diagnostic
+
+`lamp-status-layer.mjs` instruments a digest-bound in-memory copy of the frozen
+bundle's offline layer table only; the live bundle is neither rebuilt nor
+overwritten. The offline capture helper exposes this option explicitly, records
+the served digest separately from original scene identity, and retains its
+isolated Brave profile, hardware-backend requirement, sandbox and180second
+deadline. Default callers retain the original bundle/full-frame16-bit format.
+Four focused tests cover exact injection, rejection, float-region bounds and
+missing bindings. Existing pipe tests and lamp-fixture tests also pass.
+
+`export-lamp-status-coverage.mjs` proves one actual full off capture unchanged,
+then exports separate premultiplied status colour/alpha in three contexts. The
+absent label is fully transparent; composition has maximum displayed error2,
+with1–2 pixels beyond1 per status/context. This remains a failed diagnostic
+against its existing one-level comparison, not qualified runtime artwork.
+
+`export-lamp-status-float-region.mjs` retains float32 values in the exact
+106×33 status rectangle instead of attempting an overlarge full-frame32-bit
+pipe response. Actual full/coverage region captures in the same three contexts
+show identical status layers but still maximum displayed error2 (1–2pixels
+beyond1). Increasing precision alone therefore does not fix the remaining
+background/coverage interaction. These are region comparisons, not full-frame
+or whole-cycle acceptance. Investigate compositing before spherical filtering;
+do not manufacture acceptance by clipping or broadening a comparison threshold.
+No production loader or adapter guard has been changed by these diagnostics.
+
+### Native pre-projection status component
+
+The region exporter also supports an explicit `--cube-region` diagnostic: a
+210×90 crop of the1024-pixel -Z cube face, read before spherical filtering. It
+does not change cube precision or the scene rendering. Fifteen actual cube
+captures bind the same three contexts/full/label variants. At this stage the
+status alpha is binary, and composing on the cube reconstructs the original
+cube exactly in all six status cases. This separates status composition from
+projection sampling rather than blaming serialization precision: the earlier
+float32-region experiment still used the original HalfFloat cube target.
+
+`guest/room_status_cube.py` now implements that measured operation with explicit
+fixture admission, exact scene/nonlighting-context binding, valid lamp masks,
+immutable owned assets/output, nonnegative finite values and opaque-or-absent
+coverage. Unknown/unavailable require tall light emission off, not a fictional
+observed-off record. Known states remove the label using the current background.
+Five component tests pass. Actual native handoff with the captured assets proves
+all six cubes exact, immutable output and clean removal. This is a fixed-region
+diagnostic component, not a production loader or a complete status atlas.
+
+Independent CPU bilinear projection of an untouched reference cube has the same
+maximum displayed error2 as the composed cube. An explicit8-bit fractional-weight
+trial reduces baseline/motion errors to1 but leaves one pixel beyond1 in the lit
+case. Neither sampler is fully qualified; no fitted search or relaxed threshold
+is claimed. Exact cube composition therefore does not close projection, full-
+frame/context/cycle, motion-loader integration, guest or viewer acceptance.
+
+The sampler mismatch above is resolved for the sampled region by
+`export-lamp-status-sampling-map.mjs`. It renders independent one-hot parity
+texels into the existing cube, then uses the unchanged projection shader to
+measure its actual four weights per output pixel. It neither fits room colours
+nor searches fractional-bit settings. The map binds original scene, separately
+instrumented source, graphics backend and exact fixed region. It is not a
+general asset loader or a backend-independent sampling rule.
+
+`CubeStatusProjector` in `guest/room_status_cube.py` now owns immutable measured
+weights and lookup indices, validates source/backend/finite inputs and projects
+the composed cube region. Nine native component tests and six instrumentation
+tests pass. Actual native composition → projection → display transform matches
+every captured output pixel exactly in all six status/context cases, with
+immutable outputs and label removal retained. No comparison threshold changed.
+The earlier guessed analytic filters remain recorded failures, not prerequisites
+to rerun. Missing current-state cube-background access, broader contexts/phases,
+full-frame integration, guest pacing and website/YouTube acceptance still prevent
+production admission; `MotionFrameRenderer`'s guard remains unchanged.
+
+### Parameterized current lighting for the status background
+
+`export-lamp-cube-light-response.mjs` captures one pose of the existing28-basis /
+12-held-out lamp/RGB design in the same fixed cube region. Its optional
+`--status-references` path captures12 independent actual spherical references
+for unknown/unavailable tall status with the other lamps/RGB varied. Those
+reference states are not used to fit the background response.
+
+`pack-lamp-cube-response.py` compiles the existing28-plane polynomial into the
+existing native frozen-response format with explicit210×90 dimensions. It
+validates complete unique cases, scene/geometry/light records and raw digests,
+then round-trips compressed coefficients and tests the actual loader. All12
+held-out background combinations have maximum displayed error0–1, with no
+pixels beyond1. This is one pose, not a cube-motion catalogue.
+
+`CubeLightingBackground` prepares current linear cube pixels from that validated
+response off the writer path. It rejects mismatched geometry/source/phase,
+invalid lamp parameters and nonfinite/negative/overflowing light, and returns
+independently owned immutable HalfFloat pixels. Thirteen native component tests
+and three exporter tests pass. Actual native preparation → label composition →
+measured projection → display is compared with the12 independent GPU references:
+maximum displayed error0–1, no pixels beyond1, immutable outputs throughout.
+This establishes parameterized lighting at the sampled pose, not arbitrary
+weather/pet/printer contexts, all320 phases, motion integration, constrained
+guest operation or viewer delivery. The runtime unknown-state guard remains.
 
 ### Joint radiance proof, not a delivered atlas
 

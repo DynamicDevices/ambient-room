@@ -62,7 +62,7 @@ class AnimationAssetsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 value.setflags(write=True)
         del value
-        compositor = assets.compositor()
+        compositor = assets.compositor(backend='python')
         compositor.render(first, 0)
         self.assertEqual(compositor.working[0, 64, 0], .875)
         old = weakref.ref(first[0].frames)

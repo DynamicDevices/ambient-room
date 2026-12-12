@@ -10,6 +10,7 @@ NOT complete motion, actual guest, network, listener or full-room acceptance.
 --full-cycle encodes every20Hz phase using already-complete reference progress.
 """
 import argparse
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -42,75 +43,15 @@ def module(name, filename):
 diagnostic = module('light_diagnostic', 'check-room-light-interactions.py')
 qualification = module('animation_qualification', 'finalize-room-animation.py')
 progress_module = module('motion_reference_progress', 'room-motion-reference-progress.py')
+workspaces = module('motion_capture_workspaces', 'room-capture-workspace.py')
 
 
-def runtime_phase_indices(manifest, full_cycle=False):
-    phases = manifest['phases']
-    indices = [row['index'] for row in phases]
-    if full_cycle:
-        if (manifest.get('complete_cycle') is not True or len(indices) != 320
-                or any(type(index) is not int for index in indices)
-                or indices != list(range(320))
-                or any(row['seconds'] != index/20 for index, row in enumerate(phases))):
-            raise ValueError('full-cycle encoding requires every exact ordered20Hz phase')
-        return tuple(indices)
-    if len(indices) != 2:
-        raise ValueError('default diagnostic is explicitly for two phases')
-    return tuple(indices[index % 2] for index in range(320))
-
-
-def main(path, reference_path, captures, media, lighting_changes=False, reference_only=False,
-         reference_progress=None, *, clock=time.monotonic, full_cycle=False):
-    if full_cycle and (reference_only or reference_progress is None):
-        raise ValueError('full-cycle encoding needs previously completed reference progress')
-    if reference_progress is not None and not reference_only and not full_cycle:
-        raise ValueError('reference checkpoints are not encoding acceptance')
-    manifest_bytes = _read(path, 1024*1024)
-    manifest = _json(manifest_bytes)
-    if reference_only and lighting_changes:
-        raise ValueError('reference-only is not a lighting-change encoding trial')
-    phase_indices = None if reference_only else runtime_phase_indices(manifest, full_cycle)
-    if len(captures) != len(manifest['phases']):
-        raise ValueError('one exact source capture per manifest phase required')
-    options = dict(expected_manifest_sha256=_sha(manifest_bytes), expected_scene=manifest['scene_sha256'],
-        expected_geometry=manifest['geometry_sha256'], max_asset_bytes=(256 if lighting_changes else 192)*1024*1024)
-    try:
-        MotionLightResponse(path, reference_path, **options)
-    except ValueError:
-        pass
-    else:
-        raise ValueError('partial fixture was accepted as production assets')
-    response = MotionLightResponse(path, reference_path, **options, allow_fixture=True)
-    print(json.dumps(dict(phase='motion-loader-ready', complete_cycle=manifest['complete_cycle'])), flush=True)
-    progress = None
-    deadline = clock()+150
-    if reference_progress is not None:
-        phases = []
-        for capture, phase in zip(captures, manifest['phases']):
-            payload = _read(capture/'capture.json', 1024*1024)
-            source = _json(payload)
-            phases.append(dict(index=phase['index'], capture_sha256=_sha(payload),
-                case_ids=[row['id'] for row in source['rows'] if not row['basis']]))
-        implementation = [Path(__file__), Path(__file__).with_name('room-motion-reference-progress.py'),
-            Path(__file__).with_name('check-room-light-interactions.py')]
-        implementation += [Path(__file__).parent/'guest'/name for name in
-            ('room_animation_assets.py', 'room_compositor.py', 'room_light_response.py',
-             'room_light_incremental.py', 'room_motion_lighting.py', 'room_lz4.py', 'room_state.py')]
-        plan = dict(schema=1, kind='ambient-room-motion-reference-plan',
-            motion_manifest_sha256=_sha(manifest_bytes),
-            reference_manifest_sha256=_sha(_read(reference_path, 1024*1024)),
-            implementation_sha256={file.name: _sha(file.read_bytes()) for file in implementation}, phases=phases)
-        progress = progress_module.ReferenceProgress(reference_progress, plan)
-        if full_cycle and not progress.complete:
-            raise ValueError('complete exact-plan reference receipts required before full-cycle encoding')
-    comparisons = [] if progress is None else list(progress.comparisons)
-    for capture, phase in zip(captures, manifest['phases']):
-        if progress is not None and phase['index'] in progress.completed:
-            continue
-        first_comparison = len(comparisons)
-        source, files = diagnostic.read_capture(capture)
+def compare_reference_phase(response, phase, capture, manifest, *, scene_bundle):
+    comparisons = []
+    with workspaces.capture_workspace(capture, scene_bundle=scene_bundle) as ready:
+        source, files = diagnostic.read_capture(ready, scene_bundle=scene_bundle)
         phase_data = response._phase(phase['index'])
-        if (phase_data['source_capture_sha256'] != _sha(_read(capture/'capture.json', 1024*1024))
+        if (phase_data['source_capture_sha256'] != _sha(_read(ready/'capture.json', 1024*1024))
                 or source['seconds'] != phase['seconds']):
             raise ValueError('exact matching phase source required')
         now = 1796896800000
@@ -134,16 +75,130 @@ def main(path, reference_path, captures, media, lighting_changes=False, referenc
                 over_one += int(np.any(delta > 1, axis=2).sum())
             comparisons.append(dict(index=phase['index'], id=row['id'], max_display_error=maximum, pixels_over_1=over_one))
             del payload, rgba
+    # No receipt may be committed until temporary recovery cleanup succeeds.
+    return comparisons
+
+
+def runtime_phase_indices(manifest, full_cycle=False):
+    phases = manifest['phases']
+    indices = [row['index'] for row in phases]
+    if full_cycle:
+        if (manifest.get('complete_cycle') is not True or len(indices) != 320
+                or any(type(index) is not int for index in indices)
+                or indices != list(range(320))
+                or any(row['seconds'] != index/20 for index, row in enumerate(phases))):
+            raise ValueError('full-cycle encoding requires every exact ordered20Hz phase')
+        return tuple(indices)
+    if len(indices) != 2:
+        raise ValueError('default diagnostic is explicitly for two phases')
+    return tuple(indices[index % 2] for index in range(320))
+
+
+def reference_renderer_identity(backend,native_executable):
+    if backend not in ('python','rust'):
+        raise ValueError('explicit Python or Rust reference backend required')
+    if backend=='python':
+        if native_executable is not None:raise ValueError('Python reference cannot select a native executable')
+        return dict(backend='python'),None
+    if native_executable is None or not Path(native_executable).is_absolute():
+        raise ValueError('Rust reference requires an absolute native executable')
+    native_executable=Path(native_executable)
+    identity=dict(backend='rust',executable=str(native_executable),
+                  native_sha256=_sha(_read(native_executable,256*1024*1024)))
+    return dict(backend='rust',native_executable=native_executable),identity
+
+
+def main(path, reference_path, captures, media, lighting_changes=False, reference_only=False,
+         reference_progress=None, *, clock=time.monotonic, full_cycle=False, scene_bundle=None,
+         reference_backend='python',native_executable=None):
+    if reference_backend!='python' and not reference_only:
+        raise ValueError('native backend here is reference-only; use the native single-writer encoder entrypoint')
+    renderer_options,identity=reference_renderer_identity(reference_backend,native_executable)
+    with ExitStack() as cleanup:
+        result=_main(path,reference_path,captures,media,lighting_changes,reference_only,
+            reference_progress,clock=clock,full_cycle=full_cycle,scene_bundle=scene_bundle,
+            renderer_options=renderer_options,renderer_identity=identity,cleanup=cleanup)
+        if identity is not None and _sha(_read(native_executable,256*1024*1024))!=identity['native_sha256']:
+            raise ValueError('native reference executable changed during qualification')
+        return result
+
+
+def _main(path, reference_path, captures, media, lighting_changes, reference_only,
+          reference_progress, *, clock, full_cycle, scene_bundle, renderer_options,
+          renderer_identity,cleanup):
+    if full_cycle and (reference_only or reference_progress is None):
+        raise ValueError('full-cycle encoding needs previously completed reference progress')
+    if reference_progress is not None and not reference_only and not full_cycle:
+        raise ValueError('reference checkpoints are not encoding acceptance')
+    manifest_bytes = _read(path, 1024*1024)
+    manifest = _json(manifest_bytes)
+    if reference_only and lighting_changes:
+        raise ValueError('reference-only is not a lighting-change encoding trial')
+    phase_indices = None if reference_only else runtime_phase_indices(manifest, full_cycle)
+    if len(captures) != len(manifest['phases']):
+        raise ValueError('one exact source capture per manifest phase required')
+    # Check even when complete reference receipts would skip every capture.
+    # A caller-supplied digest or old checkpoint never replaces actual bytes.
+    diagnostic.verify_scene_bundle(manifest['scene_sha256'], scene_bundle)
+    options = dict(expected_manifest_sha256=_sha(manifest_bytes), expected_scene=manifest['scene_sha256'],
+        expected_geometry=manifest['geometry_sha256'], max_asset_bytes=(256 if lighting_changes else 192)*1024*1024,
+        **renderer_options)
+    try:
+        unqualified=MotionLightResponse(path, reference_path, **options)
+    except ValueError:
+        pass
+    else:
+        unqualified.close()
+        raise ValueError('partial fixture was accepted as production assets')
+    response = MotionLightResponse(path, reference_path, **options, allow_fixture=True)
+    cleanup.callback(response.close)
+    print(json.dumps(dict(phase='motion-loader-ready', complete_cycle=manifest['complete_cycle'])), flush=True)
+    progress = None
+    deadline = clock()+150
+    if reference_progress is not None:
+        phases = []
+        for capture, phase in zip(captures, manifest['phases']):
+            payload = _read(capture/'capture.json', 1024*1024)
+            source = _json(payload)
+            phases.append(dict(index=phase['index'], capture_sha256=_sha(payload),
+                case_ids=[row['id'] for row in source['rows'] if not row['basis']]))
+        implementation = [Path(__file__), Path(__file__).with_name('room-motion-reference-progress.py'),
+            Path(__file__).with_name('check-room-light-interactions.py')]
+        implementation += [Path(__file__).with_name(name) for name in
+            ('room-capture-workspace.py', 'room-light-capture-archive.py',
+             'room-monitor-capture-archive.py', 'retire-room-light-capture.py',
+             'pack-room-motion-light-response.py')]
+        implementation += [Path(__file__).parent/'guest'/name for name in
+            ('room_animation_assets.py', 'room_compositor.py', 'room_light_response.py',
+             'room_light_incremental.py', 'room_motion_lighting.py', 'room_lz4.py', 'room_state.py')]
+        if renderer_identity is not None:
+            implementation.append(Path(__file__).parent/'guest/room_native_compositor.py')
+        plan = dict(schema=1, kind='ambient-room-motion-reference-plan',
+            motion_manifest_sha256=_sha(manifest_bytes),
+            reference_manifest_sha256=_sha(_read(reference_path, 1024*1024)),
+            implementation_sha256={file.name: _sha(file.read_bytes()) for file in implementation}, phases=phases)
+        if renderer_identity is not None:plan['reference_renderer']=renderer_identity
+        progress = progress_module.ReferenceProgress(reference_progress, plan)
+        if full_cycle and not progress.complete:
+            raise ValueError('complete exact-plan reference receipts required before full-cycle encoding')
+    comparisons = [] if progress is None else list(progress.comparisons)
+    for capture, phase in zip(captures, manifest['phases']):
+        if progress is not None and phase['index'] in progress.completed:
+            continue
+        first_comparison = len(comparisons)
+        comparisons.extend(compare_reference_phase(response, phase, capture, manifest, scene_bundle=scene_bundle))
         if progress is not None:
             progress.commit(phase['index'], comparisons[first_comparison:])
             if not progress.complete and clock() >= deadline:
                 return dict(schema=1, reference_only=True, complete=False, reference_progress=str(progress.directory),
                     captured_phases=len(manifest['phases']), checked_phases=len(progress.completed),
-                    reference_cases=len(comparisons), guest_resource_acceptance=False, live_acceptance=False)
+                    reference_cases=len(comparisons),reference_renderer=renderer_identity or dict(backend='python'),
+                    guest_resource_acceptance=False, live_acceptance=False)
     destination = progress.directory if reference_only and progress is not None else Path(tempfile.mkdtemp(prefix='runtime-diagnostic-', dir=path.parent))
     qualification.save_exact(destination/'reference-comparisons.json', (json.dumps(comparisons, indent=2)+'\n').encode())
     if reference_only:
         result = dict(schema=1, synthetic_fixture=True, reference_only=True, complete=True, paced=False, encoded=False,
+            reference_renderer=renderer_identity or dict(backend='python'),
             motion_manifest_sha256=response.manifest_sha256, pose_indices=[row['index'] for row in manifest['phases']],
             reference_cases=len(comparisons), max_display_error=max(row['max_display_error'] for row in comparisons),
             pixels_over_1=sum(row['pixels_over_1'] for row in comparisons),
@@ -275,6 +330,10 @@ if __name__ == '__main__':
     parser.add_argument('--reference-only', action='store_true')
     parser.add_argument('--full-cycle', action='store_true', help='Encode all320 phases after exact-plan reference completion')
     parser.add_argument('--reference-progress', type=Path, help='Exact-plan phase receipts; resume this directory after a bounded yield')
+    parser.add_argument('--scene-bundle', type=Path,
+                        help='Exact saved candidate; defaults to the frozen served bundle')
+    parser.add_argument('--reference-backend',choices=('python','rust'),default='python')
+    parser.add_argument('--native',type=Path,help='Absolute native binary for Rust reference-only checks')
     args = parser.parse_args()
     if not args.reference_only and args.media is None:
         parser.error('--media is required for an encoding trial')
@@ -288,6 +347,8 @@ if __name__ == '__main__':
     signal.alarm(180)
     try:
         print(json.dumps(main(args.motion, args.reference, args.captures, args.media, args.lighting_changes,
-                              args.reference_only, args.reference_progress, full_cycle=args.full_cycle), separators=(',', ':')))
+                              args.reference_only, args.reference_progress, full_cycle=args.full_cycle,
+                              scene_bundle=args.scene_bundle,reference_backend=args.reference_backend,
+                              native_executable=args.native), separators=(',', ':')))
     finally:
         signal.alarm(0)

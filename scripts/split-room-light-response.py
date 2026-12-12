@@ -4,6 +4,7 @@
 """Losslessly split a frozen-pose fixture into selectively decoded planes."""
 import argparse
 from contextlib import ExitStack
+import importlib.util
 import json
 from pathlib import Path
 import signal
@@ -15,17 +16,21 @@ from room_animation_assets import _json, _read, _sha
 from room_light_response import FrozenLightResponse
 from room_lz4 import compress_block, decompress_block
 
+_spec = importlib.util.spec_from_file_location('light_diagnostic', Path(__file__).with_name('check-room-light-interactions.py'))
+diagnostic = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(diagnostic)
 
-def main(path):
+
+def main(path,*,cube_region=False,scene_bundle=None):
+    if type(cube_region) is not bool:raise ValueError('explicit cube-region profile required')
     payload = _read(path, 1024*1024)
     manifest = _json(payload)
     if manifest.get('synthetic_fixture') is not True:
         raise ValueError('original frozen-pose fixture required')
-    scene = Path(__file__).resolve().parents[1]/'public/room3d.bundle.js'
-    if _sha(scene.read_bytes()) != manifest['scene_sha256']:
-        raise ValueError('source no longer matches current served scene')
+    diagnostic.verify_scene_bundle(manifest['scene_sha256'], scene_bundle)
     response = FrozenLightResponse(path, expected_geometry=manifest['geometry_sha256'], expected_scene=manifest['scene_sha256'],
-        expected_seconds=manifest['seconds'], max_asset_bytes=128*1024*1024, allow_fixture=True)
+        expected_seconds=manifest['seconds'], max_asset_bytes=128*1024*1024,
+        expected_size=(210,90) if cube_region else (1920,1080),allow_fixture=True)
     destination = Path(tempfile.mkdtemp(prefix='incremental-', dir=path.parent))
     result = {key: manifest[key] for key in ('synthetic_fixture', 'geometry_sha256', 'scene_sha256', 'seconds', 'width', 'height', 'exposure')}
     result.update(schema=5, kind='ambient-room-frozen-pose-incremental-light-response', codec='lz4-block',
@@ -54,12 +59,14 @@ def main(path):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('response', type=Path)
+    parser.add_argument('--cube-region',action='store_true')
+    parser.add_argument('--scene-bundle',type=Path,help='Exact saved candidate; defaults to the frozen served bundle')
     args = parser.parse_args()
     def deadline(signum, frame):
         raise TimeoutError('finite response split exceeded180seconds')
     signal.signal(signal.SIGALRM, deadline)
     signal.alarm(180)
     try:
-        print(json.dumps(main(args.response), separators=(',', ':')))
+        print(json.dumps(main(args.response,cube_region=args.cube_region,scene_bundle=args.scene_bundle), separators=(',', ':')))
     finally:
         signal.alarm(0)

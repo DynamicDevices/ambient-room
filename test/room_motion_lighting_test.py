@@ -56,7 +56,8 @@ class MotionLightingTest(unittest.TestCase):
         payload = json.dumps(self.manifest).encode()
         (self.root/'motion.json').write_bytes(payload)
         options = dict(expected_manifest_sha256=hashlib.sha256(payload).hexdigest(), expected_scene='b'*64,
-            expected_geometry='a'*64, expected_size=(8, 4), max_asset_bytes=1024*1024, allow_fixture=True)
+            expected_geometry='a'*64, expected_size=(8, 4), max_asset_bytes=1024*1024, allow_fixture=True,
+            backend='python')
         options.update(overrides)
         return MotionLightResponse(self.root/'motion.json', self.root/'response.json', **options)
 
@@ -69,6 +70,7 @@ class MotionLightingTest(unittest.TestCase):
         response = self.load()
         response.render(0, '#83c5ff', 26)
         self.assertEqual(response.stats['pixels_mapped'], 1)
+        self.assertEqual(response.stats['pixels_accumulated'], 1)
         for _ in range(30):
             for mask, color in ((0, '#83c5ff'), (1, '#ffffff'), (15, 'unknown'), (3, '#000000')):
                 output = response.render(mask, color, 26)
@@ -80,6 +82,23 @@ class MotionLightingTest(unittest.TestCase):
             response.render(3, '#000000', True)
         with self.assertRaises(ValueError):
             response.render(3, '#000000', 25)
+
+    def test_retained_display_owns_readonly_storage_across_updates_and_failure(self):
+        response = self.load()
+        first = response.render(0, '#83c5ff', 26)
+        original = first.tobytes()
+        with self.assertRaises(ValueError):
+            first.setflags(write=True)
+        with self.assertRaises(ValueError):
+            first[0, 0, 0] = 0
+        for mask, color in ((1, '#ffffff'), (15, 'unknown'), (0, '#83c5ff')):
+            later = response.render(mask, color, 26)
+            self.assertFalse(np.shares_memory(first, later))
+            self.assertEqual(first.tobytes(), original)
+        (self.root/'phase-26.lz4').write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            response.render(1, '#ffffff', 26)
+        self.assertEqual(first.tobytes(), original)
 
     def test_default_fixture_partial_cycle_wrong_source_reference_and_budget_refused(self):
         for options in (dict(allow_fixture=False), dict(expected_manifest_sha256='f'*64),

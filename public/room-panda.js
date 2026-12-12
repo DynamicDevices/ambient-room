@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Alex J Lennon. Assisted-by: Briar.
 // h/t Hans Scharler — inspired by https://cheerlights.com/live/
 import * as THREE from 'three';
-import {roomLoopAngle} from './room-animation.js';
+import {roomLoopAngle,roomLoopPulse} from './room-animation.js';
 
 // Original procedural interpretation of Alex's private Panda reference. No
 // photograph, texture extracted from it, or identifying background is embedded.
@@ -16,9 +16,18 @@ export function makePanda() {
   const pink=new THREE.MeshStandardMaterial({color:'#c87586',roughness:.8});
   const glint=new THREE.MeshStandardMaterial({color:'#ffffff',roughness:.1});
   const geometry=new THREE.SphereGeometry(1,16,12);
+  const furNames=new Set(['coatFeather','chestFeather','tailPlume','earFeather']);
+  const furBatches=new Map(),instances=[];
   function oval(parent,name,material,scale,position,tilt=0){
     const mesh=new THREE.Mesh(geometry,material);mesh.name=name;mesh.scale.set(...scale);mesh.position.set(...position);
-    mesh.rotation.z=tilt;mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
+    mesh.rotation.z=tilt;mesh.castShadow=true;mesh.receiveShadow=true;
+    if(furNames.has(name)){
+      if(!furBatches.has(parent))furBatches.set(parent,new Map());
+      const batches=furBatches.get(parent);
+      if(!batches.has(name))batches.set(name,[]);
+      batches.get(name).push(mesh);
+    }else parent.add(mesh);
+    return mesh;
   }
   const body=new THREE.Group();body.name='pandaBody';pose.add(body);
   oval(body,'whiteCoat',white,[.155,.105,.235],[0,.145,-.045]);
@@ -69,14 +78,27 @@ export function makePanda() {
     oval(collar,'pandaCollarBulb',collarBulbs,[.009,.009,.009],[Math.cos(angle)*.102,0,Math.sin(angle)*.102]);
   }
   const collarLight=new THREE.PointLight('#ffffff',0,.45,2);collarLight.name='pandaCollarLight';collarLight.position.z=.105;collar.add(collarLight);
+  // Only static fur under each animated parent is instanced. Keep every
+  // original ellipsoid, local transform, shared material and shadow receiver;
+  // body/head motion, tongue and live collar references remain independent.
+  for(const [parent,batches] of furBatches)for(const [name,shapes] of batches){
+    const batch=new THREE.InstancedMesh(geometry,shapes[0].material,shapes.length);
+    batch.name=name;batch.castShadow=true;batch.receiveShadow=true;
+    shapes.forEach((shape,index)=>{shape.updateMatrix();batch.setMatrixAt(index,shape.matrix);});
+    batch.instanceMatrix.needsUpdate=true;parent.add(batch);instances.push(batch);
+  }
+  furBatches.clear();
   let presence='unknown';root.visible=false;root.userData.presence=presence;
   function updatePose(seconds){
     const active=presence==='present';
     const t=roomLoopAngle(active?seconds:0);
+    const settle=active?roomLoopPulse(seconds,5,3):0;
     // Slow, small rolls on the carpet rather than walking or spinning.
     pose.position.y=.008;
-    pose.rotation.set(.025*Math.sin(t*2),0,.04+.10*Math.sin(t));
+    pose.rotation.set(.025*Math.sin(t*2),0,.04+.10*Math.sin(t)*(1-.15*settle));
     body.scale.y=active?1+.012*Math.sin(t*5):1;
+    body.position.set(0,.003*settle,-.004*settle);
+    head.rotation.x=-.12-.025*settle;
     head.rotation.z=-.12+(active?.055*Math.sin(t*2):0);
     const extension=active?Math.max(0,Math.sin(t*4-.8)):0;
     tongueRoot.scale.y=.035+.965*extension;
@@ -98,6 +120,6 @@ export function makePanda() {
       if(!Number.isFinite(seconds))throw new TypeError('Finite animation time required');
       updatePose(seconds);
     },
-    dispose(){geometry.dispose();collarGeometry.dispose();for(const material of [white,black,nose,eye,pink,glint,collarBand,collarBulbs])material.dispose();}
+    dispose(){for(const batch of instances)batch.dispose();geometry.dispose();collarGeometry.dispose();for(const material of [white,black,nose,eye,pink,glint,collarBand,collarBulbs])material.dispose();}
   };
 }

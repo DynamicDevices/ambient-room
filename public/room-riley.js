@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Alex J Lennon. Assisted-by: Briar.
 // h/t Hans Scharler — inspired by https://cheerlights.com/live/
 import * as THREE from 'three';
-import {roomLoopTime,roomLoopAngle} from './room-animation.js';
+import {roomLoopTime,roomLoopAngle,roomLoopPulse} from './room-animation.js';
 
 // Original stylised cat; the private reference photograph is never embedded.
 export function makeRiley(){
@@ -42,7 +42,11 @@ export function makeRiley(){
   function animate(seconds){
     if(!Number.isFinite(seconds))throw new TypeError('Finite animation time required');
     const active=presence==='present',t=roomLoopAngle(active?seconds:0),phase=roomLoopTime(active?seconds:0)%8;
-    body.scale.y=active?1+.015*Math.sin(t*4):1;
+    const stretch=active?roomLoopPulse(seconds,8.5,3):0;
+    body.scale.y=(active?1+.015*Math.sin(t*4):1)*(1-.035*stretch);
+    body.scale.z=1+.07*stretch;
+    head.position.set(0,.255-.008*stretch,.17+.02*stretch);
+    for(const child of body.children)if(child.name==='rileyPaw')child.position.z=.17+.025*stretch;
     tail.rotation.y=active?.10*Math.sin(t*2):0;
     head.rotation.z=active?.025*Math.sin(t):0;
     const blink=active && phase<.16?.08+.92*Math.abs((phase-.08)/.08):1;

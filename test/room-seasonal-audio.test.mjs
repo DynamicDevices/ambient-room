@@ -14,6 +14,8 @@ function harness({pcm}={}){
     async resume(){this.resumes++;this.state='running';},
     async suspend(){this.state='suspended';},async close(){this.closes++;this.state='closed';},
     createGain(){return node('gain');},createBiquadFilter(){return node('filter');},
+    createAnalyser(){const value=node('analyser');value.frequencyBinCount=128;
+      value.getByteFrequencyData=bytes=>bytes.fill(128);return value;},
     createOscillator(){return node('oscillator');},createBufferSource(){return node('buffer');},
     createBuffer(channels,length,rate){assert.equal(channels,1);const data=new Float32Array(length);
       const buffer={length,sampleRate:rate,getChannelData:index=>{assert.equal(index,0);return data;}};this.buffers.push(buffer);return buffer;}};
@@ -103,4 +105,40 @@ test('invalid inputs and disposal fail closed; disposal during resume cannot sta
   await h.music.dispose();release();assert.equal(await pending,false);
   assert.equal(h.connectedSources().length,0);assert.equal(h.intervals.size,0);assert.equal(h.context.closes,1);
   await assert.rejects(h.music.toggle(),/disposed/);assert.throws(()=>h.music.setChristmasState(winter),/disposed/);
+});
+
+test('player clock follows actual context and selected source; EQ is downstream of volume',async()=>{
+  const h=harness();
+  assert.equal(h.music.getPlaybackSnapshot().status,'unavailable');
+  await h.music.toggle();h.context.currentTime=5.01;
+  let value=h.music.getPlaybackSnapshot();
+  assert.equal(value.tracks[0].id,'everyday');assert.equal(value.elapsedSeconds,5);
+  assert.equal(value.status,'playing');assert.equal(value.levels.length,24);assert.equal(value.levels[0],128/255);
+  const master=h.context.nodes[0],analyser=h.context.nodes.find(node=>node.kind==='analyser');
+  assert.deepEqual(master.connections,[analyser]);assert.deepEqual(analyser.connections,[h.context.destination]);
+  h.music.setVolume(0);assert.equal(h.music.getPlaybackSnapshot().levels,null);
+  await h.music.toggle();h.context.currentTime=10;
+  assert.equal(h.music.getPlaybackSnapshot().elapsedSeconds,5);assert.equal(h.music.getPlaybackSnapshot().status,'paused');
+  h.music.setChristmasState(winter);assert.equal(h.music.getPlaybackSnapshot().status,'unavailable');
+  await h.music.toggle();h.context.currentTime+=2.01;
+  value=h.music.getPlaybackSnapshot();assert.equal(value.tracks[0].id,'christmas');assert.ok(Math.abs(value.elapsedSeconds-2)<1e-10);
+  await h.music.dispose();assert.equal(h.music.getPlaybackSnapshot().status,'unavailable');
+});
+
+test('player describes the real outgoing score only during its audio-time fade',async()=>{
+  const h=harness();await h.music.toggle();h.context.currentTime=2;
+  assert.equal(h.music.getPlaybackSnapshot().transitionTitle,null);
+  h.music.setChristmasState(winter);
+  let value=h.music.getPlaybackSnapshot();
+  assert.equal(value.tracks[0].id,'christmas');assert.equal(value.transitionTitle,'Original gentle synth sketch');
+  h.context.currentTime=2.1;assert.equal(h.music.getPlaybackSnapshot().transitionTitle,'Original gentle synth sketch');
+  h.context.currentTime=2.18;
+  assert.equal(h.timeouts.size,1); // Intentionally do not execute cleanup.
+  assert.equal(h.music.getPlaybackSnapshot().transitionTitle,null);
+  h.music.setChristmasState(everyday);
+  assert.equal(h.music.getPlaybackSnapshot().transitionTitle,'Original winter bells and felt piano');
+  h.context.currentTime=2.2;h.music.setChristmasState(winter);
+  assert.equal(h.music.getPlaybackSnapshot().transitionTitle,'Original gentle synth sketch');
+  await h.music.toggle();assert.equal(h.music.getPlaybackSnapshot().transitionTitle,null);
+  await h.music.dispose();
 });

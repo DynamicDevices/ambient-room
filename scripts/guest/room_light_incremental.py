@@ -8,6 +8,7 @@ not hidden clipping. Failed transitions cannot poison the committed frame/cache.
 """
 import ctypes
 from dataclasses import dataclass
+from contextlib import ExitStack
 import math
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import numpy as np
 
 from room_animation_assets import _digest, _fields, _json, _read, _sha
 from room_compositor import display_rgb
+from room_native_compositor import NativeReferenceBands
 from room_light_response import response_weights
 from room_lz4 import decompress_into
 
@@ -36,7 +38,14 @@ class IncrementalLightResponse:
     codec = 'lz4-block'
 
     def __init__(self, path, *, expected_geometry, expected_scene, expected_seconds,
-                 max_asset_bytes, expected_size=(1920, 1080), allow_fixture=False):
+                 max_asset_bytes, expected_size=(1920, 1080), allow_fixture=False,
+                 backend='python', native_executable=None):
+        # Standalone offline checks explicitly retain the Python reference;
+        # the Rust motion pipeline supplies its selected backend here.
+        if (backend not in ('python', 'rust')
+                or backend == 'python' and native_executable is not None
+                or backend == 'rust' and (native_executable is None or not Path(native_executable).is_absolute())):
+            raise ValueError('explicit reference or absolute Rust executable required')
         if (not _digest(expected_geometry) or not _digest(expected_scene)
                 or type(expected_seconds) not in (int, float) or not math.isfinite(expected_seconds) or expected_seconds < 0
                 or type(max_asset_bytes) is not int or max_asset_bytes <= 0 or type(allow_fixture) is not bool):
@@ -92,6 +101,11 @@ class IncrementalLightResponse:
         # workspace, float64 scratch and float32 display strip. Caller payload
         # accounting is not aggregate Python/encoder cgroup memory acceptance.
         peak = len(payload)+self.width*self.height*3*(8*2+3)+max_raw*4+max_compressed*2+1
+        if backend == 'rust':
+            # ftruncate reserves addressable file length, not resident pages.
+            # This loader sends one admitted band of f64 baseline/u8 display
+            # and at most28 f32 corrections; account all pages it can touch.
+            peak += min(32,self.height)*self.width*3*(9+28*4)+28*25+13+4096
         if peak > max_asset_bytes:
             raise ValueError('response exceeds caller payload allowance')
         self.payload_peak_bytes = peak
@@ -99,8 +113,66 @@ class IncrementalLightResponse:
         self._weights = np.zeros(28, dtype=np.float64)
         self._linear = self._output = None
         self.stats = dict(transitions=0, planes_read=0, blocks_read=0, rebases=0, absolute_builds=0, incremental_builds=0)
+        self.backend, self._executable = backend, native_executable
+        self._native, self._closed = None, False
+
+    def _kernel(self):
+        if self._closed:
+            raise RuntimeError('lighting reference is closed')
+        if self._native is None:
+            self._native = NativeReferenceBands(self._executable, self.exposure)
+        return self._native
+
+    def close(self):
+        self._closed = True
+        if self._native is not None:
+            self._native.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *unused):
+        self.close()
+
+    def _add_native(self, target, weights):
+        active = [int(index) for index in np.flatnonzero(weights)]
+        try:
+            with ExitStack() as opened:
+                streams = []
+                for index in active:
+                    plane = self._planes[index]
+                    stream = opened.enter_context(os.fdopen(os.open(self.directory/plane['file'],
+                        os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb'))
+                    info = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(info.st_mode) or info.st_size != plane['bytes']:
+                        raise ValueError('exact regular plane file required')
+                    streams.append((index, plane, stream))
+                    self.stats['planes_read'] += 1
+                for band, y in enumerate(range(0, self.height, 32)):
+                    def corrections():
+                        # Same plane order as Python, with one decoder workspace.
+                        for index, plane, stream in streams:
+                            block = plane['blocks'][band]
+                            data = stream.read(block['compressed_bytes'])
+                            if len(data) != block['compressed_bytes'] or _sha(data) != block['sha256']:
+                                raise ValueError('decoded block digest/length changed')
+                            raw = decompress_into(data, self._workspace, block['raw_bytes'])
+                            values = np.frombuffer(raw, dtype='<f4').reshape(block['height'], self.width, 3)
+                            if not np.isfinite(values).all():
+                                raise ValueError('finite signed coefficients required')
+                            yield 0, 0, float(weights[index]), values
+                            self.stats['blocks_read'] += 1
+                            del values, raw, data
+                            # Coefficients are already copied/consumed. Do not retain
+                            # the full asset pack as charged guest file cache.
+                            os.posix_fadvise(stream.fileno(), 0, stream.tell(), os.POSIX_FADV_DONTNEED)
+                    target[y:y+32] = self._kernel().accumulate(target[y:y+32], len(active), corrections())
+        except OSError as error:
+            raise ValueError('missing or unsafe response plane') from error
 
     def _add(self, target, weights):
+        if self.backend == 'rust':
+            return self._add_native(target, weights)
         for index in np.flatnonzero(weights):
             plane = self._planes[index]
             try:
@@ -117,14 +189,28 @@ class IncrementalLightResponse:
                         values = np.frombuffer(raw, dtype='<f4').reshape(block['height'], self.width, 3)
                         if not np.isfinite(values).all():
                             raise ValueError('finite signed coefficients required')
-                        scratch = np.multiply(values, weights[index], dtype=np.float64)
-                        target[block['y']:block['y']+block['height']] += scratch
+                        region = target[block['y']:block['y']+block['height']]
+                        # Float32 coefficients convert exactly to float64.
+                        # Unit weights need no multiply/copy before the same
+                        # ordered float64 addition; keep the general path for
+                        # every other (including fractional/colour) weight.
+                        if weights[index] == 1:
+                            np.add(region, values, out=region)
+                        elif weights[index] == -1:
+                            np.subtract(region, values, out=region)
+                        else:
+                            scratch = np.multiply(values, weights[index], dtype=np.float64)
+                            region += scratch
+                            del scratch
                         self.stats['blocks_read'] += 1
-                        del values, raw, scratch, data
+                        del values, raw, region, data
+                        os.posix_fadvise(stream.fileno(), 0, stream.tell(), os.POSIX_FADV_DONTNEED)
             except OSError as error:
                 raise ValueError('missing or unsafe response plane') from error
 
     def render(self, mask, color):
+        if self._closed:
+            raise RuntimeError('lighting reference is closed')
         weights = response_weights(mask, color).astype(np.float64)
         if self._linear is not None and np.array_equal(weights, self._weights):
             return self._output
@@ -143,7 +229,8 @@ class IncrementalLightResponse:
             raise ValueError('nonfinite/negative/unrepresentable response; no clipping')
         output = np.empty((self.height, self.width, 3), dtype=np.uint8)
         for y in range(0, self.height, 32):
-            output[y:y+32] = display_rgb(candidate[y:y+32].astype(np.float32), self.exposure)
+            output[y:y+32] = (self._kernel().display(candidate[y:y+32]) if self.backend == 'rust'
+                              else display_rgb(candidate[y:y+32].astype(np.float32), self.exposure))
         immutable = np.frombuffer(output.tobytes(), dtype=np.uint8).reshape(output.shape)
         # A committed accumulator is never mutated again. Read-only buffer
         # export lets another thread retain it without a second full-frame copy.

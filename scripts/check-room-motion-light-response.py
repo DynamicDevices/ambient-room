@@ -65,9 +65,9 @@ def roundtrip_strip(before, after, emit=None):
     return result, metrics
 
 
-def main(before_path, after_path):
-    before_manifest, before_files = diagnostic.read_capture(before_path)
-    after_manifest, after_files = diagnostic.read_capture(after_path)
+def main(before_path, after_path, *, scene_bundle=None):
+    before_manifest, before_files = diagnostic.read_capture(before_path, scene_bundle=scene_bundle)
+    after_manifest, after_files = diagnostic.read_capture(after_path, scene_bundle=scene_bundle)
     for key in ('case', 'scene_sha256', 'graphics', 'width', 'height', 'exposure', 'strip_rows', 'active', 'rows'):
         if before_manifest[key] != after_manifest[key]:
             raise ValueError('only motion phase may differ between captures: '+key)
@@ -111,12 +111,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('before', type=Path)
     parser.add_argument('after', type=Path)
+    parser.add_argument('--scene-bundle', type=Path,
+                        help='Exact saved candidate; defaults to the frozen served bundle')
     arguments = parser.parse_args()
     def deadline(signum, frame):
         raise TimeoutError('finite motion-light diagnostic exceeded180seconds')
     signal.signal(signal.SIGALRM, deadline)
     signal.alarm(180)
     try:
-        print(json.dumps(main(arguments.before, arguments.after), separators=(',', ':')))
+        print(json.dumps(main(arguments.before, arguments.after,
+                              scene_bundle=arguments.scene_bundle), separators=(',', ':')))
     finally:
         signal.alarm(0)

@@ -106,6 +106,41 @@ class SubscriberTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 LampSubscriber(**args)
 
+    def test_partial_start_failure_releases_client_and_preserves_error(self):
+        for phase in ('connect_async', 'loop_start'):
+            with self.subTest(phase=phase):
+                self.client.reset_mock()
+                getattr(self.client, phase).side_effect = RuntimeError('startup failure')
+                with self.assertRaisesRegex(RuntimeError, 'startup failure'):
+                    self.sub.start()
+                self.client.disconnect.assert_called_once()
+                self.client.loop_stop.assert_called_once()
+                self.assertFalse(self.sub.running)
+                self.assertEqual(self.sub.snapshot(), 'unknown')
+                self.sub.close()
+                self.client.loop_stop.assert_called_once()
+                getattr(self.client, phase).side_effect = None
+
+    def test_disconnect_failure_still_stops_loop_and_clears_running(self):
+        self.sub.start()
+        self.client.disconnect.side_effect = RuntimeError('disconnect failure')
+        with self.assertRaisesRegex(RuntimeError, 'disconnect failure'):
+            self.sub.close()
+        self.client.loop_stop.assert_called_once()
+        self.assertFalse(self.sub.running)
+        self.sub.close()
+        self.client.disconnect.assert_called_once()
+
+    def test_late_callback_during_shutdown_cannot_restore_connected_state(self):
+        self.sub.start()
+        def late_callback():
+            self.connect()
+            self.client.on_message(self.client, None, self.message())
+        self.client.loop_stop.side_effect = late_callback
+        self.sub.close()
+        self.assertEqual(self.sub.snapshot(), 'unknown')
+        self.assertFalse(self.state.connected)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -46,6 +46,20 @@ class ReferenceProgressTest(unittest.TestCase):
             with self.assertRaises((ValueError, TypeError)):
                 progress.ReferenceProgress(self.root, changed)
 
+    def test_reference_backend_or_binary_identity_cannot_reuse_a_plan(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)/'native-references'
+            native=copy.deepcopy(self.plan)
+            native['reference_renderer']=dict(backend='rust',executable='/explicit/native',native_sha256='d'*64)
+            original=progress.ReferenceProgress(root,native)
+            original.commit(0,self.rows(0))
+            for identity in (None,dict(backend='python'),dict(backend='rust',executable='/explicit/native',native_sha256='e'*64)):
+                changed=copy.deepcopy(native)
+                if identity is None:del changed['reference_renderer']
+                else:changed['reference_renderer']=identity
+                with self.subTest(identity=identity),self.assertRaises(ValueError):
+                    progress.ReferenceProgress(root,changed)
+
     def test_missing_cases_and_error_threshold_fail_without_acceptance(self):
         bad = self.rows(0)
         bad[0]['pixels_over_1'] = 1

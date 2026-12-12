@@ -28,8 +28,8 @@ export function createPreviewState() {
     outside: { time: 'dusk', weather: 'clear' },
     printers: { a1: 'unknown', h2c: 'unknown' },
     panda: { presence: 'unknown' }, heating: { demand: 'unknown' },
-    riley: { presence: 'unknown' }, christmas: { mode: 'off' },
-    wardrobe: { door: 'open' },
+    riley: { presence: 'unknown' }, christmas: { mode: 'on' },
+    wardrobe: { door: 'closed' },
     scalextric: { mode: 'off' },
   };
 }

@@ -32,7 +32,7 @@ test('workshop produces separate printer, wardrobe and tool assemblies without W
   const room=new THREE.Group(),materials={};
   const mat=(name,color,options={})=>materials[name]??=new THREE.MeshStandardMaterial({color,...options});
   function mesh(geometry,x,y,z,material,parent){
-    const result=new THREE.Mesh(geometry,material);result.position.set(x,y,z);parent.add(result);return result;
+    const result=new THREE.Mesh(geometry,material);result.position.set(x,y,z);result.castShadow=true;result.receiveShadow=true;parent.add(result);return result;
   }
   const box=(w,h,d,x,y,z,m,p)=>mesh(new THREE.BoxGeometry(w,h,d),x,y,z,m,p);
   const cyl=(a,b,h,x,y,z,m,p)=>mesh(new THREE.CylinderGeometry(a,b,h,6),x,y,z,m,p);
@@ -41,6 +41,21 @@ test('workshop produces separate printer, wardrobe and tool assemblies without W
   const {led,cheerlights,wardrobe}=addWorkshop({room,box,cyl,rod,sphere,mat,black:mat('black','#222222'),trim:mat('trim','#eeeeee'),metal:mat('metal','#888888'),screen:mat('screen','#123456')});
   assert.deepEqual(room.children.map(child=>child.name),['printerReturn','toolRacks','printerWardrobe']);
   assert.equal(led,materials.led);
+  const holeBatches=room.getObjectByName('toolRacks').children.filter(child=>child.name==='toolRackHoles');
+  assert.equal(holeBatches.length,2);
+  assert.deepEqual(holeBatches.map(batch=>batch.count),[56,56]);
+  assert.deepEqual(holeBatches.map(batch=>batch.material),[materials.black,materials.metal]);
+  for(const batch of holeBatches){
+    assert.ok(batch.isInstancedMesh);
+    assert.equal(batch.castShadow,true);assert.equal(batch.receiveShadow,true);
+    assert.deepEqual(batch.geometry.parameters,{width:.012,height:.026,depth:.004,widthSegments:1,heightSegments:1,depthSegments:1});
+    for(let index=0;index<batch.count;index++){
+      const matrix=new THREE.Matrix4();batch.getMatrixAt(index,matrix);
+      const row=(batch.material===materials.black?1:0)+2*Math.floor(index/28),cell=index%28;
+      const expected=[-.25+Math.floor(cell/4)*.082,.5+row*.43-.14+(cell%4)*.085,.017];
+      matrix.elements.forEach((value,offset)=>assert.ok(Math.abs(value-(offset===12?expected[0]:offset===13?expected[1]:offset===14?expected[2]:offset%5===0?1:0))<1e-6));
+    }
+  }
   assert.notEqual(cheerlights.material,led);
   assert.equal(cheerlights.mesh.parent,room.getObjectByName('printerReturn'));
   assert.equal(cheerlights.mesh.position.y,1.472);
@@ -52,7 +67,11 @@ test('workshop produces separate printer, wardrobe and tool assemblies without W
   assert.notEqual(led.emissive.getHexString(),cheerlights.material.emissive.getHexString());
   assert.ok(room.getObjectByName('printerWardrobe').children.length>20);
   const left=wardrobe.root.getObjectByName('wardrobeDoorLeft'),right=wardrobe.root.getObjectByName('wardrobeDoorRight');
-  assert.equal(left.rotation.y,-1.35);assert.equal(right.rotation.y,1.35);
+  assert.equal(left.rotation.y,0);assert.equal(right.rotation.y,0);
+  assert.equal(wardrobe.root.userData.door,'closed');
+  const a1=room.getObjectByName('a1Assembly');
+  assert.equal(a1.rotation.y,Math.PI/2);
+  wardrobe.setDoor('open',{immediate:true});
   const leftHinge=left.position.clone(),rightHinge=right.position.clone();
   wardrobe.setDoor('closed');wardrobe.animate(0);wardrobe.animate(.1);
   assert.ok(right.rotation.y>0 && right.rotation.y<1.35);
@@ -65,7 +84,7 @@ test('workshop produces separate printer, wardrobe and tool assemblies without W
   assert.equal(wardrobe.root.userData.door,'closed');
   assert.throws(()=>wardrobe.setDoor('toggle'));assert.throws(()=>wardrobe.animate(Infinity));
   let count=0;
-  room.traverse(object=>{assert.ok(object.position.toArray().every(Number.isFinite));if(object.isMesh){count++;object.geometry.computeBoundingBox();assert.ok(!object.geometry.boundingBox.isEmpty());object.geometry.dispose();}});
+  room.traverse(object=>{assert.ok(object.position.toArray().every(Number.isFinite));if(object.isMesh){count+=object.isInstancedMesh?object.count:1;object.geometry.computeBoundingBox();assert.ok(!object.geometry.boundingBox.isEmpty());object.geometry.dispose();}});
   assert.ok(count>150);
   Object.values(materials).forEach(material=>material.dispose());
 });
