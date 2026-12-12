@@ -4,13 +4,16 @@ export function applyCheerLights(strip,color,intensity){
   const targets=Array.isArray(strip)?strip:[strip];
   const valid=typeof color==='string'&&/^#[0-9a-f]{6}$/i.test(color);
   for(const target of targets){
-    if(valid){target.material.color.set(color);target.material.emissive.set(color);target.light.color.set(color);}
+    for(const material of target.materials??[target.material]){
+    if(valid){material.color.set(color);material.emissive.set(color);}
     else{
       // Unknown is an unlit neutral bulb, not the last live colour silently
       // retained in its albedo. Keep offline capture and reconnect deterministic.
-      target.material.color.set('#d9ddd9');target.material.emissive.set('#000000');target.light.color.set('#000000');
+      material.color.set('#d9ddd9');material.emissive.set('#000000');
     }
-    target.material.emissiveIntensity=valid?intensity:0;
+    material.emissiveIntensity=valid?intensity:0;
+    }
+    target.light.color.set(valid?color:'#000000');
     target.light.intensity=valid?intensity*.35:0;
   }
 }
@@ -31,7 +34,7 @@ export function followCheerLights(strip,{fetcher=fetch,delay=20000}={}) {
         || (data.color!==null && (typeof data.color!=='string' || !/^#[0-9a-f]{6}$/i.test(data.color))))throw new Error('Invalid colour');
       const age=Date.now()-Date.parse(data.observedAt);
       const fresh=data.status==='fresh' && typeof data.color==='string' && Number.isFinite(age) && age>=-5000 && age<=90000;
-      apply(data.color,fresh?.8:0);
+      apply(fresh?data.color:null,fresh?.8:0);
     }catch{if(!stopped)apply(null,0);}
     finally{clearTimeout(timeout);if(!stopped)timer=setTimeout(update,delay);}
   }

@@ -93,6 +93,50 @@ real-time pacing, timestamp continuity across loops and a clean finite stop.
 Do not claim the streaming driver exists or is validated just because its
 dependencies are installed.
 
+When a sender fails its real-time lag guard, distinguish encoding delay from
+transmission delay. A synchronous mux/write can block on the receiver or
+network and trip the same wall-clock guard. A finite credential-free offline
+encode under the actual guest CPU/memory limits can test the encoding path,
+but passing it does not prove sustained live pacing or identify the network as
+the cause. Preserve the guard; do not loosen it or retry an ended event to
+make a failure disappear. Report source-hash mismatches by filename before
+launching a diagnostic, rather than using an unlabelled assertion.
+If adding timing diagnostics, retain bounded numeric timings and fixed phase
+names only; never log the output target, callable arguments or exception text.
+The slowest measured call in an interval is evidence, not proof it caused all
+accumulated lag. Keep successful checks silent and test that the original stop
+threshold, cleanup and credential-redaction behaviour remain intact.
+
+Distinguish guest CPU assignment from a service CPU quota: a two-vCPU guest may
+still restrict its encoder to one CPU. Do not infer a duplicate container, change
+limits or remove a quota from that observation; apply the host's approval rules.
+Keep the real stream and preview tied to the same admitted scene/state contract,
+without introducing a second runtime browser or duplicate observation lifecycle.
+
+Capture exact unit cgroup counters before its last process exits. An empty
+ControlGroup is not the root cgroup, and post-exit systemd MemoryPeak can be
+misleading. Check memory.events, CPU throttling, actual decoded frame motion,
+AAC timestamps and nonzero audio, not just exit status. Finishing a short clip
+near a lag/memory ceiling does not prove sustained real-time operation. A
+profiled failure may include profiling overhead; never label it a throughput
+comparison. Correct a named cause before the next finite qualification attempt.
+
+When repeated expansion and pipe transfers dominate, native decompression can
+keep compressed motion blocks compact until composition. Retain parent source,
+geometry, regular-file, length and compressed-hash admission; bound native
+expansion from validated geometry and reject malformed blocks/nonfinite data
+before committing output. Preserve correction order, immutable generations,
+abort/close handling and an explicit comparison reference. Prove actual frame
+equality and rerun the real codec path; fewer copies alone prove no speedup.
+
+For saved corrected-scene captures, pass their exact pinned bundle through
+each compiler/checker rather than overwriting the frozen served bundle or
+bypassing a source mismatch. Verify actual regular-file bytes at every capture
+admission; preserve the default source check. Keep a complete fixed motion plan
+and exact reference/capture digests across bounded checkpoint/resume batches.
+Completed captures, compiled reference coefficients and partial motion packs
+are different stages; none alone proves native/current-room/live acceptance.
+
 YouTube: verify the exact authorised channel and separate test event, unlisted
 visibility, 360 configuration, original/licensed music and Hans credit. Preserve
 browser action-time confirmations. Never overwrite an existing public event.

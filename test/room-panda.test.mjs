@@ -79,7 +79,8 @@ test('Panda lounges safely on the rug and pokes a long tongue in and out',()=>{
     assert.ok(hidden);
     assert.equal(panda.root.getObjectByName('tongue').scale.y,.075);
     const tufts=[];panda.root.traverse(object=>{if(object.name==='coatFeather')tufts.push(object);});
-    assert.equal(tufts.length,80,'Panda stays a bundle of fluff');
+    assert.equal(tufts.length,1,'static coat tufts share a draw, not less fur');
+    assert.equal(tufts[0].count,80,'Panda stays a bundle of fluff');
     panda.setPresence('absent');panda.animate(17);
     assert.equal(panda.root.visible,false);
     assert.equal(tongue.visible,false);
@@ -90,4 +91,44 @@ test('Panda lounges safely on the rug and pokes a long tongue in and out',()=>{
     panda.setPresence('unknown');assert.equal(tongue.visible,false);
     assert.throws(()=>panda.animate(Infinity));
   }finally{panda.dispose();}
+});
+
+test('fur instances preserve every ellipsoid and follow the original animated parents',()=>{
+  const panda=makePanda(),expected=new Map();
+  const add=(name,scale,position,tilt=0)=>{
+    if(!expected.has(name))expected.set(name,[]);
+    const object=new THREE.Object3D();object.scale.set(...scale);object.position.set(...position);object.rotation.z=tilt;object.updateMatrix();
+    expected.get(name).push(object.matrix);
+  };
+  for(let i=0;i<80;i++){
+    const v=-.55+(i+.5)/80*1.55,angle=i*2.39996323,r=Math.sqrt(1-v*v);
+    add('coatFeather',[.025,.035,.055],[Math.cos(angle)*r*.15,.145+v*.10,-.045+Math.sin(angle)*r*.225],Math.sin(angle)*.55);
+  }
+  for(let i=0;i<9;i++){
+    const angle=(i-4)*.22;
+    add('chestFeather',[.04,.075,.05],[Math.sin(angle)*.10,.19-Math.abs(i-4)*.007,.145],-angle*.55);
+  }
+  for(let i=0;i<5;i++)add('tailPlume',[.035,.04,.14],[-.12-i*.011,.075+i*.015,-.14],-.25-i*.08);
+  for(const side of [-1,1])for(let i=0;i<6;i++)add('earFeather',[.017,.084-i*.004,.015],
+    [side*(.14+i*.014),.018-i*.009,.022+i*.002],side*(.35+i*.10));
+  const disposed=[];
+  try{
+    for(const [name,matrices] of expected){
+      const batch=panda.root.getObjectByName(name);
+      assert.equal(batch.isInstancedMesh,true);assert.equal(batch.count,matrices.length);
+      assert.equal(batch.geometry,panda.root.getObjectByName('whiteCoat').geometry);
+      assert.equal(batch.material,panda.root.getObjectByName(name==='earFeather'?'blackEar':'whiteCoat').material);
+      assert.equal(batch.castShadow,true);assert.equal(batch.receiveShadow,true);
+      assert.equal(batch.parent.name,name==='earFeather'?'pandaHead':'pandaBody');
+      batch.addEventListener('dispose',()=>disposed.push(name));
+      matrices.forEach((expected,index)=>{
+        const actual=new THREE.Matrix4();batch.getMatrixAt(index,actual);
+        actual.elements.forEach((value,offset)=>assert.ok(Math.abs(value-expected.elements[offset])<1e-7));
+      });
+    }
+    panda.setPresence('present');panda.animate(6.5);panda.root.updateMatrixWorld(true);
+    const body=panda.root.getObjectByName('pandaBody'),batch=panda.root.getObjectByName('coatFeather');
+    assert.deepEqual(batch.matrixWorld.elements,body.matrixWorld.elements);
+  }finally{panda.dispose();}
+  assert.deepEqual(disposed,[...expected.keys()]);
 });

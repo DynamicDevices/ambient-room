@@ -5,6 +5,12 @@ import assert from 'node:assert/strict';
 import {generateKeyPair,SignJWT} from 'jose';
 import {accessSettings,makeHandler,TRIAL_END} from '../cloudflare/worker.mjs';
 
+// Test the protected routes during their authorised trial, independent of the
+// day this suite runs. Production keeps its fixed fail-closed deadline. Mock
+// Date consistently so JOSE's JWT clock and session-expiry checks agree too.
+test.mock.timers.enable({apis:['Date'],now:TRIAL_END-60000});
+test.after(()=>test.mock.timers.reset());
+
 const issuer='https://ambient-test.cloudflareaccess.com',audience='a'.repeat(64);
 const emails=['owner@example.com','andy@example.com','alex@example.com','dionne@example.com','said@example.com'];
 const {privateKey,publicKey}=await generateKeyPair('RS256');
@@ -49,6 +55,21 @@ test('all preview routes deny missing or forged Access assertions before reading
     assert.equal((await handler(request(path,undefined,{headers:{'Cf-Access-Authenticated-User-Email':emails[0]}}),env)).status,401);
   }
   assert.deepEqual([reads,feeds],before);
+});
+
+test('seasonal worker modules retain Access, fixed-path and read-only protections',async()=>{
+  const jwt=await token(),forged=await token({},alien.privateKey);
+  for(const name of ['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js']){
+    const path='/'+name,before=reads;
+    assert.equal((await handler(request(path),env)).status,401);
+    assert.equal((await handler(request(path,forged),env)).status,401);
+    assert.equal(reads,before);
+    const response=await handler(request(path,jwt),env);
+    assert.equal(response.status,200);assert.equal(await response.text(),path);
+    assert.equal(response.headers.get('Cache-Control'),'private, no-store');
+    assert.equal((await handler(request(path,jwt,{method:'POST'}),env)).status,405);
+    assert.equal((await handler(request('/private/'+name,jwt),env)).status,404);
+  }
 });
 
 test('whole-room viewer route preserves origin, authentication and read-only gates',async()=>{

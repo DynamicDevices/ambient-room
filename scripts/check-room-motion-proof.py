@@ -69,7 +69,8 @@ def check_case(root, case):
     if cohort.fps != fps or cohort.frames != len(phases):
         raise ValueError('diagnostic envelope differs from loaded cohort')
     background, patches = cohort.background, cohort.patches
-    compositor = cohort.compositor()
+    # Offline qualification compares scene-linear reference buffers explicitly.
+    compositor = cohort.compositor(backend='python')
     max_linear_error = max_display_error = 0
     for index, phase in enumerate(phases):
         actual = compositor.render(patches, phase)

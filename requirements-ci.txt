@@ -1,0 +1,7 @@
+# Source/unit qualification only; not a guest runtime upgrade.
+numpy==2.3.5
+Pillow==12.1.1
+paho-mqtt==2.1.0
+cryptography==46.0.5
+av==19.1.0
+Jinja2==3.1.6

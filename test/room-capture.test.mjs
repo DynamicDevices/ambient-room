@@ -14,10 +14,13 @@ test('lamp capture preserves broadcast dimensions and increases offline sampling
 test('capture lighting is warm, deterministic and separate from interactive defaults',()=>{
   const interactive=createPreviewState(),capture=lampCaptureState();
   assert.equal(interactive.lights.ceiling,'on');assert.equal(capture.lights.ceiling,'off');
+  // Alex subsequently requested Christmas enabled by default, including the
+  // preview inherited by this artistic capture. It is not a live observation.
+  assert.equal(interactive.christmas.mode,'on');
   for(const name of ['on','off','unknown','unavailable']){
     const state=setPreviewValue(capture,'lights.tall',name);
     assert.equal(state.lights.tall,name);assert.equal(state.lights.ceiling,'off');
-    assert.equal(state.christmas.mode,'off');assert.equal(state.scalextric.mode,'off');
+    assert.equal(state.christmas.mode,'on');assert.equal(state.scalextric.mode,'off');
     assert.equal(state.panda.presence,'unknown');assert.equal(state.riley.presence,'unknown');
   }
   capture.lights.small='off';assert.equal(lampCaptureState().lights.small,'on');

@@ -96,7 +96,8 @@ def finalize(root):
     else:
         raise ValueError('fixture unexpectedly accepted by production default')
     assets = AnimationAssets(candidate, **options, allow_fixture=True)
-    compositor = assets.compositor()
+    # Offline source qualification inspects Python's linear reference buffer.
+    compositor = assets.compositor(backend='python')
     # Hashing8GB of restored full-frame references is offline qualification,
     # not a live-sender duty. Keep it outside the actual encode timing/CPU pass.
     for index, record in enumerate(manifest['completed']):

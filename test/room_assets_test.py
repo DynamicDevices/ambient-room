@@ -60,7 +60,7 @@ class RoomAssetsTest(unittest.TestCase):
         for value in (cohort.background, cohort.patches[0].frames):
             with self.assertRaises(ValueError):
                 value.setflags(write=True)
-        compositor = cohort.compositor()
+        compositor = cohort.compositor(backend='python')
         compositor.render(cohort.patches, 0)
         self.assertEqual(float(compositor.working[2, 1, 0]), .875)
         self.assertEqual(float(compositor.working[0, 0, 0]), 1)

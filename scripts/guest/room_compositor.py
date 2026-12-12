@@ -160,7 +160,12 @@ def display_rgb(linear, exposure=1.05):
     except FloatingPointError as error:
         raise ValueError('linear display transform overflow') from error
     np.clip(value, 0, 1, out=value)
-    value = np.where(value <= .0031308, value * 12.92, np.power(value, .41666) * 1.055 - .055)
+    # NumPy's SIMD float32 power kernels can differ by one ULP between CPUs,
+    # enough to cross an 8-bit rounding boundary. Evaluate power in float64,
+    # then round to float32 before the existing float32 multiply/subtract.
+    # Keep the exponent rounded to float32, exactly as in the Rust transform.
+    power = np.float_power(value, np.float32(.41666)).astype(np.float32)
+    value = np.where(value <= .0031308, value * 12.92, power * 1.055 - .055)
     return np.floor(value * 255 + .5).astype(np.uint8)
 
 

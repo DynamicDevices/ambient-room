@@ -6,7 +6,10 @@ public/room3d.bundle.js
 public/room3d.bundle.js.LEGAL.txt
 # Private, deployment-specific template attestation; retain locally, not in source releases.
 scripts/verify-home-template.sh
+# Private, host-bound package staging helper; not portable project source.
+scripts/prepare-container-renderer-libraries.mjs
 *.cred
 .env.*
 __pycache__/
 *.pyc
+experiments/godot-room/.godot/

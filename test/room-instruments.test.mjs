@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createCanvas} from '@napi-rs/canvas';
 import {makeMonitorDisplay,makePrinterActivity,makeHeatingIndicator,makeBayWeather} from '../public/room-instruments.js';
+import {playerSnapshot} from '../public/room-player-display.js';
 const canvasFactory=()=>createCanvas(640,360);
 
 test('all safe monitor presets differ; unknown/unavailable are visible and arbitrary content is rejected',()=>{
@@ -19,6 +20,20 @@ test('all safe monitor presets differ; unknown/unavailable are visible and arbit
     assert.equal(images.size,7);
     for(const invalid of ['https://example.com','<script>','real desktop',null])assert.throws(()=>monitor.setPreset(invalid));
   }finally{monitor.dispose();assert.equal(material.map,prior);material.dispose();}
+});
+
+test('player only updates its selected preset, avoids duplicate textures and restores after another preset',()=>{
+  const material=new THREE.MeshStandardMaterial(),monitor=makeMonitorDisplay(material,{canvasFactory});
+  const snapshot=playerSnapshot({playlist:[{id:'actual',title:'Actual source',durationSeconds:30}],positionSeconds:2,playing:true});
+  try{
+    assert.equal(monitor.setPlayback(snapshot),false);
+    monitor.setPreset('music');assert.equal(monitor.setPlayback(snapshot),true);
+    const bytes=material.map.image.toBuffer('image/png');
+    assert.equal(monitor.setPlayback(snapshot),false);
+    monitor.setPreset('code');assert.equal(monitor.setPlayback(snapshot),false);
+    monitor.setPreset('music');assert.equal(monitor.setPlayback(snapshot),true);
+    assert.deepEqual(material.map.image.toBuffer('image/png'),bytes);
+  }finally{monitor.dispose();material.dispose();}
 });
 
 test('printers animate independently, pause stops motion, unknown drops progress and print object',()=>{
@@ -47,6 +62,14 @@ test('heating demand alone animates heat; temperature without demand does not im
   try{
     heating.setRecords({value:'off'},{value:23,unit:'C'});assert.equal(heating.wisps.some(wisp=>wisp.visible),false);
     assert.equal(heating.root.userData.temperature,23);
+    const label=heating.root.children.find(child=>child.userData.text);
+    assert.equal(label.userData.text,'23.0°C');
+    assert.equal(label.material.map.image.width,512);
+    assert.equal(label.material.map.image.height,128);
+    assert.equal(label.material.toneMapped,false);
+    heating.setRecords({value:'off'});assert.equal(label.userData.text,'HEAT OFF');
+    heating.setRecords({value:'unknown'});assert.equal(label.userData.text,'HEAT ?');
+    heating.setRecords({value:'unavailable'});assert.equal(label.userData.text,'NO DATA');
     heating.setRecords({value:'on'},{value:68,unit:'F'});heating.animate(1);
     assert.equal(heating.wisps.every(wisp=>wisp.visible),true);assert.ok(material.emissiveIntensity>0);
     heating.setRecords({value:'unavailable'},{value:20,unit:'C',fresh:false});
@@ -62,6 +85,11 @@ test('weather has bounded geometry, rain motion and honest unknown/unavailable w
   const weather=makeBayWeather(1.9);
   try{
     assert.equal(weather.rain.length,24);assert.equal(weather.clouds.length,3);
+    assert.equal(weather.root.userData.exterior,'stylised model, not a camera feed');
+    const sky=weather.root.getObjectByName('modelExteriorSky');
+    assert.ok(weather.rain.every(drop=>drop.position.z>sky.position.z));
+    weather.setTime('day');const day=sky.material.color.getHex();
+    weather.setTime('night');assert.notEqual(sky.material.color.getHex(),day);
     for(const value of ['clear','unknown','unavailable','snow']){
       weather.setWeather(value);assert.equal(weather.rain.some(drop=>drop.visible),false);
     }
@@ -72,4 +100,33 @@ test('weather has bounded geometry, rain motion and honest unknown/unavailable w
     for(const drop of weather.rain)assert.ok(drop.position.y>=.72&&drop.position.y<=2.27);
     assert.throws(()=>weather.animate(Infinity));assert.throws(()=>makeBayWeather(100));
   }finally{weather.dispose();}
+});
+
+test('decorative headlights require known night, stay inside the bay, loop and clear on unknown',()=>{
+  const weather=makeBayWeather(1.9);
+  try{
+    assert.equal(weather.headlights.userData.source,'decorative');
+    for(const value of ['day','dusk','unknown','unavailable','invalid']){
+      weather.setTime(value);weather.animate(12.5);assert.equal(weather.headlights.visible,false);
+    }
+    weather.setTime('night');weather.animate(12.5);assert.equal(weather.headlights.visible,true);
+    const point=weather.headlights.position.clone(),opacity=weather.headlights.children[0].material.opacity;
+    assert.ok(opacity>0&&opacity<=.28);
+    weather.animate(28.5);assert.ok(point.equals(weather.headlights.position));
+    assert.equal(weather.headlights.children[0].material.opacity,opacity);
+    for(const seconds of [0,5,11,14,15.9]){weather.animate(seconds);assert.equal(weather.headlights.visible,false);}
+    weather.animate(12.5);weather.setTime('unavailable');
+    assert.equal(weather.headlights.visible,false);assert.equal(weather.headlights.children[0].material.opacity,0);
+  }finally{weather.dispose();}
+});
+
+test('warm completion glow requires confirmed complete progress and disappears with stale data',()=>{
+  const printer=makePrinterActivity({name:'A1 Mini',canvasFactory});
+  try{
+    printer.setRecord({value:'complete',progress:100});assert.equal(printer.model.material.emissiveIntensity,.18);
+    for(const record of [{value:'printing',progress:100},{value:'complete',progress:99},
+      {value:'complete',progress:100,fresh:false},{value:'unknown'},{value:'unavailable'}]){
+      printer.setRecord(record);assert.equal(printer.model.material.emissiveIntensity,0);
+    }
+  }finally{printer.dispose();}
 });

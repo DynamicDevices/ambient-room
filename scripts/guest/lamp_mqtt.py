@@ -74,16 +74,35 @@ class LampSubscriber:
         if self.running:
             raise RuntimeError("subscriber already started")
         self.state.connection(False)
-        self.client.connect_async(self.host, 8883, keepalive=30)
-        self.client.loop_start()
+        # Own cleanup before either call: loop_start can fail after partially
+        # creating its thread. A failed start must not leave a second consumer.
         self.running = True
+        try:
+            self.client.connect_async(self.host, 8883, keepalive=30)
+            self.client.loop_start()
+        except Exception:
+            try:
+                self.close()
+            except Exception:
+                # Preserve the startup failure, never client exception text in
+                # logs. close() still attempts loop_stop if disconnect fails.
+                pass
+            raise
 
     def close(self):
         self.state.connection(False)
         if self.running:
-            self.client.disconnect()
-            self.client.loop_stop()
-            self.running = False
+            try:
+                self.client.disconnect()
+            finally:
+                try:
+                    self.client.loop_stop()
+                finally:
+                    self.running = False
+                    self.subscription_id = None
+                    # The network thread may have delivered its last callback
+                    # while joining. No fresh observation survives shutdown.
+                    self.state.connection(False)
 
     def snapshot(self):
         return self.state.snapshot()

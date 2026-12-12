@@ -1,0 +1,32 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Assisted-by: Briar. h/t Hans Scharler — https://cheerlights.com/live/
+config_version=5
+
+[application]
+config/name="Ambient Room — Godot comparison"
+run/main_scene="res://room.tscn"
+
+[display]
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/window_width_override=1920
+window/size/window_height_override=1080
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
+environment/defaults/default_clear_color=Color(0.10, 0.12, 0.16, 1)
+# Match the baseline room's modest shadow budgets instead of engine defaults.
+lights_and_shadows/positional_shadow/atlas_size=512
+lights_and_shadows/directional_shadow/size=1024
+
+[physics]
+common/physics_ticks_per_second=60
+
+[threading]
+worker_pool/max_threads=2
+
+[editor]
+movie_writer/mix_rate=48000
+movie_writer/mjpeg_quality=0.85

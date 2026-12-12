@@ -8,7 +8,9 @@ export {TallLamp} from './lamp-live.mjs';
 const HOST='ambient.dynamicdevices.co.uk';
 const assets=new Map([
   ['/','/room3d.html'],['/explore/','/room3d.html'],['/room3d.html','/room3d.html'],
-  ...['room3d.css','room3d.bundle.js','room3d.bundle.js.LEGAL.txt','LICENSE','ATTRIBUTION.md','THIRD_PARTY_NOTICES.txt','source.tar.gz'].map(name=>['/'+name,'/'+name])
+  ...['room3d.css','room3d.bundle.js','room3d.bundle.js.LEGAL.txt',
+    'room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js',
+    'LICENSE','ATTRIBUTION.md','THIRD_PARTY_NOTICES.txt','source.tar.gz'].map(name=>['/'+name,'/'+name])
 ]);
 const keysets=new Map();
 const cheerlights=makeCheerLightsFeed();

@@ -110,25 +110,42 @@ def observation_template(channel, binding):
     return ''.join(lines)
 
 
-def build_publisher(bindings, stop_at):
+def build_publisher(bindings, stop_at=None, *, persistent=False, legacy_tall=False):
+    """Prepare either an explicitly bounded trial or an explicit permanent candidate.
+
+    Selecting persistent output is not permission to install it or remove a
+    signed runtime cutoff. Record freshness remains bounded in both modes.
+    legacy_tall keeps the accepted permanent lamp publisher as sole owner of
+    its topic, while this separately identified candidate publishes the other
+    sixteen channels. It does not adapt or duplicate the lamp payload.
+    """
     if type(bindings) is not dict or set(bindings) - (set(CHANNELS) - set(HELPERS)):
         raise ValueError('Only requested physical channel bindings accepted')
-    if not isinstance(stop_at, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', stop_at):
-        raise ValueError('Explicit UTC publisher deadline required')
-    datetime.datetime.fromisoformat(stop_at.replace('Z', '+00:00'))
+    if type(persistent) is not bool or type(legacy_tall) is not bool:
+        raise ValueError('Explicit publisher lifecycle required')
+    if persistent:
+        if stop_at is not None:
+            raise ValueError('Permanent publication cannot also have a trial cutoff')
+    else:
+        if not isinstance(stop_at, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', stop_at):
+            raise ValueError('Explicit UTC publisher deadline required for a trial')
+        datetime.datetime.fromisoformat(stop_at.replace('Z', '+00:00'))
     resolved = {channel: binding_for(channel, bindings) for channel in CHANNELS}
+    if legacy_tall:
+        del resolved['lights.tall']
     entities = set()
     for binding in resolved.values():
         if binding:
             entities.add(binding['entity_id'])
             if binding.get('progress_entity_id'):
                 entities.add(binding['progress_entity_id'])
-    deadline = '{{ as_timestamp(utcnow()) < as_timestamp(' + json.dumps(stop_at) + ') }}'
+    deadline = None if persistent else '{{ as_timestamp(utcnow()) < as_timestamp(' + json.dumps(stop_at) + ') }}'
     actions = []
     for channel, binding in resolved.items():
-        # A queued run must not rely on its admission-time deadline check.
-        # Keep the fixed wire freshness contract; stop new sends at the cutoff.
-        actions.append({'condition': 'template', 'value_template': deadline})
+        # A trial's queued run must not rely on its admission-time cutoff check.
+        # Permanent output has no calendar guard, but keeps wire freshness.
+        if deadline is not None:
+            actions.append({'condition': 'template', 'value_template': deadline})
         actions.append({'action': 'mqtt.publish', 'data': {
             'topic': 'dd/ambient-room/v1/' + channel.replace('.', '/', 1) + '/state',
             'qos': 1, 'retain': True, 'payload': observation_template(channel, binding)}})
@@ -136,13 +153,45 @@ def build_publisher(bindings, stop_at):
     # so a queued refresh sees the latest state rather than a captured event value.
     # Restart mode could continually cancel the latter channels in the batch.
     return {
-        'id': 'ambient_room_state_v1', 'alias': 'Ambient room observed state',
-        'description': 'Read-only room observation. Manual helpers are not sensed presence. Fixed deadline; no home control.',
+        'id': 'ambient_room_components_state_v1' if legacy_tall else 'ambient_room_state_v1',
+        'alias': 'Ambient room component state' if legacy_tall else 'Ambient room observed state',
+        'description': ('Read-only room observation. Manual helpers are not sensed presence. '
+                        + ('Continuous publication; ' if persistent else 'Fixed deadline; ')
+                        + 'no home control.'),
         'initial_state': True, 'mode': 'queued', 'max': 2, 'max_exceeded': 'warning',
         'triggers': [{'trigger': 'homeassistant', 'event': 'start'},
                      {'trigger': 'state', 'entity_id': sorted(entities)},
                      {'trigger': 'time_pattern', 'seconds': '/30'},
                      {'trigger': 'mqtt', 'topic': 'homeassistant/status', 'payload': 'online'}],
-        'conditions': [{'condition': 'template', 'value_template': deadline}],
+        'conditions': [] if persistent else [{'condition': 'template', 'value_template': deadline}],
         'actions': actions,
+    }
+
+
+def build_persistent_lamp_publisher(binding):
+    """Permanent source candidate compatible with the accepted lamp-only wire format.
+
+    Alternative to the default full-room publisher, which uses the same topic
+    with a different validated schema. May coexist with its explicit legacy_tall
+    variant, which never writes that topic. No installation here.
+    """
+    source = binding_for('lights.tall', {'lights.tall': binding})
+    if source is None:
+        raise ValueError('A confirmed lamp source is required')
+    entity = json.dumps(source['entity_id'])
+    payload = ("{% set s = states(" + entity + ") %}"
+               "{{ {'schema':1,'state':s if s in ['on','off','unknown','unavailable'] else 'unknown',"
+               "'observed_at':utcnow().isoformat()} | to_json }}")
+    return {
+        'id': 'ambient_room_tall_lamp_state_v1', 'alias': 'Ambient room tall lamp state',
+        'description': 'Continuous read-only lamp observation. No device actuation.',
+        'initial_state': True, 'mode': 'queued', 'max': 2, 'max_exceeded': 'warning',
+        'triggers': [{'trigger': 'homeassistant', 'event': 'start'},
+                     {'trigger': 'state', 'entity_id': source['entity_id']},
+                     {'trigger': 'time_pattern', 'seconds': '/30'},
+                     {'trigger': 'mqtt', 'topic': 'homeassistant/status', 'payload': 'online'}],
+        'conditions': [],
+        'actions': [{'action': 'mqtt.publish', 'data': {
+            'topic': 'dd/ambient-room/v1/lights/tall/state', 'qos': 1, 'retain': True,
+            'payload': payload}}],
     }

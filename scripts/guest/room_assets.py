@@ -17,7 +17,8 @@ import re
 
 import numpy as np
 
-from room_compositor import LinearSparseCompositor, RadiancePatch, render_plan
+from room_compositor import RadiancePatch, render_plan
+from room_native_compositor import create_compositor
 from room_state import unique
 
 
@@ -72,8 +73,9 @@ class Cohort:
     asset_bytes: int
     synthetic_fixture: bool
 
-    def compositor(self):
-        return LinearSparseCompositor(self.background, self.exposure)
+    def compositor(self, *, backend='rust', native_executable=None):
+        return create_compositor(self.background, self.exposure, backend=backend,
+                                 executable=native_executable)
 
 
 def load_cohort(manifest_path, *, expected_state, expected_scene, max_asset_bytes,

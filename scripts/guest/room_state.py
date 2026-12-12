@@ -109,7 +109,7 @@ def decode(topic, payload, now=None):
             if not finite(value['schema']) or value['schema'] != 1 or value['state'] not in POWER:
                 return None
             stamp = value['observed_at']
-            if not isinstance(stamp, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z', stamp):
+            if not isinstance(stamp, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|\+00:00)', stamp):
                 return None
             instant = datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00'))
             canonical = instant.isoformat(timespec='milliseconds').replace('+00:00', 'Z')

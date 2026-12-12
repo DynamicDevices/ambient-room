@@ -2,6 +2,7 @@
 // Assisted-by: Briar. h/t Hans Scharler — https://cheerlights.com/live/
 import * as THREE from 'three';
 import {roomLoopTime,roomLoopAngle} from './room-animation.js';
+import {drawRoomPlayer,playerSnapshot} from './room-player-display.js';
 
 const canvasDefault=()=>document.createElement('canvas');
 const monitorPresets=['off','project','code','printing','music','unknown','unavailable'];
@@ -16,10 +17,10 @@ export function makeMonitorDisplay(material,{canvasFactory=canvasDefault}={}){
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
   const prior={map:material.map,emissiveMap:material.emissiveMap};
   material.map=texture;material.emissiveMap=texture;material.needsUpdate=true;
-  let current;
+  let current,playbackKey=null;
   function setPreset(preset){
     if(!monitorPresets.includes(preset))throw new TypeError('Unsupported display preset');
-    if(current===preset)return;current=preset;
+    if(current===preset)return;current=preset;playbackKey=null;
     material.userData.preset=preset;
     context.fillStyle=preset==='off'?'#080c10':'#102032';context.fillRect(0,0,640,360);
     context.fillStyle='#9dc4d3';context.font='26px sans-serif';
@@ -37,27 +38,29 @@ export function makeMonitorDisplay(material,{canvasFactory=canvasDefault}={}){
       context.fillStyle='#dcad70';context.fillRect(270,170,90,90);
       context.font='20px sans-serif';context.fillText('Manual preset — not printer status',80,327);
     }else if(preset==='music'){
-      context.fillStyle='#89b9c9';
-      for(let i=0;i<20;i++){const height=25+(i*37%105);context.fillRect(40+i*28,245-height,15,height);}
-      context.font='20px sans-serif';context.fillText('Original synth sketch · visual preset',75,327);
+      drawRoomPlayer(context,playerSnapshot({playlist:[],positionSeconds:null,known:false}));
     }
     material.color.set('#ffffff');material.emissive.set('#ffffff');
     material.emissiveIntensity=preset==='off'?0:.55;texture.needsUpdate=true;
   }
   setPreset('unknown');
-  return {setPreset,dispose(){material.map=prior.map;material.emissiveMap=prior.emissiveMap;material.needsUpdate=true;texture.dispose();}};
+  return {setPreset,setPlayback(snapshot,options={}){
+    if(current!=='music')return false;
+    const key=JSON.stringify([snapshot,options]);if(playbackKey===key)return false;
+    drawRoomPlayer(context,snapshot,options);playbackKey=key;texture.needsUpdate=true;return true;
+  },dispose(){material.map=prior.map;material.emissiveMap=prior.emissiveMap;material.needsUpdate=true;texture.dispose();}};
 }
 
 function makeLabel(canvasFactory,width=.36){
-  const material=new THREE.MeshStandardMaterial({transparent:true,side:THREE.DoubleSide});
-  const display=makeMonitorDisplay(material,{canvasFactory});
-  const canvas=material.map.image,context=canvas.getContext('2d');
-  const geometry=new THREE.PlaneGeometry(width,width*.2),mesh=new THREE.Mesh(geometry,material);
+  const canvas=canvasFactory();canvas.width=512;canvas.height=128;
+  const context=canvas.getContext('2d'),texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
+  const material=new THREE.MeshBasicMaterial({map:texture,transparent:true,side:THREE.DoubleSide,toneMapped:false});
+  const geometry=new THREE.PlaneGeometry(width,width/4),mesh=new THREE.Mesh(geometry,material);
   return {mesh,write(text,color='#d0d5da'){
-    context.fillStyle='#17212a';context.fillRect(0,0,640,360);
-    context.fillStyle=color;context.font='52px sans-serif';context.textAlign='center';context.textBaseline='middle';context.fillText(text,320,180,610);
+    context.fillStyle='#17212a';context.fillRect(0,0,512,128);
+    context.fillStyle=color;context.font='72px sans-serif';context.textAlign='center';context.textBaseline='middle';context.fillText(text,256,64,480);
     material.map.needsUpdate=true;mesh.userData.text=text;
-  },dispose(){display.dispose();geometry.dispose();material.dispose();}};
+  },dispose(){texture.dispose();geometry.dispose();material.dispose();}};
 }
 
 export function makePrinterActivity({name,head=null,canvasFactory=canvasDefault}={}){
@@ -74,6 +77,9 @@ export function makePrinterActivity({name,head=null,canvasFactory=canvasDefault}
     state=record.fresh!==false&&printerStates.includes(record.value)?record.value:'unknown';
     progress=['printing','paused','complete'].includes(state)&&Number.isFinite(record.progress)&&record.progress>=0&&record.progress<=100?record.progress:null;
     root.userData={state,progress};
+    // A material glow, not another runtime light or a physical printer command.
+    modelMaterial.emissive.set('#d7a671');
+    modelMaterial.emissiveIntensity=state==='complete'&&progress===100?.18:0;
     model.visible=progress!==null&&progress>0;
     const height=progress===null?0:.1*progress/100;model.scale.set(.12,height,.1);model.position.y=height/2;
     bar.visible=progress!==null;bar.scale.x=progress===null?.001:.22*progress/100;bar.position.x=-.11+bar.scale.x/2;
@@ -99,7 +105,8 @@ export function makeHeatingIndicator(material,{canvasFactory=canvasDefault}={}){
   function setRecords(demandRecord={},temperature={}){
     demand=demandRecord.fresh!==false&&['on','off','unknown','unavailable'].includes(demandRecord.value)?demandRecord.value:'unknown';
     const valid=temperature.fresh!==false&&typeof temperature.value==='number'&&Number.isFinite(temperature.value)&&['C','F'].includes(temperature.unit);
-    const text=`Heat ${demand} · ${valid?temperature.value.toFixed(1)+'°'+temperature.unit:'temperature unknown'}`;
+    const text=valid?temperature.value.toFixed(1)+'°'+temperature.unit:
+      demand==='on'?'HEAT ON':demand==='off'?'HEAT OFF':demand==='unavailable'?'NO DATA':'HEAT ?';
     root.userData={demand,temperature:valid?temperature.value:null,unit:valid?temperature.unit:null};label.write(text);
     material.color.set(demand==='on'?'#d5bb9c':'#b4b5ac');
     material.emissive.set('#bd7132');material.emissiveIntensity=demand==='on'?.12:0;
@@ -113,7 +120,24 @@ export function makeHeatingIndicator(material,{canvasFactory=canvasDefault}={}){
 export function makeBayWeather(width){
   if(!Number.isFinite(width)||width<=0||width>3)throw new TypeError('Bounded bay width required');
   const root=new THREE.Group();root.name='bayWeather';
-  const rainMaterial=new THREE.LineBasicMaterial({color:'#a9c5df',transparent:true,opacity:.65});
+  // Unidentifying model scenery, not a camera feed or sensed traffic. The view
+  // sits beyond the transparent pane; weather remains driven by typed state.
+  const skyGeometry=new THREE.PlaneGeometry(width-.09,1.75);
+  const skyMaterial=new THREE.MeshBasicMaterial({color:'#7d8b9b',toneMapped:false});
+  const sky=new THREE.Mesh(skyGeometry,skyMaterial);sky.position.set(0,1.52,-.09);root.add(sky);
+  const groundGeometry=new THREE.PlaneGeometry(width-.09,.25);
+  const groundMaterial=new THREE.MeshBasicMaterial({color:'#515f59',toneMapped:false});
+  const ground=new THREE.Mesh(groundGeometry,groundMaterial);ground.position.set(0,.77,-.085);root.add(ground);
+  sky.name='modelExteriorSky';ground.name='modelExteriorGround';
+  const landscapeGeometry=new THREE.CircleGeometry(1,16);
+  const landscapeMaterial=new THREE.MeshBasicMaterial({color:'#617369',toneMapped:false});
+  for(let i=0;i<3;i++){
+    const hedge=new THREE.Mesh(landscapeGeometry,landscapeMaterial);
+    hedge.position.set((i-1)*(width-.12)*.29,.89,-.08);
+    hedge.scale.set((width-.12)*.21,.13+(i%2)*.04,1);root.add(hedge);
+  }
+  root.userData.exterior='stylised model, not a camera feed';
+  const rainMaterial=new THREE.LineBasicMaterial({color:'#e4eef8',transparent:true,opacity:.75});
   const geometry=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,0,0),new THREE.Vector3(-.018,.085,0)]);
   const rain=Array.from({length:24},(_,i)=>{
     const drop=new THREE.Line(geometry,rainMaterial);drop.position.set((i*17%24)/24*(width-.16)-(width-.16)/2,.75+(i*11%24)/24*1.5,-.008);root.add(drop);return drop;
@@ -123,14 +147,44 @@ export function makeBayWeather(width){
   const clouds=Array.from({length:3},(_,i)=>{
     const cloud=new THREE.Mesh(cloudGeometry,cloudMaterial);cloud.position.set((i-1)*width*.22,2.1+(i%2)*.06,-.01);cloud.scale.set(width*.21,.13,1);root.add(cloud);return cloud;
   });
-  let weather='unknown';
+  // Small outside-only headlights are decorative, never traffic telemetry.
+  // Their geometry stays inside each window and shares the seamless room loop.
+  const headlights=new THREE.Group();headlights.name='decorativeHeadlights';
+  headlights.userData.source='decorative';root.add(headlights);
+  const headlightGeometry=new THREE.CircleGeometry(.025,12);
+  const headlightMaterial=new THREE.MeshBasicMaterial({color:'#e4dab9',transparent:true,opacity:0,depthWrite:false});
+  for(const x of [-.045,.045]){
+    const light=new THREE.Mesh(headlightGeometry,headlightMaterial);light.position.set(x,0,0);light.scale.set(1.7,.6,1);headlights.add(light);
+  }
+  headlights.position.set(0,.84,-.006);headlights.visible=false;
+  let weather='unknown',time='unknown';
+  function paintExterior(){
+    const overcast=['cloud','rain','storm'].includes(weather);
+    skyMaterial.color.set(time==='night'?'#17283d':time==='day'?(overcast?'#8b9ba8':'#a9c5d5'):(overcast?'#727f90':'#8498af'));
+    groundMaterial.color.set(time==='night'?'#26332f':overcast?'#53605a':'#617166');
+    landscapeMaterial.color.set(time==='night'?'#24382f':'#566e5c');
+  }
+  function setTime(value){
+    time=['day','dusk','night','unknown','unavailable'].includes(value)?value:'unknown';
+    root.userData.time=time;headlights.visible=false;headlightMaterial.opacity=0;
+    paintExterior();
+  }
   function setWeather(value){
     weather=['clear','cloud','rain','storm','unknown','unavailable'].includes(value)?value:'unknown';root.userData.weather=weather;
     for(const drop of rain)drop.visible=['rain','storm'].includes(weather);
     for(const cloud of clouds)cloud.visible=['cloud','rain','storm'].includes(weather);
     cloudMaterial.color.set(weather==='storm'?'#637587':'#9cabb6');
+    rainMaterial.opacity=weather==='storm'?.9:.75;
+    paintExterior();
   }
   setWeather('unknown');
-  return {root,rain,clouds,setWeather,animate(seconds){finiteTime(seconds);const t=roomLoopTime(seconds);if(['rain','storm'].includes(weather))rain.forEach((drop,i)=>{drop.position.y=.72+(1-(t*(weather==='storm'?1.125:.625)+i*.137)%1)*1.55;});},
-    dispose(){geometry.dispose();rainMaterial.dispose();cloudGeometry.dispose();cloudMaterial.dispose();}};
+  return {root,rain,clouds,headlights,setWeather,setTime,animate(seconds){
+    finiteTime(seconds);const t=roomLoopTime(seconds);
+    if(['rain','storm'].includes(weather))rain.forEach((drop,i)=>{drop.position.y=.72+(1-(t*(weather==='storm'?1.125:.625)+i*.137)%1)*1.55;});
+    const pass=(t-11)/3;
+    headlights.visible=time==='night'&&pass>0&&pass<1;
+    headlightMaterial.opacity=headlights.visible?Math.sin(pass*Math.PI)**2*.28:0;
+    headlights.position.x=(Math.min(1,Math.max(0,pass))-.5)*(width-.3);
+  },
+    dispose(){geometry.dispose();rainMaterial.dispose();cloudGeometry.dispose();cloudMaterial.dispose();headlightGeometry.dispose();headlightMaterial.dispose();skyGeometry.dispose();skyMaterial.dispose();groundGeometry.dispose();groundMaterial.dispose();landscapeGeometry.dispose();landscapeMaterial.dispose();}};
 }

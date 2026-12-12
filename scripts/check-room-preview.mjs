@@ -11,6 +11,7 @@ import {connectCapturePipe} from './capture-cdp.mjs';
 const profile=await mkdtemp(join(tmpdir(),'ambient-features-'));
 const output=resolve('artifacts/christmas-riley-preview.png');
 const url=process.env.AMBIENT_FIXTURE_URL??'http://127.0.0.1:8787/explore/?christmas=on&wardrobe=closed';
+const fullRoomFixture=process.env.AMBIENT_FIXTURE_ROOM_STATE;
 if(!/^http:\/\/127\.0\.0\.1:\d+\/explore\//.test(url))throw new Error('Only a loopback preview is allowed');
 const browser=spawn('/usr/bin/brave-browser',[
   '--headless=new','--no-first-run','--no-default-browser-check',
@@ -34,6 +35,16 @@ try{
     await cdp('Network.setExtraHTTPHeaders',{headers:{'Cf-Access-Jwt-Assertion':process.env.AMBIENT_FIXTURE_ASSERTION}},sessionId);
   }
   await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false},sessionId);
+  if(fullRoomFixture){
+    const snapshot=JSON.parse(fullRoomFixture);
+    if(Buffer.byteLength(fullRoomFixture)>16384||snapshot.schema!==1||snapshot.records.length!==18)throw new Error('Invalid synthetic fixture');
+    // Fixture-only injection: production assets and policies remain untouched.
+    // This qualifies packaged visuals, not actual HA/WebSocket delivery.
+    await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`window.WebSocket=class {
+      constructor(url){const target=new URL(url);if(target.protocol!=='wss:'||target.hostname!=='127.0.0.1'||target.pathname!=='/api/live/room')throw new Error('Unexpected fixture socket');
+        setTimeout(()=>this.onmessage?.({data:${JSON.stringify(fullRoomFixture)}}),0);}
+      close(){} };`},sessionId);
+  }
   await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`
     window.__roomReady=new Promise((resolve,reject)=>{
       addEventListener('error',()=>reject(new Error('Page script error')),{once:true});
@@ -51,6 +62,15 @@ try{
   if(navigation.errorText)throw new Error('Local navigation failed');
   const ready=await cdp('Runtime.evaluate',{expression:'window.__roomReady',awaitPromise:true,returnByValue:true},sessionId);
   if(ready.exceptionDetails || ready.result?.value!==true)throw new Error('Local WebGL preview failed');
+  if(fullRoomFixture){
+    const fed=await cdp('Runtime.evaluate',{expression:`new Promise(resolve=>{
+      const check=()=>document.querySelector('#christmas-mode')?.value==='on'&&document.querySelector('#panda-presence')?.value==='present';
+      if(check())return resolve(true);
+      const observer=new MutationObserver(()=>{if(check()){observer.disconnect();resolve(true);}});
+      observer.observe(document,{subtree:true,childList:true,characterData:true});
+    })`,awaitPromise:true,returnByValue:true},sessionId);
+    if(fed.result?.value!==true)throw new Error('Synthetic room state did not render');
+  }
   const state=await cdp('Runtime.evaluate',{expression:`JSON.stringify({christmas:document.querySelector('#christmas-mode').value,riley:document.querySelector('#riley-presence').value,panda:document.querySelector('#panda-presence').value,wardrobe:document.querySelector('#wardrobe-door').value,credit:document.querySelector('footer').textContent.includes('Hans Scharler')})`,returnByValue:true},sessionId);
   const values=JSON.parse(state.result.value);
   if(values.christmas!=='on' || values.riley!=='present' || values.panda!=='present' || values.wardrobe!=='closed' || !values.credit)throw new Error('Preview controls or attribution failed');
@@ -71,6 +91,11 @@ try{
   })`,awaitPromise:true,returnByValue:true},sessionId);
   const cards=await screenshot();await writeFile(resolve('artifacts/christmas-cards-wall-preview.png'),Buffer.from(cards.data,'base64'));
   await cdp('Runtime.evaluate',{expression:`document.querySelector('#overview').click()`,returnByValue:true},sessionId);
+  if(fullRoomFixture){
+    const readOnly=await cdp('Runtime.evaluate',{expression:`['lamp','small-lamp','desk-light','ceiling-light','time','hue','panda-presence','riley-presence','christmas-mode','wardrobe-door','scalextric-mode'].every(id=>document.getElementById(id).disabled)`,returnByValue:true},sessionId);
+    if(readOnly.result?.value!==true)throw new Error('Observed room controls must stay read only');
+    console.log(JSON.stringify({ok:true,syntheticRoomSocket:true,readOnly:true,credit:values.credit,sandbox:'default retained'}));
+  }else{
   const toggled=await cdp('Runtime.evaluate',{expression:`new Promise(resolve=>{const select=document.querySelector('#wardrobe-door');select.value='open';select.dispatchEvent(new Event('change',{bubbles:true}));setTimeout(()=>resolve(select.value==='open' && document.querySelector('#failure').hidden),2200);})`,awaitPromise:true,returnByValue:true},sessionId);
   if(toggled.exceptionDetails || toggled.result?.value!==true)throw new Error('Wardrobe control failed');
   const {data}=await screenshot();await writeFile(output,Buffer.from(data,'base64'));
@@ -86,6 +111,7 @@ try{
   const petShot=await cdp('Page.captureScreenshot',{format:'png',clip:{x:40,y:298,width:1056,height:620,scale:1}},sessionId);
   await writeFile(resolve('artifacts/panda-riley-corner-preview.png'),Buffer.from(petShot.data,'base64'));
   console.log(JSON.stringify({ok:true,url,output,...values,wardrobeAfterToggle:'open',raceToggleAndRestore:true,sandbox:'default retained'}));
+  }
 }finally{
   clearTimeout(deadline);
   const exited=browser.exitCode===null && browser.signalCode===null?once(browser,'exit'):Promise.resolve();

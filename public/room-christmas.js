@@ -19,19 +19,26 @@ export function makeChristmasRoom(){
   const tiers=[{radius:.46,height:.72,bottom:.25},{radius:.35,height:.68,bottom:.6},{radius:.23,height:.66,bottom:.91}];
   tiers.forEach(({radius,height,bottom},i)=>mesh(new THREE.ConeGeometry(radius,height,14),i%2?darkGreen:green,tree,[0,bottom+height/2,0],'treeBranches'));
   const bulbMaterial=material('#eeeeee',{emissive:'#ffffff',emissiveIntensity:0});
+  const bulbMaterials=[];
   const bulbGeometry=new THREE.SphereGeometry(.014,8,6);geometries.push(bulbGeometry);
   const wire=[];
   for(let i=0;i<64;i++){
     const y=.28+i*1.22/63,angle=i*Math.PI*10/63;
     const radius=Math.max(...tiers.map(t=>y>=t.bottom && y<=t.bottom+t.height?t.radius*(1-(y-t.bottom)/t.height):0))+.018;
     const point=new THREE.Vector3(Math.cos(angle)*radius,y,Math.sin(angle)*radius);wire.push(point);
-    const bulb=new THREE.Mesh(bulbGeometry,bulbMaterial);bulb.name='christmasBulb';bulb.position.copy(point);tree.add(bulb);
+    const bulbMat=bulbMaterial.clone();materials.push(bulbMat);bulbMaterials.push(bulbMat);
+    const bulb=new THREE.Mesh(bulbGeometry,bulbMat);bulb.name='christmasBulb';bulb.position.copy(point);tree.add(bulb);
   }
   mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(wire),160,.004,4,false),darkGreen,tree,[0,0,0],'treeLightWire');
-  const star=new THREE.Shape();
-  for(let i=0;i<10;i++){const angle=Math.PI/2+i*Math.PI/5,r=i%2?.047:.105;const x=Math.cos(angle)*r,y=Math.sin(angle)*r;i?star.lineTo(x,y):star.moveTo(x,y);}
-  star.closePath();
-  mesh(new THREE.ExtrudeGeometry(star,{depth:.014,bevelEnabled:false}),gold,tree,[0,1.66,0],'treeStar');
+  const angel=new THREE.Group();angel.name='treeAngel';angel.position.set(0,1.57,0);tree.add(angel);
+  mesh(new THREE.ConeGeometry(.055,.13,12),cream,angel,[0,.065,0],'angelDress');
+  mesh(new THREE.SphereGeometry(.027,10,8),cream,angel,[0,.165,0],'angelHead');
+  for(const side of [-1,1]){
+    const wing=mesh(new THREE.SphereGeometry(.06,10,8),gold,angel,[side*.056,.12,-.025],'angelWing');
+    wing.scale.set(.7,1.1,.14);wing.rotation.z=side*-.5;
+  }
+  const halo=mesh(new THREE.TorusGeometry(.035,.004,6,16),gold,angel,[0,.213,0],'angelHalo');
+  halo.rotation.x=Math.PI/2;
   for(let i=0;i<14;i++){
     const angle=i*2.4,y=.38+(i%5)*.19;
     const r=Math.max(...tiers.map(t=>y>=t.bottom && y<=t.bottom+t.height?t.radius*(1-(y-t.bottom)/t.height):0))+.02;
@@ -65,8 +72,14 @@ export function makeChristmasRoom(){
   }
   const light=new THREE.PointLight('#ffffff',0,2.4,2);light.position.set(0,.9,.13);tree.add(light);
   return {
-    root,cheerlights:{material:bulbMaterial,light},
+    root,cheerlights:{material:bulbMaterial,materials:[bulbMaterial,...bulbMaterials],light},
     setMode(value){if(!['on','off'].includes(value))throw new TypeError('Invalid Christmas mode');root.visible=value==='on';},
+    animate(seconds){
+      if(!Number.isFinite(seconds)||seconds<0)throw new TypeError('Finite twinkle time required');
+      // Slow four-second brightness variation only: all bulbs retain the same
+      // observed CheerLights hue. Unknown/stale input leaves the base at zero.
+      bulbMaterials.forEach((mat,i)=>{mat.emissiveIntensity=bulbMaterial.emissiveIntensity*(.825+.175*Math.sin(seconds*Math.PI/2+i*2.399963));});
+    },
     dispose(){for(const geometry of new Set(geometries))geometry.dispose();for(const mat of materials)mat.dispose();}
   };
 }

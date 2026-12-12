@@ -4,10 +4,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPreviewState, setPreviewValue, ROOM_CHANNELS } from '../public/room-state.js';
 
+test('Christmas is the preview default but an explicit off remains authoritative',()=>{
+  const initial=createPreviewState();
+  assert.equal(initial.christmas.mode,'on');
+  assert.equal(setPreviewValue(initial,'christmas.mode','off').christmas.mode,'off');
+  assert.equal(initial.christmas.mode,'on');
+});
+
 test('wardrobe doors are preview-only and independent of printer status',()=>{
-  const initial=createPreviewState(),closed=setPreviewValue(initial,'wardrobe.door','closed');
-  assert.equal(initial.wardrobe.door,'open');assert.equal(closed.wardrobe.door,'closed');
-  assert.deepEqual(closed.printers,initial.printers);assert.deepEqual(closed.lights,initial.lights);
+  const initial=createPreviewState(),opened=setPreviewValue(initial,'wardrobe.door','open');
+  assert.equal(initial.wardrobe.door,'closed');assert.equal(opened.wardrobe.door,'open');
+  assert.deepEqual(opened.printers,initial.printers);assert.deepEqual(opened.lights,initial.lights);
   assert.throws(()=>setPreviewValue(initial,'wardrobe.door','unlocked'));
 });
 

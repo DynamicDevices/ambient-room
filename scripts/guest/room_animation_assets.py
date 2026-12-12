@@ -20,7 +20,8 @@ import zlib
 
 import numpy as np
 
-from room_compositor import LinearSparseCompositor, RadiancePatch
+from room_compositor import RadiancePatch
+from room_native_compositor import create_compositor
 from room_state import unique
 
 
@@ -177,8 +178,9 @@ class AnimationAssets:
                 raise ValueError('decoded frame exceeds caller payload allowance')
         self._index, self._patches = None, ()
 
-    def compositor(self):
-        return LinearSparseCompositor(self.background, self.exposure)
+    def compositor(self, *, backend='rust', native_executable=None):
+        return create_compositor(self.background, self.exposure, backend=backend,
+                                 executable=native_executable)
 
     def frame(self, index):
         if type(index) is not int or not 0 <= index < self.frames:

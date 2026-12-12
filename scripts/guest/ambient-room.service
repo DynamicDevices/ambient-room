@@ -27,7 +27,8 @@ UMask=0077
 LimitCORE=0
 TasksMax=32
 MemoryMax=512M
-CPUQuota=100%
+# Use the existing guest CPU allocation; no extra per-service CPU quota.
+# Alex approved prioritising the continuous renderer. Keep memory/lag guards.
 # Outer unprivileged LXC supplies namespace isolation. Do not enable nesting to
 # accommodate systemd options needing mount/network namespaces inside the guest.
 RestrictRealtime=yes

@@ -21,13 +21,17 @@ from room_compositor import display_rgb
 from room_light_incremental import IncrementalLightResponse, ReferenceLighting
 from room_light_response import response_weights
 from room_lz4 import decompress_into
+from room_native_compositor import NativeMotionBands, CompressedMotionCorrection
 from room_prepare import LightingSelection
 
 
 class MotionLightResponse:
     def __init__(self, path, reference_path, *, expected_manifest_sha256,
                  expected_scene, expected_geometry, max_asset_bytes,
-                 expected_size=(1920, 1080), allow_fixture=False):
+                 expected_size=(1920, 1080), allow_fixture=False,
+                 backend='rust', native_executable=None):
+        if backend not in ('rust', 'python') or backend == 'python' and native_executable is not None:
+            raise ValueError('Rust backend or explicit Python reference required')
         if (not all(_digest(value) for value in (expected_manifest_sha256, expected_scene, expected_geometry))
                 or type(max_asset_bytes) is not int or max_asset_bytes <= 0
                 or type(allow_fixture) is not bool or type(expected_size) is not tuple
@@ -80,23 +84,65 @@ class MotionLightResponse:
         # Payload accounting is not a Python/encoder cgroup memory claim.
         max_raw = min(32, self.height)*self.width*3*8
         motion_peak = len(payload)+max_metadata*8+self.width*self.height*3*4+max_raw*8+1
+        if backend == 'rust':
+            # Admit the exact source-bound maximum, not 28 hypothetical full-
+            # width incompressible planes. Every descriptor is hash/geometry
+            # checked here and checked again before each frame's payload read.
+            self._max_raw = max_raw
+            shared_peak = 0
+            for index in self._phases:
+                groups = {}
+                for block in self._phase(index)['blocks']:
+                    groups.setdefault(block['band'], []).append(block)
+                for blocks in groups.values():
+                    w = max(b['x']+b['width'] for b in blocks)-min(b['x'] for b in blocks)
+                    h = max(b['y']+b['height'] for b in blocks)-min(b['y'] for b in blocks)
+                    wire = 13+w*h*27+sum(29+b['compressed_bytes'] for b in blocks)
+                    shared_peak = max(shared_peak, (wire+4095)//4096*4096)
+            # Include the bounded Python assembly buffer and realloc headroom
+            # alongside the resident anonymous file; never borrow this budget.
+            motion_peak += shared_peak*4
         if motion_peak >= max_asset_bytes:
             raise ValueError('motion exceeds caller payload allowance')
         self._reference = IncrementalLightResponse(reference_path,
             expected_geometry=expected_geometry, expected_scene=expected_scene,
             expected_seconds=manifest['reference_seconds'], expected_size=expected_size,
-            max_asset_bytes=max_asset_bytes-motion_peak, allow_fixture=allow_fixture)
+            max_asset_bytes=max_asset_bytes-motion_peak, allow_fixture=allow_fixture,
+            backend=backend, native_executable=native_executable)
         if (self._reference.manifest_sha256 != manifest['reference_response_sha256']
                 or self._reference.synthetic_fixture != self.synthetic_fixture):
             raise ValueError('exact matching reference response required')
         self.payload_peak_bytes = motion_peak+self._reference.payload_peak_bytes
         self._max_asset_bytes = max_asset_bytes
         self._max_raw = max_raw
-        self._workspace = ctypes.create_string_buffer(max_raw+1)
+        self._workspace = ctypes.create_string_buffer(max_raw+1) if backend == 'python' else None
         self._key = self._output = None
         self._external_preparation = False
         self._validated_reference = None
-        self.stats = dict(frames=0, blocks_read=0, bands_mapped=0, pixels_mapped=0)
+        self.stats = dict(frames=0, blocks_read=0, bands_mapped=0, pixels_mapped=0,
+                          pixels_accumulated=0)
+        # Start only after source, fixture and memory admission above. The
+        # Native child gets hash-admitted compressed blocks and bounded geometry,
+        # not filenames, MQTT or credentials. It validates expansion and values.
+        self.backend = backend
+        self._native = (self._motion_kernel(native_executable)
+                        if backend == 'rust' else None)
+
+    def _motion_kernel(self, executable):
+        return NativeMotionBands(executable, self._reference.exposure)
+
+    def close(self):
+        """Caller owns shutdown, including writer/preparation failures."""
+        if self._native is not None:
+            self._native.close()
+        # Detached preparation workers must be joined by their caller first.
+        self._reference.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *unused):
+        self.close()
 
     def detach_lighting_preparation(self):
         """Give exclusive reference-renderer ownership to one external worker."""
@@ -210,37 +256,63 @@ class MotionLightResponse:
                 for band, blocks in bands.items():
                     # Reference owns its accumulator; never mutate it or chain
                     # phase deltas, even when frames are requested out of order.
-                    baseline = reference_linear[band:band+32]
-                    linear = baseline.copy()
-                    for block in blocks:
-                        stream.seek(block['offset'])
-                        encoded = stream.read(block['compressed_bytes'])
-                        if len(encoded) != block['compressed_bytes'] or _sha(encoded) != block['sha256']:
-                            raise ValueError('delta block length/digest changed')
-                        raw = decompress_into(encoded, self._workspace, block['raw_bytes'])
-                        values = np.frombuffer(raw, dtype='<f8').reshape(block['height'], block['width'], 3)
-                        if not np.isfinite(values).all():
-                            raise ValueError('finite signed motion required')
-                        y, x = block['y']-band, block['x']
-                        linear[y:y+block['height'], x:x+block['width']] += values*weights[block['plane']]
-                        self.stats['blocks_read'] += 1
-                        del values, raw, encoded
-                    if not np.isfinite(linear).all() or (linear < 0).any() or (linear > np.finfo(np.float32).max).any():
-                        raise ValueError('invalid predicted motion radiance; no clipping')
-                    # Most pixels inside a bounding rectangle did not change.
-                    # Map every exactly changed pixel, not the whole band; no
-                    # threshold, approximation or stale previous-phase pixels.
-                    # Three channel comparisons avoid a reduction along tiny
-                    # strided RGB rows. Every inequality is still retained.
-                    dirty = ((linear[:, :, 0] != baseline[:, :, 0])
-                             | (linear[:, :, 1] != baseline[:, :, 1])
-                             | (linear[:, :, 2] != baseline[:, :, 2]))
-                    output[band:band+32][dirty] = display_rgb(linear[dirty].astype(np.float32), self._reference.exposure)
+                    # Restrict copying/checking to the exact union rectangle of
+                    # active blocks. Unchanged pixels outside it are already
+                    # validated by the immutable prepared reference. Keep every
+                    # correction and its original accumulation order.
+                    x0 = min(block['x'] for block in blocks)
+                    x1 = max(block['x']+block['width'] for block in blocks)
+                    y0 = min(block['y'] for block in blocks)
+                    y1 = max(block['y']+block['height'] for block in blocks)
+                    baseline = reference_linear[y0:y1, x0:x1]
+                    def corrections():
+                        for block in blocks:
+                            stream.seek(block['offset'])
+                            encoded = stream.read(block['compressed_bytes'])
+                            if len(encoded) != block['compressed_bytes'] or _sha(encoded) != block['sha256']:
+                                raise ValueError('delta block length/digest changed')
+                            if self._native is not None:
+                                yield CompressedMotionCorrection(block['x']-x0, block['y']-y0,
+                                    block['width'], block['height'], float(weights[block['plane']]), encoded)
+                            else:
+                                raw = decompress_into(encoded, self._workspace, block['raw_bytes'])
+                                values = np.frombuffer(raw, dtype='<f8').reshape(block['height'], block['width'], 3)
+                                if not np.isfinite(values).all():
+                                    raise ValueError('finite signed motion required')
+                                yield block['x']-x0, block['y']-y0, float(weights[block['plane']]), values
+                                del values, raw
+                            self.stats['blocks_read'] += 1
+                            del encoded
+                    if self._native is not None:
+                        pixels, mapped = self._native.render_band(baseline, output[y0:y1, x0:x1],
+                                                                  len(blocks), corrections())
+                        output[y0:y1, x0:x1] = pixels
+                    else:
+                        linear = baseline.copy()
+                        for x, y, weight, values in corrections():
+                            h, w, _ = values.shape
+                            linear[y:y+h, x:x+w] += values*weight
+                        if not np.isfinite(linear).all() or (linear < 0).any() or (linear > np.finfo(np.float32).max).any():
+                            raise ValueError('invalid predicted motion radiance; no clipping')
+                        # Exactly changed pixels only; no threshold or clipping.
+                        dirty = ((linear[:, :, 0] != baseline[:, :, 0])
+                                 | (linear[:, :, 1] != baseline[:, :, 1])
+                                 | (linear[:, :, 2] != baseline[:, :, 2]))
+                        output[y0:y1, x0:x1][dirty] = display_rgb(linear[dirty].astype(np.float32), self._reference.exposure)
+                        mapped = int(dirty.sum())
                     self.stats['bands_mapped'] += 1
-                    self.stats['pixels_mapped'] += int(dirty.sum())
+                    self.stats['pixels_mapped'] += mapped
+                    self.stats['pixels_accumulated'] += (y1-y0)*(x1-x0)
+                # All compressed bytes used for this frame have been consumed;
+                # preserve the immutable asset, release only its read cache.
+                os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
         except OSError as error:
             raise ValueError('missing or unsafe motion payload') from error
-        immutable = np.frombuffer(output.tobytes(), dtype=np.uint8).reshape(output.shape)
+        # This frame owns separate storage and is never reused. Freeze its owner
+        # before exporting the read-only view, as for committed linear lighting;
+        # a later frame allocates a new output rather than mutating this one.
+        output.setflags(write=False)
+        immutable = np.frombuffer(memoryview(output).toreadonly(), dtype=np.uint8).reshape(output.shape)
         self._key, self._output = key, immutable
         self.stats['frames'] += 1
         return immutable
