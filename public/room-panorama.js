@@ -16,15 +16,16 @@ export function makePanorama(renderer, scene, { width = 2560, height = 1440, fac
   const screen = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const material = new THREE.ShaderMaterial({
-    uniforms: { panorama: { value: cube.texture } },
+    uniforms: { panorama: { value: cube.texture }, opaqueBackground: { value: false } },
     vertexShader: `varying vec2 sphereUV;
       void main() { sphereUV = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
-    fragmentShader: `uniform samplerCube panorama; varying vec2 sphereUV;
+    fragmentShader: `uniform samplerCube panorama; uniform bool opaqueBackground; varying vec2 sphereUV;
       void main() {
         float longitude = (sphereUV.x - 0.5) * 6.28318530718;
         float latitude = (sphereUV.y - 0.5) * 3.14159265359;
         vec3 direction = vec3(sin(longitude) * cos(latitude), sin(latitude), -cos(longitude) * cos(latitude));
         gl_FragColor = textureCube(panorama, direction);
+        if (opaqueBackground) gl_FragColor.a = 1.0;
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -36,15 +37,16 @@ export function makePanorama(renderer, scene, { width = 2560, height = 1440, fac
   // and exports straight alpha instead of a black-premultiplied fringe.
   const exportMaterial=new THREE.ShaderMaterial({
     toneMapped:false,depthTest:false,depthWrite:false,
-    uniforms:{panorama:{value:cube.texture},toneMappingExposure:{value:renderer.toneMappingExposure}},
+    uniforms:{panorama:{value:cube.texture},toneMappingExposure:{value:renderer.toneMappingExposure},opaqueBackground:{value:false}},
     vertexShader:material.vertexShader,
-    fragmentShader:`uniform samplerCube panorama; varying vec2 sphereUV;
+    fragmentShader:`uniform samplerCube panorama; uniform bool opaqueBackground; varying vec2 sphereUV;
       #include <tonemapping_pars_fragment>
       void main(){
         float longitude=(sphereUV.x-0.5)*6.28318530718;
         float latitude=(sphereUV.y-0.5)*3.14159265359;
         vec3 direction=vec3(sin(longitude)*cos(latitude),sin(latitude),-cos(longitude)*cos(latitude));
         vec4 color=textureCube(panorama,direction);
+        if(opaqueBackground)color.a=1.0;
         if(color.a>0.0)color.rgb/=color.a;
         color.rgb=ACESFilmicToneMapping(color.rgb);
         gl_FragColor=sRGBTransferOETF(color);
@@ -53,12 +55,13 @@ export function makePanorama(renderer, scene, { width = 2560, height = 1440, fac
   const quad=new THREE.Mesh(geometry,material);screen.add(quad);
   const linearMaterial=new THREE.ShaderMaterial({
     toneMapped:false,depthTest:false,depthWrite:false,
-    uniforms:{panorama:{value:cube.texture}},vertexShader:material.vertexShader,
-    fragmentShader:`uniform samplerCube panorama; varying vec2 sphereUV;
+    uniforms:{panorama:{value:cube.texture},opaqueBackground:{value:false}},vertexShader:material.vertexShader,
+    fragmentShader:`uniform samplerCube panorama; uniform bool opaqueBackground; varying vec2 sphereUV;
       void main(){
         float longitude=(sphereUV.x-0.5)*6.28318530718;
         float latitude=(sphereUV.y-0.5)*3.14159265359;
         gl_FragColor=textureCube(panorama,vec3(sin(longitude)*cos(latitude),sin(latitude),-cos(longitude)*cos(latitude)));
+        if(opaqueBackground)gl_FragColor.a=1.0;
       }`
   });
   let exportTarget,linearTarget;
@@ -88,6 +91,12 @@ export function makePanorama(renderer, scene, { width = 2560, height = 1440, fac
       renderer.setPixelRatio(1);
       renderer.setSize(width, height, false);
       capture.update(renderer, scene);
+      // An opaque colour background already completes the room's RGB. Half-
+      // float blending of translucent glass can round coverage down to .9995;
+      // do not reinterpret that complete image as a transparent object layer.
+      // Null/texture backgrounds keep their sampled coverage and premultiplication.
+      const opaqueBackground=scene.background?.isColor===true;
+      for(const shader of [material,exportMaterial,linearMaterial])shader.uniforms.opaqueBackground.value=opaqueBackground;
       if(readPixels&&!exportTarget)exportTarget=new THREE.WebGLRenderTarget(width,height,{type:THREE.UnsignedByteType,format:THREE.RGBAFormat});
       if(readLinearPixels&&!linearTarget)linearTarget=new THREE.WebGLRenderTarget(width,height,{type:THREE.FloatType,format:THREE.RGBAFormat,minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter});
       exportMaterial.uniforms.toneMappingExposure.value=renderer.toneMappingExposure;
