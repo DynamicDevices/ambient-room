@@ -2,6 +2,16 @@
 
 ## Latest delivery evidence
 
+- Music-preset motion sampling, 12 December: the single-pose exporter now accepts
+  an explicit finite animation time, retaining time zero by default. Resume
+  checks bind that time as well as source, room and graphics backend. All 202
+  JavaScript tests pass, plus the existing music-reference script regressions.
+  A small two-phase current-scene sample is running; this is not a full-cycle
+  rebuild or moving-room acceptance. The preceding frozen-pose Rust check passed
+  all 24 forward/reverse lighting cases byte-for-byte against Python and within
+  one display level of the independent captured references. It used one CPU,
+  512MiB RAM/no swap, peaking at 299.5MiB. Those results do not qualify animation,
+  audio/player clocks, guest operation or YouTube.
 - Opaque panorama export, 12 December: the first corrected-scene single-pose
   capture failed strict reference validation because 24,275 pixels had alpha
   0.99951171875 rather than 1. The panorama now declares complete coverage only
