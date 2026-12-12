@@ -44,8 +44,21 @@ class NativeMotionKernelTest(unittest.TestCase):
                         expanded, m = native.render_band(baseline, display, 1, [(0, 0, .5, values)])
                         np.testing.assert_array_equal(compressed, expanded)
                         self.assertEqual(n, m)
-                        expected = display_rgb((baseline+values*.5).astype(np.float32), 1.05)
-                        np.testing.assert_array_equal(compressed, expected)
+                        linear = (baseline+values*.5).astype(np.float32)
+                        expected = display_rgb(linear, 1.05)
+                        diagnostic = ''
+                        mismatch = np.argwhere(compressed != expected)
+                        if mismatch.size:
+                            y, x, _ = mismatch[0]
+                            # Preserve strict equality. Capture enough of a
+                            # cross-host failure to reproduce its exact input
+                            # and distinguish scalar from vectorised reference.
+                            scalar = display_rgb(linear[y:y+1, x:x+1], 1.05)
+                            diagnostic = (f'linear_f32_le={linear[y,x].astype("<f4").tobytes().hex()} '
+                                f'vector_reference={expected[y,x].tolist()} '
+                                f'scalar_reference={scalar[0,0].tolist()} '
+                                f'native={compressed[y,x].tolist()}')
+                        np.testing.assert_array_equal(compressed, expected, err_msg=diagnostic)
 
     def test_compressed_f64_reference_preserves_ordered_cancellation(self):
         baseline = np.full((4, 17, 3), 2., np.float64)
