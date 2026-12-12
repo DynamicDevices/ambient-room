@@ -19,6 +19,7 @@ import { makeBayCorner } from './room-bay-corner.js';
 import { makeChristmasRoom } from './room-christmas.js';
 import {lampCaptureProfile,lampCaptureState} from './room-capture.js';
 import {followTallLamp,followRoom} from './room-live.js';
+import {followLocalRoom} from './room-local-live.js';
 import {observedRoom,roomObservationLabel} from './room-observation.js';
 import {makeMonitorDisplay,makePrinterActivity,makeHeatingIndicator,makeBayWeather} from './room-instruments.js';
 import {monitorMipCanvases} from './room-monitor-mips.js';
@@ -33,7 +34,8 @@ const roomCaptureMode=captureKind==='room'&&location.hostname==='127.0.0.1';
 const captureMode = captureKind==='panorama'||roomCaptureMode;
 const capturePreview = captureMode && new URLSearchParams(location.search).get('quality') === 'preview';
 const liveMode=captureMode?null:document.querySelector('meta[name="ambient-live"]')?.content;
-const roomLive=liveMode==='room';
+const localRoomLive=liveMode==='local-room'&&location.protocol==='http:'&&location.hostname==='127.0.0.1'&&location.port==='8787';
+const roomLive=liveMode==='room'||localRoomLive;
 const liveEnabled=roomLive||liveMode==='tall';
 let renderer;
 try { renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false }); }
@@ -670,7 +672,7 @@ bindChairVisibility(chair,document.querySelector('#chair-visibility'),()=>{rende
         if(!Array.from(control.options).some(option=>option.value===value))control.add(new Option(value,value));
       }
     }
-    const stopLive=followRoom(snapshot=>{
+    const stopLive=(localRoomLive?followLocalRoom:followRoom)(snapshot=>{
       roomState=observedRoom(snapshot);atmosphere();
       const color=roomState.records['cheerlights.color'];
       applyCheerLights([cheerlights,christmas.cheerlights,panda.cheerlights],color.fresh?color.value:null,.8);

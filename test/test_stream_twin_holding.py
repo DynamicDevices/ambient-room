@@ -228,6 +228,39 @@ class WriterHoldingTests(unittest.TestCase):
         self.assertTrue(self.output.started and self.output.closed)
         self.assertEqual(len([call for call in self.open_calls if call[1].get('mode')=='w']),1)
 
+    def test_stereo_writer_uses_frame_clock_not_interleaved_scalar_count(self):
+        import numpy as np
+        class Source:
+            sample_rate = 48000
+            frame_samples = 1024
+            channels = 2
+            position = 0
+            def render(source):
+                source.position += 1024
+                return np.tile(np.array([1, -2], dtype=np.int16), 1024).reshape(1, 2048)
+        seen = []
+        def audio_frame(pcm, **options):
+            self.assertEqual(pcm.shape, (1, 2048))
+            self.assertEqual(options, {'format': 's16', 'layout': 'stereo'})
+            seen.append(pcm.copy())
+            return SimpleNamespace()
+        self.twin.av.AudioFrame = SimpleNamespace(from_ndarray=audio_frame)
+        result = self.encode(audio_source=Source())
+        audio = [row for row in self.output.written if row[0] == 'audio']
+        self.assertEqual([row[2] for row in audio], list(range(0, 12000, 1024)))
+        self.assertEqual(len(seen), 12)
+        self.assertEqual(result['video_frames'], 5)
+        self.assertEqual(self.output.audio.layout, 'stereo')
+        self.assertEqual(self.output.audio.bit_rate, 192000)
+
+    def test_writer_refuses_unsupported_channel_counts_before_opening_output(self):
+        for channels in (0, 3, True, 2.0):
+            source = SimpleNamespace(sample_rate=48000, frame_samples=1024, channels=channels,
+                                     position=0, render=lambda: self.fail('invalid source rendered'))
+            with self.assertRaises(ValueError):
+                self.encode(audio_source=source)
+        self.assertEqual(self.open_calls, [])
+
     def test_stop_during_pcm_preparation_cannot_send_a_late_audio_frame(self):
         import numpy as np
         class Source:

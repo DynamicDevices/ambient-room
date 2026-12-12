@@ -76,6 +76,7 @@ class SeasonalAudioSource:
             owned.flags.writeable = False
             loops.append(owned)
         self._everyday, self._christmas = loops
+        self.channels = max(getattr(source, 'channels', 1) for source in loops)
         self.snapshot, self.now = snapshot, now
         self.position = 0
         self.selection = 'everyday'
@@ -89,8 +90,10 @@ class SeasonalAudioSource:
         if isinstance(source, PlaylistAudioSource):
             if source.position != self.position:
                 raise ValueError('prepared playlist clock diverged')
-            return source.render()[0]
-        return source[indices % len(source)]
+            samples = source.render().reshape(FRAME_SAMPLES, source.channels)
+        else:
+            samples = source[indices % len(source)].reshape(FRAME_SAMPLES, 1)
+        return np.broadcast_to(samples, (FRAME_SAMPLES, self.channels))
 
     def playback(self, position):
         """Display metadata for an explicit sample in the last rendered block.
@@ -140,7 +143,7 @@ class SeasonalAudioSource:
             self._to, self._at = float(seasonal), self.position
             self.selection = selection
         indices = self.position + np.arange(FRAME_SAMPLES, dtype=np.int64)
-        winter = self._weight(indices)
+        winter = self._weight(indices)[:, None]
         # Convex gains preserve PCM headroom even during rapid reversals.
         # Both sources always advance, including the currently inaudible one.
         # Same-state HA acknowledgements cannot restart the playlist timeline.
@@ -148,4 +151,4 @@ class SeasonalAudioSource:
         christmas = self._samples(self._christmas, indices)
         pcm = np.rint(everyday * (1 - winter) + christmas * winter).astype(np.int16)
         self.position += FRAME_SAMPLES
-        return pcm.reshape(1, FRAME_SAMPLES)
+        return pcm.reshape(1, FRAME_SAMPLES * self.channels)
