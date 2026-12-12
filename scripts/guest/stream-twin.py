@@ -147,8 +147,12 @@ def encode_twin(media, assets, target, deadline, snapshot, *, network=False,
     if audio_source is None:
         packets, begin, span = audio_layout(media)
     elif (audio_source.sample_rate != 48000 or audio_source.frame_samples != 1024
+          or type(getattr(audio_source, 'channels', 1)) is not int
+          or getattr(audio_source, 'channels', 1) not in (1, 2)
           or audio_source.position != 0 or not callable(getattr(audio_source, 'render', None))):
         raise ValueError('fresh bounded seasonal PCM source required')
+    audio_channels = getattr(audio_source, 'channels', 1)
+    audio_layout_name = 'stereo' if audio_channels == 2 else 'mono'
     options = ({'tls_verify': '1', 'ca_file': '/etc/ssl/certs/ca-certificates.crt',
                 'rw_timeout': '10000000'} if network else {})
     output = av.open(str(target), mode='w', format='flv', options=options,
@@ -191,7 +195,7 @@ def encode_twin(media, assets, target, deadline, snapshot, *, network=False,
             # The deployed entrypoints still select the unchanged packet-copy
             # path until seasonal listening/resource/stream gates are passed.
             audio = output.add_stream('aac', rate=audio_source.sample_rate)
-            audio.layout, audio.bit_rate = 'mono', 96000
+            audio.layout, audio.bit_rate = audio_layout_name, 96000 * audio_channels
             audio.codec_context.thread_count = 1
         # Opening the container does not necessarily finish codec setup or the
         # RTMPS publish handshake: PyAV may defer both until the first mux.
@@ -230,7 +234,7 @@ def encode_twin(media, assets, target, deadline, snapshot, *, network=False,
                 else:
                     start = audio_source.position
                     pcm = pacing.run('audio-prepare', audio_source.render)
-                    if (pcm.dtype.name != 'int16' or pcm.shape != (1, 1024)
+                    if (pcm.dtype.name != 'int16' or pcm.shape != (1, 1024 * audio_channels)
                             or audio_source.position != start + 1024):
                         raise ValueError('invalid seasonal PCM frame')
                     if HALT.is_set() or time.time() >= deadline:
@@ -238,7 +242,7 @@ def encode_twin(media, assets, target, deadline, snapshot, *, network=False,
                     if paced:
                         max_lag = max(max_lag, time.monotonic() - started - float(audio_time))
                         pacing.check(max_lag)
-                    frame = av.AudioFrame.from_ndarray(pcm, format='s16', layout='mono')
+                    frame = av.AudioFrame.from_ndarray(pcm, format='s16', layout=audio_layout_name)
                     frame.pts, frame.time_base = start, Fraction(1, audio_source.sample_rate)
                     frame.sample_rate = audio_source.sample_rate
                     for packet in pacing.run('audio-encode', audio.encode, frame):

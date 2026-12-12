@@ -26,11 +26,12 @@ class PlaylistAudioSource:
         if (type(manifest) is not dict
                 or any(type(manifest.get(key)) is not int for key in ('schema', 'sampleRate', 'channels'))
                 or manifest.get('schema') != 1
-                or manifest.get('sampleRate') != RATE or manifest.get('channels') != 1
+                or manifest.get('sampleRate') != RATE or manifest.get('channels') not in (1, 2)
                 or type(manifest.get('frames')) is not int
                 or manifest['frames'] < RATE
                 or type(manifest.get('tracks')) is not list or not manifest['tracks']):
             raise ValueError('prepared PCM playlist manifest required')
+        self.channels = manifest['channels']
         self.tracks = []
         total, identities = 0, set()
         for track in manifest['tracks']:
@@ -53,7 +54,7 @@ class PlaylistAudioSource:
         try:
             self._file = os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb')
             details = os.fstat(self._file.fileno())
-            if not stat.S_ISREG(details.st_mode) or details.st_size != 44 + total * 2:
+            if not stat.S_ISREG(details.st_mode) or details.st_size != 44 + total * 2 * self.channels:
                 raise ValueError('regular prepared WAV with exact size required')
             digest = hashlib.sha256()
             while block := self._file.read(65536):
@@ -62,10 +63,10 @@ class PlaylistAudioSource:
                 raise ValueError('prepared WAV digest mismatch')
             self._file.seek(0)
             self._wave = wave.open(self._file, 'rb')
-            if (self._wave.getcomptype() != 'NONE' or self._wave.getnchannels() != 1
+            if (self._wave.getcomptype() != 'NONE' or self._wave.getnchannels() != self.channels
                     or self._wave.getsampwidth() != 2 or self._wave.getframerate() != RATE
                     or self._wave.getnframes() != total):
-                raise ValueError('exact mono PCM16 48kHz source required')
+                raise ValueError('exact mono/stereo PCM16 48kHz source required')
         except BaseException:
             self.close()
             raise
@@ -92,18 +93,18 @@ class PlaylistAudioSource:
             raise RuntimeError('playlist source closed')
         count = min(FRAME_SAMPLES, self.frames - self.position % self.frames)
         raw = self._wave.readframes(count)
-        if len(raw) != count * 2:
+        if len(raw) != count * 2 * self.channels:
             raise ValueError('prepared PCM truncated during playback')
         if count < FRAME_SAMPLES:
             self._wave.rewind()
             tail = self._wave.readframes(FRAME_SAMPLES - count)
-            if len(tail) != (FRAME_SAMPLES - count) * 2:
+            if len(tail) != (FRAME_SAMPLES - count) * 2 * self.channels:
                 raise ValueError('prepared PCM wrap truncated')
             raw += tail
         elif (self.position + count) % self.frames == 0:
             self._wave.rewind()
         self.position += FRAME_SAMPLES
-        return np.frombuffer(raw, dtype='<i2').reshape(1, FRAME_SAMPLES)
+        return np.frombuffer(raw, dtype='<i2').reshape(1, FRAME_SAMPLES * self.channels)
 
     def close(self):
         if self._wave is not None:

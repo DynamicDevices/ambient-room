@@ -155,6 +155,40 @@ class PlaylistTests(unittest.TestCase):
         finally:
             source.close()
 
+    def test_stereo_keeps_distinct_channels_through_wrap_and_mono_crossfade(self):
+        stereo = np.column_stack((self.pcm, -self.pcm)).astype('<i2')
+        with wave.open(str(self.path), 'wb') as output:
+            output.setparams((2, 2, 48000, 0, 'NONE', 'not compressed'))
+            output.writeframes(stereo.tobytes())
+        manifest = copy.deepcopy(self.manifest)
+        manifest.update(channels=2, wavSha256=hashlib.sha256(self.path.read_bytes()).hexdigest())
+        with self.assertRaises(ValueError):
+            PlaylistAudioSource(self.path, {**manifest, 'channels': 1})
+        source = PlaylistAudioSource(self.path, manifest)
+        try:
+            for block in range(200):
+                result = source.render()
+                expected = stereo[(block * 1024 + np.arange(1024)) % len(stereo)]
+                self.assertEqual(result.shape, (1, 2048))
+                np.testing.assert_array_equal(result.reshape(1024, 2), expected)
+                self.assertEqual(source.position, (block + 1) * 1024)
+        finally:
+            source.close()
+        source = PlaylistAudioSource(self.path, manifest)
+        try:
+            seasonal = self.seasonal(source)
+            self.mode = 'on'
+            for block in range(200):
+                indices = block * 1024 + np.arange(1024)
+                weight = np.clip(indices / 48000, 0, 1)[:, None]
+                expected = np.rint(1000 * (1 - weight) + stereo[indices % len(stereo)] * weight).astype(np.int16)
+                np.testing.assert_array_equal(seasonal.render().reshape(1024, 2), expected)
+                self.assertEqual(seasonal.channels, 2)
+                self.assertEqual(source.position, seasonal.position)
+                self.assertEqual(seasonal.playback(block * 1024)['samplePosition'], block * 1024)
+        finally:
+            source.close()
+
     def test_metadata_uses_exact_encoded_position_and_wrap(self):
         source = PlaylistAudioSource(self.path, self.manifest)
         try:
@@ -170,6 +204,7 @@ class PlaylistTests(unittest.TestCase):
     def test_manifest_corruption_symlink_and_existing_track_bound_are_rejected(self):
         for mutate in [lambda m: m.update(frames=1), lambda m: m.update(wavSha256='0'*64),
                        lambda m: m.update(schema=True), lambda m: m.update(channels=True),
+                       lambda m: m.update(channels=0), lambda m: m.update(channels=3),
                        lambda m: m['tracks'][1].update(startFrame=1),
                        lambda m: m['tracks'][0].update(frames=120*48000+1)]:
             manifest = copy.deepcopy(self.manifest)
