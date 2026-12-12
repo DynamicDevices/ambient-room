@@ -91,8 +91,10 @@ test('scene selects seasonal controls and local server allowlists the entire wor
   const page=await readFile(new URL('../public/room3d.html',import.meta.url),'utf8');
   assert.match(page,/<select id="bench-display">/);assert.match(page,/<option value="music">Retro music player<\/option>/);
   const server=await readFile(new URL('../server.mjs',import.meta.url),'utf8');
-  for(const name of ['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js']){
-    assert.ok(server.includes(`['/${name}', ['public/${name}', 'text/javascript; charset=utf-8']]`));
+  for(const name of ['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js',
+    'room-everyday-pcm-worker.js','room-everyday-pcm.js','after-the-workbench.wav']){
+    const type=name.endsWith('.wav')?'audio/wav':'text/javascript; charset=utf-8';
+    assert.ok(server.includes(`['/${name}', ['public/${name}', '${type}']]`));
   }
 });
 

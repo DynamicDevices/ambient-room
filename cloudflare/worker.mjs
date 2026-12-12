@@ -10,6 +10,7 @@ const assets=new Map([
   ['/','/room3d.html'],['/explore/','/room3d.html'],['/room3d.html','/room3d.html'],
   ...['room3d.css','room3d.bundle.js','room3d.bundle.js.LEGAL.txt',
     'room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js',
+    'room-everyday-pcm-worker.js','room-everyday-pcm.js','after-the-workbench.wav',
     'LICENSE','ATTRIBUTION.md','THIRD_PARTY_NOTICES.txt','source.tar.gz'].map(name=>['/'+name,'/'+name])
 ]);
 const keysets=new Map();

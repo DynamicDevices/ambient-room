@@ -6,19 +6,23 @@ import {playerSnapshot} from './room-player-display.js';
 import {christmasSampleRate} from './room-christmas-pcm.js';
 import {loopSeconds as christmasLoopSeconds} from './room-christmas-score.js';
 import {prepareChristmasPcm16} from './room-christmas-prepare.js';
+import {prepareEverydayPcm16} from './room-everyday-prepare.js';
+import {everydayTrack} from './room-everyday-pcm.js';
 
 // Browser entry point: composition happens on a dedicated worker before controls
 // select this candidate. This never creates an audio context or starts playback.
-export async function prepareSeasonalSoundtrack({signal,createWorker,...options}={}) {
+export async function prepareSeasonalSoundtrack({signal,createWorker,createEverydayWorker,...options}={}) {
   const samples=await prepareChristmasPcm16({signal,createWorker});
-  return makeSeasonalSoundtrack({...options,pcm:()=>samples});
+  const everyday=await prepareEverydayPcm16({signal,createWorker:createEverydayWorker});
+  return makeSeasonalSoundtrack({...options,pcm:()=>samples,everydayPcm:()=>everyday});
 }
 
 // Browser source selects this via room-music-controls; the frozen served bundle
 // and YouTube sender are not changed by that source edit. One opt-in context
 // plays either score, with bounded fades. Listener acceptance is still required.
-export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
+export function makeSeasonalSoundtrack({createContext,clock,pcm,everydayPcm}={}) {
   if(typeof pcm!=='function')throw new TypeError('Prepare seasonal PCM off the main thread first');
+  if(everydayPcm!==undefined&&typeof everydayPcm!=='function')throw new TypeError('Prepared everyday PCM required');
   createContext??=()=>{
     const AudioContext=globalThis.AudioContext||globalThis.webkitAudioContext;
     if(!AudioContext)throw new Error('Web Audio is unavailable in this browser');
@@ -26,7 +30,7 @@ export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
   };
   clock??={every:(fn,delay)=>globalThis.setInterval(fn,delay),cancelEvery:id=>globalThis.clearInterval(id),
     later:(fn,delay)=>globalThis.setTimeout(fn,delay),cancelLater:id=>globalThis.clearTimeout(id)};
-  let context,master,analyser,frequencyBins,buffer,current,retiring,cleanup,starting=false,disposed=false,lastPlayback=null;
+  let context,master,analyser,frequencyBins,buffer,everydayBuffer,current,retiring,cleanup,starting=false,disposed=false,lastPlayback=null;
   let playing=false,volume=.35,requested='everyday';
   const tracks=new Set();
   function destroy(track) {
@@ -79,9 +83,22 @@ export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
       track.next+=stepSeconds;track.tick++;
     }
   }
+  function acceptedEverydayBuffer(){
+    if(!everydayBuffer){
+      const samples=everydayPcm();
+      if(!(samples instanceof Int16Array)||samples.length!==everydayTrack.frames*2)throw new Error('Invalid everyday PCM');
+      const candidate=context.createBuffer(2,everydayTrack.frames,everydayTrack.rate);
+      for(let channel=0;channel<2;channel++){
+        const output=candidate.getChannelData(channel);
+        for(let i=0;i<output.length;i++)output[i]=samples[i*2+channel]/32768;
+      }
+      everydayBuffer=candidate;
+    }
+    return everydayBuffer;
+  }
   function switchTrack() {
     // Prepare before altering active audio; reject malformed PCM transactionally.
-    const prepared=requested==='christmas'?christmasBuffer():null,at=context.currentTime;
+    const prepared=requested==='christmas'?christmasBuffer():everydayPcm?acceptedEverydayBuffer():null,at=context.currentTime;
     clock.cancelLater(cleanup);cleanup=undefined;destroy(retiring);retiring=undefined;
     const track={gain:context.createGain(),sources:new Map(),tick:0,next:at+.01,startedAt:at+.01,fadeUntil:at+.18,kind:requested};
     track.gain.connect(master);track.gain.gain.setValueAtTime(0,at);track.gain.gain.linearRampToValueAtTime(1,at+.18);
@@ -108,9 +125,9 @@ export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
   }
   function getPlaybackSnapshot(){
     const kind=current?.kind??requested;
-    const trackTitle=kind=>kind==='christmas'?'Original winter bells and felt piano':'Original gentle synth sketch';
+    const trackTitle=kind=>kind==='christmas'?'Original winter bells and felt piano':everydayPcm?everydayTrack.title:'Original gentle synth sketch';
     const title=trackTitle(kind);
-    const durationSeconds=kind==='christmas'?christmasLoopSeconds:everydayLoopSeconds;
+    const durationSeconds=kind==='christmas'?christmasLoopSeconds:everydayPcm?everydayTrack.frames/everydayTrack.rate:everydayLoopSeconds;
     const active=playing&&!disposed&&context?.state==='running';
     const positionSeconds=current?Math.max(0,context.currentTime-current.startedAt):lastPlayback;
     let levels=null;
@@ -131,7 +148,7 @@ export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
     getPlaybackSnapshot,
     get playing(){return playing;},
     get selection(){return requested;},
-    get description(){return requested==='christmas'?'Original gentle winter bells and felt piano · 66 BPM':'Original gentle synth sketch · 72 BPM';},
+    get description(){return requested==='christmas'?'Original gentle winter bells and felt piano · 66 BPM':everydayPcm?'After the Workbench · original mellow organ groove · 72 BPM':'Original gentle synth sketch · 72 BPM';},
     // Missing/stale Christmas state returns to everyday music, not a claim that
     // the real helper is off. Changing state never starts audio by itself.
     setChristmasState({value='unknown',fresh=false}={}) {
@@ -172,6 +189,7 @@ export function makeSeasonalSoundtrack({createContext,clock,pcm}={}) {
     dispose() {
       if(disposed)return;
       disposed=true;playing=false;
+      buffer=everydayBuffer=undefined;pcm=everydayPcm=undefined;
       if(context){clearTracks();analyser?.disconnect();master.disconnect();return context.close();}
     }
   };

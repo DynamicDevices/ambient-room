@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import {makeSeasonalSoundtrack} from '../public/room-seasonal-audio.js';
 import {christmasSampleRate} from '../public/room-christmas-pcm.js';
 import {loopSeconds} from '../public/room-christmas-score.js';
+import {everydayTrack} from '../public/room-everyday-pcm.js';
 
 const winter={value:'on',fresh:true},everyday={value:'off',fresh:true};
 const sampleCount=Math.round(loopSeconds*christmasSampleRate);
-function harness({pcm}={}){
+function harness({pcm,everydayPcm}={}){
   const intervals=new Map(),timeouts=new Map();let sequence=0,contexts=0,renders=0;
   const context={state:'suspended',currentTime:0,nodes:[],buffers:[],resumes:0,closes:0,destination:{},
     async resume(){this.resumes++;this.state='running';},
@@ -17,8 +18,8 @@ function harness({pcm}={}){
     createAnalyser(){const value=node('analyser');value.frequencyBinCount=128;
       value.getByteFrequencyData=bytes=>bytes.fill(128);return value;},
     createOscillator(){return node('oscillator');},createBufferSource(){return node('buffer');},
-    createBuffer(channels,length,rate){assert.equal(channels,1);const data=new Float32Array(length);
-      const buffer={length,sampleRate:rate,getChannelData:index=>{assert.equal(index,0);return data;}};this.buffers.push(buffer);return buffer;}};
+    createBuffer(channels,length,rate){assert.ok(channels===1||channels===2);const data=Array.from({length:channels},()=>new Float32Array(length));
+      const buffer={length,sampleRate:rate,numberOfChannels:channels,getChannelData:index=>data[index]};this.buffers.push(buffer);return buffer;}};
   function param(){return {value:0,calls:[],setValueAtTime(value,at){this.value=value;this.calls.push(['set',value,at]);},
     linearRampToValueAtTime(value,at){this.value=value;this.calls.push(['linear',value,at]);},
     exponentialRampToValueAtTime(value,at){this.value=value;this.calls.push(['exponential',value,at]);},
@@ -31,11 +32,44 @@ function harness({pcm}={}){
   const clock={every(fn){const id=++sequence;intervals.set(id,fn);return id;},cancelEvery:id=>intervals.delete(id),
     later(fn){const id=++sequence;timeouts.set(id,fn);return id;},cancelLater:id=>timeouts.delete(id)};
   const music=makeSeasonalSoundtrack({createContext:()=>{contexts++;return context;},clock,
-    pcm:()=>{renders++;return pcm?pcm():new Int16Array(sampleCount).fill(123);}});
+    pcm:()=>{renders++;return pcm?pcm():new Int16Array(sampleCount).fill(123);},everydayPcm});
   return {music,context,intervals,timeouts,get contexts(){return contexts;},get renders(){return renders;},
     connectedSources:()=>context.nodes.filter(node=>['buffer','oscillator'].includes(node.kind)&&node.connections.length),
     finishFades(){context.currentTime+=.25;for(const [id,fn] of [...timeouts]){timeouts.delete(id);fn();}}};
 }
+
+test('accepted everyday stereo is unchanged, titled and driven by the audio clock across wraps',async()=>{
+  const samples=new Int16Array(everydayTrack.frames*2);samples[0]=1234;samples[1]=-2345;
+  samples[samples.length-2]=2;samples[samples.length-1]=-3;
+  const h=harness({everydayPcm:()=>samples});
+  assert.equal(h.contexts,0);assert.equal(await h.music.toggle(),true);
+  const source=h.connectedSources()[0],buffer=source.buffer;
+  assert.equal(source.kind,'buffer');assert.equal(source.loop,true);assert.equal(buffer.numberOfChannels,2);
+  assert.equal(buffer.length,everydayTrack.frames);assert.equal(buffer.sampleRate,48000);
+  for(const frame of [0,everydayTrack.frames-1])for(let channel=0;channel<2;channel++)
+    assert.equal(buffer.getChannelData(channel)[frame],samples[frame*2+channel]/32768);
+  assert.equal(h.intervals.size,0);assert.match(h.music.description,/After the Workbench/);
+  h.context.currentTime=everydayTrack.frames/48000+1.01;
+  const snapshot=h.music.getPlaybackSnapshot();
+  assert.equal(snapshot.tracks[snapshot.index].title,everydayTrack.title);
+  assert.equal(snapshot.tracks[snapshot.index].durationSeconds,everydayTrack.frames/48000);
+  assert.ok(Math.abs(snapshot.elapsedSeconds-1)<1e-8);
+  h.music.setVolume(0);h.music.setChristmasState(winter);
+  assert.equal(h.music.playing,true);h.finishFades();
+  h.music.setChristmasState({value:'on',fresh:false});h.finishFades();
+  assert.equal(h.music.getPlaybackSnapshot().tracks[0].title,everydayTrack.title);
+  assert.equal(h.context.buffers.filter(value=>value.numberOfChannels===2).length,1);
+  await h.music.toggle();h.music.setChristmasState(winter);assert.equal(h.music.playing,false);
+  await h.music.dispose();assert.equal(h.connectedSources().length,0);
+});
+
+test('invalid accepted PCM fails before replacing the current track',async()=>{
+  const h=harness({everydayPcm:()=>new Int16Array(2)});h.music.setChristmasState(winter);
+  await h.music.toggle();const source=h.connectedSources()[0];
+  assert.throws(()=>h.music.setChristmasState(everyday),/Invalid everyday PCM/);
+  assert.equal(h.music.selection,'christmas');assert.ok(h.connectedSources().includes(source));
+  await h.music.dispose();
+});
 
 test('state changes never create an audio context or autoplay, including stale on',()=>{
   const h=harness();h.music.setChristmasState(winter);assert.equal(h.music.selection,'christmas');

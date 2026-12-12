@@ -98,10 +98,28 @@ Fifteen Python audio tests and28 browser audio/player/control tests pass.
 
 The browser's existing score player also labels crossfades using actual audio
 time, naming the other score while both sources overlap. Delayed cleanup timers
-cannot extend that caption beyond the scheduled fade. Sound generation is
-unchanged; the browser still uses the older original scores, not the accepted
-three-tune playlist. Its affected room source builds in memory without changing
-the frozen bundle. New display code remains undeployed.
+cannot extend that caption beyond the scheduled fade. The browser seasonal
+selection still uses the older winter score, not the accepted three-tune native
+playlist. Its everyday selection now prepares **After the Workbench**, the
+accepted original stereo recording, through a bounded worker before enabling
+Play. The WAV is kept unchanged: 48kHz PCM16 stereo, 2,656,000 frames,
+SHA-256 `9736d2f2b7be6554150bb73110975cfecdefb2c19f5e118d8598cb9ada1949e4`.
+No external samples, recordings or protected-song melody were used. The WAV is
+the uncompressed recording source, licensed GPL-3.0-or-later with this project.
+
+Preparation checks the exact length, format and digest, rejects failed or changed
+downloads, and terminates its worker on success, error, cancellation or timeout.
+Playback preserves both channels and the accepted gain; there is no replacement
+arrangement, normalization or automatic start. The player title and duration
+follow the actual audio context, including wraps and seasonal crossfades. The
+original fade/tail is retained; endpoint silence is not proof of a seamless
+musical repeat. A muted real-browser check verified genuine click-to-play,
+seasonal switching and post-master gains of 0, 25, 50 and 100 percent for both
+scores under the unchanged delivery CSP. This is not new listener/loop approval.
+
+The private candidate build leaves the frozen bundle and live sender unchanged.
+This browser integration is not integration into the mono native playlist,
+actual AAC writer, constrained guest or YouTube soundtrack.
 
 A current-source offline spherical reference now accepts a validated rendered
 playback snapshot only when the soldering monitor's explicit preset is music.

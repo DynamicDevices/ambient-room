@@ -27,14 +27,15 @@ const html=(await readFile(join(root,'public/room3d.html'),'utf8'))
   .replace('href="/">← 2D stream','href="/explore/">Room preview')
   .replace('Third-party notices</a>','Third-party notices</a> · <a href="/source.tar.gz">Source (GPLv3+)</a>');
 await writeFile(join(assets,'room3d.html'),html,{mode:0o600});
-const musicModules=['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js'];
+const musicModules=['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js',
+  'room-everyday-pcm-worker.js','room-everyday-pcm.js','after-the-workbench.wav'];
 for(const file of ['room3d.css',...musicModules])await copyFile(join(root,'public',file),join(assets,file));
 for(const file of ['LICENSE','ATTRIBUTION.md'])await copyFile(join(root,file),join(assets,file));
 await writeFile(join(assets,'THIRD_PARTY_NOTICES.txt'),await readFile(join(root,'public/THIRD_PARTY_NOTICES.txt'),'utf8')+'\n\nWorker JWT verification: jose 6.3.1\n\n'+await readFile(join(root,'node_modules/jose/LICENSE.md'),'utf8'),{mode:0o600});
 // Exact corresponding source, not a repository archive: no photos, artifacts,
 // private deployment settings, credentials or email allowlist can enter it.
 const source=join(stage,'source');await mkdir(source,{mode:0o700});
-const sourceNames=['LICENSE','ATTRIBUTION.md','AGENTS.md','package.json','package-lock.json','cheerlights.mjs','cloudflare/worker.mjs','cloudflare/lamp-live.mjs','scripts/build-cloudflare-preview.mjs','public/room3d.html','public/room3d.css','public/THIRD_PARTY_NOTICES.txt',
+const sourceNames=['LICENSE','ATTRIBUTION.md','AGENTS.md','package.json','package-lock.json','cheerlights.mjs','cloudflare/worker.mjs','cloudflare/lamp-live.mjs','scripts/build-cloudflare-preview.mjs','public/room3d.html','public/room3d.css','public/THIRD_PARTY_NOTICES.txt','public/after-the-workbench.wav',
   ...(await readdir(join(root,'public'))).filter(name=>/^room[\w-]*\.js$/.test(name)&&!name.endsWith('.bundle.js')).map(name=>'public/'+name)];
 for(const name of sourceNames){await mkdir(dirname(join(source,name)),{recursive:true});await copyFile(join(root,name),join(source,name));}
 await writeFile(join(source,'BUILD.txt'),'Ambient Room private preview. Assisted-by: Briar.\nGPL-3.0-or-later; h/t Hans Scharler — https://cheerlights.com/live/\nRun npm ci, then npm run build to rebuild the browser bundle.\nThe hosted HTML changes its local-only label and adds the source-download link.\nCloudflare deployment requires private ACCESS_ISSUER, ACCESS_AUD and ACCESS_EMAILS settings; none are included.\n',{mode:0o600});

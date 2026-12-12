@@ -59,7 +59,8 @@ test('all preview routes deny missing or forged Access assertions before reading
 
 test('seasonal worker modules retain Access, fixed-path and read-only protections',async()=>{
   const jwt=await token(),forged=await token({},alien.privateKey);
-  for(const name of ['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js']){
+  for(const name of ['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js',
+    'room-everyday-pcm-worker.js','room-everyday-pcm.js','after-the-workbench.wav']){
     const path='/'+name,before=reads;
     assert.equal((await handler(request(path),env)).status,401);
     assert.equal((await handler(request(path,forged),env)).status,401);
