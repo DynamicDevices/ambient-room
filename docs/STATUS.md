@@ -2,6 +2,21 @@
 
 ## Latest delivery evidence
 
+- Remaining-work update, 12 December: all 199 JavaScript tests pass after fixing
+  the Cloudflare test clock, without changing production trial expiry or auth
+  checks. The native-player ownership fixture now exposes the current renderer
+  presentation interface and explicitly tests that updating lighting cannot
+  pass startup priming. With the existing native binary, all 547 Python tests
+  and 108 script tests pass. Rust passes 15 tests; its separately invoked
+  exhaustive numerical test remains explicitly ignored in the ordinary run.
+  A new read-only-credential CI workflow runs these source checks, not household
+  access, full-scene recapture, constrained guest acceptance or deployment.
+  Main protection/actual CI/merge must still be verified before closing item9.
+- A finite read-only check of the previously confirmed HA sources succeeded.
+  Both printer status/progress sources currently report unavailable; no idle
+  state was invented. The ceiling and soldering-light mappings remain
+  unconfirmed. This is not completion of item3 or proof of all18 MQTT inputs.
+
 - Source checkpoint, 12 December: the basic synthetic Rust-backed preview has
   been deployed and checked in the actual YouTube viewer at 1080p with spherical
   viewing. This supersedes older pending-deployment notes below, but does not

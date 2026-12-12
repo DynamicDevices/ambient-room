@@ -5,6 +5,12 @@ import assert from 'node:assert/strict';
 import {generateKeyPair,SignJWT} from 'jose';
 import {accessSettings,makeHandler,TRIAL_END} from '../cloudflare/worker.mjs';
 
+// Test the protected routes during their authorised trial, independent of the
+// day this suite runs. Production keeps its fixed fail-closed deadline. Mock
+// Date consistently so JOSE's JWT clock and session-expiry checks agree too.
+test.mock.timers.enable({apis:['Date'],now:TRIAL_END-60000});
+test.after(()=>test.mock.timers.reset());
+
 const issuer='https://ambient-test.cloudflareaccess.com',audience='a'.repeat(64);
 const emails=['owner@example.com','andy@example.com','alex@example.com','dionne@example.com','said@example.com'];
 const {privateKey,publicKey}=await generateKeyPair('RS256');

@@ -46,15 +46,18 @@ class NativeLightingPlayerTests(unittest.TestCase):
             geometry_sha256=self.fixture.geometry, _executable=BINARY)
         self.motion.detach_lighting_preparation = Mock(return_value=object())
         self.motion.close = Mock()
-        self.base_worker = SimpleNamespace(start=Mock(), close=Mock())
+        self.base_worker = SimpleNamespace(start=Mock(), close=Mock(),
+            selection=Mock(return_value=SimpleNamespace(requested=None)))
         self.base_image = np.full((1080, 1920, 3), 7, np.uint8)
+        self.base_renderer = Mock(spec=['presentation_state', '__call__'], return_value=self.base_image)
+        self.base_renderer.presentation_state = 'room'
 
     def runtime(self, **changes):
         options = dict(expected_scene=self.fixture.scene, wardrobe_pose='open', native_executable=BINARY,
             max_asset_bytes=256*1024*1024, lighting_player=self.parts, allow_fixture=True,
             clock=lambda: 10.)
         with patch('room_native_runtime.LatestLightingPreparer', return_value=self.base_worker), \
-             patch('room_native_runtime.MotionFrameRenderer', return_value=lambda *args: self.base_image):
+             patch('room_native_runtime.MotionFrameRenderer', return_value=self.base_renderer):
             result = NativeRoomRenderer(self.motion, **{**options, **changes})
         self.addCleanup(result.close)
         return result
@@ -104,6 +107,12 @@ class NativeLightingPlayerTests(unittest.TestCase):
         runtime.prime_with_playback(self.fixture.snapshot, fixtures.NOW, 0., PLAYBACK, timeout=2)
         with self.assertRaisesRegex(ValueError, 'this phase'):
             runtime.render_with_playback(self.fixture.snapshot, fixtures.NOW, .05, PLAYBACK)
+
+    def test_updating_base_does_not_pass_startup_prime(self):
+        runtime = self.runtime().start()
+        self.base_renderer.presentation_state = 'room-updating'
+        with self.assertRaisesRegex(ValueError, 'current lighting was not ready'):
+            runtime.prime(self.fixture.snapshot, fixtures.NOW, 0., timeout=0.)
 
     def test_timed_out_monitor_worker_retains_all_graph_resources(self):
         runtime = self.runtime(shutdown_timeout=0.).start()
