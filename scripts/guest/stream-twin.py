@@ -158,7 +158,7 @@ def encode_twin(media, assets, target, deadline, snapshot, *, network=False,
     if fallback is not None:
         states['holding'] = 0
     if frame_source is not None:
-        states.update(room=0, holding=0, **{'room-updating': 0})
+        states.update(room=0, holding=0, **{'room-updating': 0, 'room-context-updating': 0})
     started = time.monotonic()
     max_lag = 0.
     pacing = PacingProbe(paced)
@@ -246,7 +246,7 @@ def encode_twin(media, assets, target, deadline, snapshot, *, network=False,
             else:
                 if frame_source is not None:
                     image, state = pacing.run('video-prepare', frame_source.frame, float(video_time))
-                    if state not in ('room', 'room-updating', 'holding', 'unavailable'):
+                    if state not in ('room', 'room-updating', 'room-context-updating', 'holding', 'unavailable'):
                         raise ValueError('invalid whole-room frame status')
                     frame = pacing.run('video-prepare', av.VideoFrame.from_ndarray, image, format='rgb24')
                     if (frame.width, frame.height) != (width, height):

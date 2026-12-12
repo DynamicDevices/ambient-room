@@ -400,6 +400,19 @@ class WriterHoldingTests(unittest.TestCase):
                     frame=lambda _: (np.ones((2,2,3),np.uint8),'pretend-current')))
         self.assertTrue(self.output.closed)
 
+    def test_context_update_is_encoded_without_being_counted_as_current(self):
+        import numpy as np
+        self.twin.WIDTH=self.twin.HEIGHT=2
+        self.twin.av.VideoFrame=SimpleNamespace(from_ndarray=lambda *_a,**_kw:
+            SimpleNamespace(width=2,height=2,label='context-updating'))
+        result=self.twin.encode_twin(Path('media'),None,Path('output'),time.time()+30,
+            None,seconds=.25,paced=False,frame_source=SimpleNamespace(
+                frame=lambda _:(np.ones((2,2,3),np.uint8),'room-context-updating')))
+        self.assertEqual(result['video_frames'],5)
+        self.assertEqual(result['compositions']['room-context-updating'],5)
+        self.assertEqual(result['compositions']['room'],0)
+        self.assertEqual(result['compositions']['holding'],0)
+
     def test_deadline_is_rechecked_after_whole_room_preparation(self):
         import numpy as np
         self.twin.WIDTH = self.twin.HEIGHT = 2
