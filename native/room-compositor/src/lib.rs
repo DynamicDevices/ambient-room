@@ -49,7 +49,10 @@ fn srgb_reference(value: f32) -> u8 {
     let encoded = if value <= 0.0031308 {
         value * 12.92
     } else {
-        value.powf(0.41666) * 1.055 - 0.055
+        // Match the reference's float64 power, rounded back to float32 before
+        // the remaining operations. Float32 SIMD/libm power implementations
+        // disagree at some byte boundaries on different CPUs.
+        (f64::from(value).powf(f64::from(0.41666_f32)) as f32) * 1.055 - 0.055
     };
     (encoded * 255.0 + 0.5).floor() as u8
 }
@@ -62,7 +65,7 @@ struct DisplayThresholds {
 fn display_thresholds() -> &'static DisplayThresholds {
     static TABLE: std::sync::OnceLock<DisplayThresholds> = std::sync::OnceLock::new();
     TABLE.get_or_init(|| {
-        // Exact output-code boundaries of the ORIGINAL f32 transfer function.
+        // Exact output-code boundaries of the shared display transfer function.
         // Positive IEEE floats have the same ordering as their bit patterns.
         let mut cutoff = [0; 255];
         for (index, threshold) in cutoff.iter_mut().enumerate() {
@@ -492,6 +495,12 @@ impl Compositor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn display_rounding_at_ci_regression() {
+        let input = [0x40077b89, 0x3ffc6932, 0x3ff166f5].map(f32::from_bits);
+        assert_eq!(display_pixel(input, 1.75).unwrap(), [243, 242, 242]);
+        assert_eq!(srgb_code(f32::from_bits(0x3f645fef)), 242);
+    }
     #[test]
     fn measured_projection_preserves_order_and_refuses_bad_samples() {
         let samples = [1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12.];

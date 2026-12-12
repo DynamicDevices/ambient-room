@@ -29,6 +29,20 @@ class NativeMotionLoaderTest(fixtures.MotionLightingTest):
 
 @unittest.skipUnless(BINARY, 'set AMBIENT_NATIVE_COMPOSITOR to compiled diagnostic')
 class NativeMotionKernelTest(unittest.TestCase):
+    def test_cpu_independent_display_rounding_at_ci_boundary(self):
+        # Exact input from the failing CI runner. Its float32 SIMD power
+        # rounded green to 243 while the local/native path produced 242.
+        pixel = np.frombuffer(bytes.fromhex('897b07403269fc3ff566f13f'), '<f4')
+        baseline = pixel.astype(np.float64).reshape(1, 1, 3)
+        expected = np.array([[[243, 242, 242]]], dtype=np.uint8)
+        np.testing.assert_array_equal(display_rgb(baseline.astype(np.float32), 1.05), expected)
+        with NativeMotionBands(BINARY, 1.05) as native:
+            # Force the dirty-pixel display transform, not the cached base RGB.
+            actual, changed = native.render_band(baseline - .125, expected, 1,
+                [(0, 0, 1., np.full_like(baseline, .125))])
+        self.assertEqual(changed, 1)
+        np.testing.assert_array_equal(actual, expected)
+
     def test_compressed_matches_expanded_for_literal_match_and_large_blocks(self):
         rng = np.random.default_rng(20261212)
         with NativeMotionBands(BINARY, 1.05) as native:
