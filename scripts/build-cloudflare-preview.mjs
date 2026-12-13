@@ -23,7 +23,7 @@ await mkdir(join(root,'artifacts'),{recursive:true});
 const stage=await mkdtemp(join(root,'artifacts/cloudflare-preview-'));
 const assets=join(stage,'assets');await mkdir(assets,{mode:0o700});
 await build({entryPoints:[join(root,'public/room3d.js')],bundle:true,format:'esm',legalComments:'linked',outfile:join(assets,'room3d.bundle.js')});
-const html=(await readFile(join(root,'public/room3d.html'),'utf8'))
+let html=(await readFile(join(root,'public/room3d.html'),'utf8'))
   .replace('<head>',`<head><meta name="ambient-live" content="${roomLive?'room':'tall'}">`)
   .replace('The room is yours. The light is a preview.',roomLive?'Read-only room observations. Missing sources remain unknown.':'The tall lamp follows Home Assistant. Everything else is a local preview.')
   .replace('SIMULATED · HOME ASSISTANT NOT CONNECTED',roomLive?'LIVE OBSERVATION · READ ONLY':'TALL LAMP LIVE · OTHER CONTROLS SIMULATED')
@@ -31,6 +31,7 @@ const html=(await readFile(join(root,'public/room3d.html'),'utf8'))
   .replace('LOCAL ONLY · NO BROADCAST','PRIVATE PREVIEW · NO HOME CONTROL')
   .replace('href="/">← 2D stream','href="/explore/">Room preview')
   .replace('Third-party notices</a>','Third-party notices</a> · <a href="/source.tar.gz">Source (GPLv3+)</a>');
+if(digitaltwins)html=html.replace('Third-party notices</a>','Third-party notices</a> · <a href="/auth/account">Account / sign out</a>');
 await writeFile(join(assets,'room3d.html'),html,{mode:0o600});
 const musicModules=['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js',
   'room-everyday-pcm-worker.js','room-everyday-pcm.js','after-the-workbench.wav'];
@@ -39,7 +40,7 @@ for(const file of ['LICENSE','ATTRIBUTION.md'])await copyFile(join(root,file),jo
 await writeFile(join(assets,'THIRD_PARTY_NOTICES.txt'),await readFile(join(root,'public/THIRD_PARTY_NOTICES.txt'),'utf8')+'\n\nWorker JWT verification: jose 6.3.1\n\n'+await readFile(join(root,'node_modules/jose/LICENSE.md'),'utf8'),{mode:0o600});
 if(digitaltwins){
   const notices=[];
-  for(const name of ['@auth0/auth0-server-js','@auth0/auth0-auth-js','oauth4webapi']){
+  for(const name of ['@auth0/auth0-server-js','@auth0/auth0-auth-js','openid-client','oauth4webapi']){
     const dir=join(root,'node_modules',name);
     const pkg=JSON.parse(await readFile(join(dir,'package.json'),'utf8'));
     const license=(await readdir(dir)).find(name=>/^license(?:\.(?:md|txt))?$/i.test(name));
@@ -55,8 +56,12 @@ const source=join(stage,'source');await mkdir(source,{mode:0o700});
 const sourceNames=['LICENSE','ATTRIBUTION.md','AGENTS.md','package.json','package-lock.json','cheerlights.mjs','cloudflare/worker.mjs','cloudflare/lamp-live.mjs','scripts/build-cloudflare-preview.mjs','public/room3d.html','public/room3d.css','public/THIRD_PARTY_NOTICES.txt','public/after-the-workbench.wav',
   ...(await readdir(join(root,'public'))).filter(name=>/^room[\w-]*\.js$/.test(name)&&!name.endsWith('.bundle.js')).map(name=>'public/'+name)];
 sourceNames.push('cloudflare/digitaltwins-worker.mjs','cloudflare/digitaltwins-auth.mjs');
+if(digitaltwins)sourceNames.push('docs/DIGITALTWINS-MIGRATION.md');
 for(const name of sourceNames){await mkdir(dirname(join(source,name)),{recursive:true});await copyFile(join(root,name),join(source,name));}
-await writeFile(join(source,'BUILD.txt'),'Ambient Room private preview. Assisted-by: Briar.\nGPL-3.0-or-later; h/t Hans Scharler — https://cheerlights.com/live/\nRun npm ci, then npm run build to rebuild the browser bundle.\nThe hosted HTML changes its local-only label and adds the source-download link.\nCloudflare deployment requires private ACCESS_ISSUER, ACCESS_AUD and ACCESS_EMAILS settings; none are included.\n',{mode:0o600});
+const deploymentHelp=digitaltwins
+  ? 'Digital twins Auth0 candidate. See docs/DIGITALTWINS-MIGRATION.md. Required settings: AUTH0_DOMAIN=briar.uk.auth0.com, AUTH0_CLIENT_ID, DIGITALTWINS_ACCESS (JSON object or string), DIGITALTWINS_STOP_AT (approved ISO timestamp). Inject AUTH0_CLIENT_SECRET, AUTH0_SESSION_SECRET (64 lowercase hex characters) and LAMP_PUBLISH_KEY separately as Worker secrets. Callback: https://digitaltwins.briar.codes/auth/callback. Logout return: https://digitaltwins.briar.codes/auth/account. Private settings are not included.'
+  : 'Cloudflare deployment requires private ACCESS_ISSUER, ACCESS_AUD and ACCESS_EMAILS settings; none are included.';
+await writeFile(join(source,'BUILD.txt'),'Ambient Room private preview. Assisted-by: Briar.\nGPL-3.0-or-later; h/t Hans Scharler — https://cheerlights.com/live/\nRun npm ci, then npm run build to rebuild the browser bundle.\n'+deploymentHelp+'\n',{mode:0o600});
 execFileSync('tar',['-czf',join(assets,'source.tar.gz'),'-C',source,'.'],{timeout:10000});
 const config={name:'ambient-room-preview',account_id:'51e90cf10e3adee37feb278efd429c74',main:join(root,'cloudflare/worker.mjs'),
   compatibility_date:'2026-12-09',compatibility_flags:['nodejs_compat'],workers_dev:false,preview_urls:false,

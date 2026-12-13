@@ -10,7 +10,7 @@ polycam room paths. Keep private scan assets in that private repository.
 Use a dedicated **Regular Web Application** in `briar.uk.auth0.com`, on Auth0
 Free, with Google, GitHub and email/password connections. Configure exactly
 `https://digitaltwins.briar.codes/auth/callback` as its callback and
-`https://digitaltwins.briar.codes/` as its logout return URL. Do not reuse the
+`https://digitaltwins.briar.codes/auth/account` as its logout return URL. Do not reuse the
 telemetry client, its secret or its client-specific Action. Shared-connection
 changes require coordination before activation. No paid Organizations or MFA
 features are used by this code. Google social login alone does not establish
@@ -22,7 +22,7 @@ secret, with host-only Secure/HttpOnly/SameSite=Lax cookies and a one-hour,
 non-rolling session. Request only `openid profile email`; Auth0 holds the
 registration profile. No automatic account linking or email-domain roles.
 
-`DIGITALTWINS_ACCESS` is a private JSON object keyed by resource:
+`DIGITALTWINS_ACCESS` accepts a private JSON object or its serialized JSON string, keyed by resource:
 `ambient-room`, `alsoldroom`, `alsnewroom`. Each rule has `visibility` and
 `subjects`. `private` permits only explicitly assigned Auth0 `sub` identities;
 `registered` permits any authenticated identity with verified email. Missing
@@ -54,6 +54,8 @@ manifest and configuration for `digitaltwins-ambient`. The legacy mode remains
 available. The new custom domain is `digitaltwins.briar.codes`; the companion
 Worker's more-specific routes handle `/auth/*` and `/polycam/...`.
 
+Generate `AUTH0_SESSION_SECRET` as 32 cryptographically random bytes encoded as
+64 lowercase hex characters using the approved secret tooling; never print it.
 Inject `AUTH0_CLIENT_SECRET`, `AUTH0_SESSION_SECRET` and `LAMP_PUBLISH_KEY` as
 Worker secrets. Do not put them in Wrangler vars or the served source download.
 The generated config contains `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, the private

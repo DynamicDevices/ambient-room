@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {makeHandler} from '../cloudflare/digitaltwins-worker.mjs';
+import {makeAuth,cookies,SESSION} from '../cloudflare/digitaltwins-auth.mjs';
 const origin='https://digitaltwins.briar.codes';
 const now=Date.now();
 const env={DIGITALTWINS_STOP_AT:new Date(now+60000).toISOString(),
@@ -34,4 +35,18 @@ test('live viewer requires the new origin and an unexpired session',async()=>{
   assert.equal(response.status,403);
   const expired=makeHandler({authenticate:async()=>({...identity,expiresAt:now-1}),now:()=>now});
   assert.equal((await expired(new Request(origin+'/'),env)).status,401);
+});
+
+test('ambient entrypoint dispatches same-origin logout before its read-only asset gate',async()=>{
+  let loggedOut=false;
+  const authenticate=makeAuth({clientFactory:()=>({stateStore:{get:async()=>undefined},client:{
+    logout:async(options,context)=>{loggedOut=true;cookies.deleteCookie(SESSION,context);return new URL('https://briar.uk.auth0.com/logout');},
+  }})});
+  const handler=makeHandler({authenticate,now:()=>now});
+  const response=await handler(new Request(origin+'/auth/logout',{method:'POST',headers:{Origin:origin}}),env);
+  assert.equal(response.status,303);assert.equal(loggedOut,true);
+  assert.match(response.headers.get('Set-Cookie'),/Max-Age=0/);
+  loggedOut=false;
+  assert.equal((await handler(new Request(origin+'/auth/logout',{method:'POST',headers:{Origin:'https://example.invalid'}}),env)).status,403);
+  assert.equal(loggedOut,false);
 });

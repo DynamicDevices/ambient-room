@@ -49,24 +49,30 @@ test('registered visibility requires verified login and current policy governs e
 });
 
 test('return locations cannot leave this origin or loop into authentication',()=>{
-  for(const p of ['https://example.com','//example.com','/\\example.com','/auth/logout','/auth/login?returnTo=/']) assert.equal(returnPath(p),'/');
+  for(const p of ['https://example.com','//example.com','/\\example.com','/auth/logout','/auth/login?returnTo=/','/..//example.com','/%2e%2e//example.com']) assert.equal(returnPath(p),'/auth/account');
   assert.equal(returnPath('/polycam/alsoldroom/?view=1'),'/polycam/alsoldroom/?view=1');
 });
 
 test('login callback routing delegates to SDK and logout requires same-origin POST',async()=>{
   let completed=false,logout=false;
   const auth=makeAuth({clientFactory:()=>({stateStore:{get:async()=>undefined},client:{
-    startInteractiveLogin:async(options)=>{assert.equal(options.appState.returnTo,'/');return new URL('https://briar.uk.auth0.com/authorize');},
+    startInteractiveLogin:async(options)=>{assert.equal(options.appState.returnTo,'/auth/account');return new URL('https://briar.uk.auth0.com/authorize');},
     completeInteractiveLogin:async()=>{completed=true;return {appState:{returnTo:'//example.com'}};},
     logout:async()=>{logout=true;return new URL('https://briar.uk.auth0.com/logout');},
   }})});
   const login=await auth(new Request(ORIGIN+'/auth/login?returnTo=//example.com'),env);
   assert.equal(login.response.headers.get('Location'),'https://briar.uk.auth0.com/authorize');
   const callback=await auth(new Request(ORIGIN+'/auth/callback?code=synthetic'),env);
-  assert.equal(completed,true);assert.equal(callback.response.headers.get('Location'),'/');
+  assert.equal(completed,true);assert.equal(callback.response.headers.get('Location'),'/auth/account');
   assert.equal((await auth(new Request(ORIGIN+'/auth/logout'),env)).response.status,405);
   assert.equal((await auth(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Origin:'https://example.com'}}),env)).response.status,403);
   assert.equal(logout,false);
   assert.equal((await auth(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Origin:ORIGIN}}),env)).response.status,303);
   assert.equal(logout,true);
+});
+
+test('policy accepts JSON objects from settings and JSON strings from Worker bindings',()=>{
+ const policy=JSON.parse(env.DIGITALTWINS_ACCESS);
+ assert.deepEqual(accessPolicy(policy),accessPolicy(JSON.stringify(policy)));
+ for(const value of [false,3,[],{room:{visibility:'private',subjects:['invalid']}}]) assert.throws(()=>accessPolicy(value));
 });

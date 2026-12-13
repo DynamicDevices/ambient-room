@@ -56,14 +56,16 @@ export function finish(response, context) {
 }
 
 export function returnPath(value) {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\x00-\x20]/.test(value)) return '/';
+  const fallback = '/auth/account';
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\x00-\x20]/.test(value)) return fallback;
   const url = new URL(value, ORIGIN);
-  if (url.origin !== ORIGIN || url.pathname.startsWith('/auth/')) return '/';
+  if (url.origin !== ORIGIN || url.pathname.startsWith('//') || url.pathname.includes('\\')
+    || (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account')) return fallback;
   return url.pathname + url.search;
 }
 
 export function accessPolicy(raw) {
-  const policy = JSON.parse(raw || '{}');
+  const policy = raw == null ? {} : typeof raw === 'string' ? JSON.parse(raw) : raw;
   if (!policy || Array.isArray(policy) || typeof policy !== 'object') throw new Error('Invalid policy');
   for (const [resource, rule] of Object.entries(policy)) {
     if (!/^[a-z][a-z0-9-]*$/.test(resource) || !rule || !['private', 'registered'].includes(rule.visibility)
@@ -79,7 +81,7 @@ export function permits(policy, resource, user) {
   return rule.visibility === 'registered' || rule.subjects.includes(user.sub);
 }
 
-export function createClient(env) {
+export function createClient(env, {fetchImpl = fetch} = {}) {
   if (env.AUTH0_DOMAIN !== 'briar.uk.auth0.com' || !/^[a-zA-Z0-9_-]{16,128}$/.test(env.AUTH0_CLIENT_ID || '')
     || typeof env.AUTH0_CLIENT_SECRET !== 'string' || env.AUTH0_CLIENT_SECRET.length < 16
     || !/^[a-f0-9]{64}$/.test(env.AUTH0_SESSION_SECRET || '')) throw new Error('Missing Auth0 settings');
@@ -90,7 +92,7 @@ export function createClient(env) {
     clientSecret: env.AUTH0_CLIENT_SECRET, transactionIdentifier: TRANSACTION, stateIdentifier: SESSION,
     authorizationParams: {redirect_uri: ORIGIN + '/auth/callback', scope: 'openid profile email'},
     transactionStore: new CookieTransactionStore({secret: env.AUTH0_SESSION_SECRET}, cookies), stateStore,
-    customFetch: (url, options) => fetch(url, {...options, signal: AbortSignal.timeout(10000)}),
+    customFetch: (url, options) => fetchImpl(url, {...options, signal: AbortSignal.timeout(10000)}),
   });
   return {client, stateStore};
 }
@@ -121,11 +123,21 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
       if (url.pathname === '/auth/logout') {
         if (request.method !== 'POST') return respond(privateResponse('Method not allowed', 405));
         if (request.headers.get('Origin') !== ORIGIN) return respond(privateResponse('Not permitted', 403));
-        const target = await client.logout({returnTo: ORIGIN + '/'}, context);
+        const target = await client.logout({returnTo: ORIGIN + '/auth/account'}, context);
         return respond(redirect(target.href));
       }
-      if (url.pathname.startsWith('/auth/')) return respond(privateResponse('Not found', 404));
+      if (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account') return respond(privateResponse('Not found', 404));
+      if (url.pathname === '/auth/account' && request.method !== 'GET') return respond(privateResponse('Method not allowed', 405));
       const state = await stateStore.get(SESSION, context);
+      if (url.pathname === '/auth/account') {
+        const signedIn = state?.user && Number.isFinite(state.internal?.createdAt)
+          && (state.internal.createdAt + SESSION_SECONDS) * 1000 > now()
+          && (state.sessionExpiresAt == null || state.sessionExpiresAt * 1000 > now());
+        const message = signedIn
+          ? '<p>You are signed in. Private rooms require an invitation.</p><p><a href="/">Open ambient room</a></p><form method="post" action="/auth/logout"><button>Sign out</button></form>'
+          : '<p><a href="/auth/login">Sign in or create an account</a></p>';
+        return respond(privateResponse('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Digital twins account</title><body><main><h1>Digital twins account</h1>' + message + '</main></body></html>', 200, {'Content-Type':'text/html; charset=utf-8'}));
+      }
       if (!state?.user) return {context, policy, user: undefined};
       const expiresAt = Math.min((state.internal.createdAt + SESSION_SECONDS) * 1000,
         state.sessionExpiresAt == null ? Infinity : state.sessionExpiresAt * 1000);
