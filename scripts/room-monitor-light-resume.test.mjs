@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {monitorProjectionPartition} from './monitor-projection-partition.mjs';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 
 async function fixture(t){
@@ -28,6 +29,31 @@ async function fixture(t){
   const run=(...options)=>spawnSync(process.execPath,[new URL('./export-room-monitor-light-response.mjs',import.meta.url).pathname,
     source,parent,root,...options],{encoding:'utf8',timeout:5000,maxBuffer:4096});
   return {parent,source,root,run,manifest};
+}
+
+// A committed pre-browser journal: every referenced file exists with its exact
+// digest, including the original/corrected projection provenance chain. These
+// tests exercise journal integrity, not the numerical validity of cube pixels.
+async function committedJournal(f){
+  const save=async(file,bytes)=>{
+    await writeFile(join(f.root,file),bytes);
+    return {file,bytes:bytes.length,sha256:sha(bytes)};
+  };
+  const reference=await save('uv.rgba16',Buffer.from('abc'));
+  const original=Buffer.from(new Float32Array(48*74*4).fill(.25).buffer);
+  const originalRecord=await save('projection-original.weights32',original);
+  const {bytes:corrected,method}=monitorProjectionPartition(original);
+  const projection=await save('projection.weights32',corrected);
+  const projectionOrigin=await save('projection-origin.json',Buffer.from(JSON.stringify({
+    method,original:originalRecord,corrected_sha256:sha(corrected),
+    scene_sha256:f.manifest.scene_sha256,capture_sha256:f.manifest.scene_sha256,seconds:0,
+  })));
+  const partial={kind:'ambient-room-monitor-light-response-capture',scene_sha256:f.manifest.scene_sha256,
+    seconds:0,values:f.manifest.values,uv:reference,lod:reference,projection,
+    projection_origin:projectionOrigin,transfer:reference,
+    rows:[{id:'base',mask:0,color:'#000000',basis:true,black:reference,white:reference}]};
+  await writeFile(join(f.root,'capture.partial.json'),JSON.stringify(partial));
+  return partial;
 }
 
 test('completed captures are rejected before another browser launch',async t=>{
@@ -74,12 +100,31 @@ test('resume requires a committed phase journal even before the first case',asyn
 });
 
 test('changed committed payload is refused rather than silently rehashed',async t=>{
-  const f=await fixture(t),name='uv.rgba16',bytes=Buffer.from('abc');
-  const reference={file:name,bytes:bytes.length,sha256:sha(bytes)};
-  const partial={kind:'ambient-room-monitor-light-response-capture',scene_sha256:f.manifest.scene_sha256,
-    seconds:0,values:f.manifest.values,uv:reference,lod:reference,projection:reference,transfer:reference,
-    rows:[{id:'base',mask:0,color:'#000000',basis:true,black:reference,white:reference}]};
-  await writeFile(join(f.root,'capture.partial.json'),JSON.stringify(partial));
-  await writeFile(join(f.root,name),'xyz');
+  const f=await fixture(t),partial=await committedJournal(f);
+  await writeFile(join(f.root,partial.uv.file),'xyz');
   const result=f.run();assert.equal(result.status,1);assert.match(result.stderr,/Committed capture payload changed/);
+  assert.doesNotMatch(result.stdout,/capture-ready/);
+});
+
+test('a missing committed projection-origin reference is refused before capture',async t=>{
+  const f=await fixture(t),partial=await committedJournal(f);
+  delete partial.projection_origin;
+  await writeFile(join(f.root,'capture.partial.json'),JSON.stringify(partial));
+  const result=f.run();assert.equal(result.status,1);assert.match(result.stderr,/AssertionError/);
+  assert.doesNotMatch(result.stdout,/capture-ready/);
+});
+
+test('a missing committed projection-origin file is refused before capture',async t=>{
+  const f=await fixture(t),partial=await committedJournal(f);
+  await rm(join(f.root,partial.projection_origin.file));
+  const result=f.run();assert.equal(result.status,1);assert.match(result.stderr,/ENOENT/);
+  assert.doesNotMatch(result.stdout,/capture-ready/);
+});
+
+test('a changed committed projection-origin file is refused rather than rehashed',async t=>{
+  const f=await fixture(t),partial=await committedJournal(f);
+  const file=join(f.root,partial.projection_origin.file),bytes=await readFile(file);
+  bytes[0]^=1;await writeFile(file,bytes);
+  const result=f.run();assert.equal(result.status,1);assert.match(result.stderr,/Committed capture payload changed/);
+  assert.doesNotMatch(result.stdout,/capture-ready/);
 });
