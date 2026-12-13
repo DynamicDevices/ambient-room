@@ -12,7 +12,7 @@ test.mock.timers.enable({apis:['Date'],now:TRIAL_END-60000});
 test.after(()=>test.mock.timers.reset());
 
 const issuer='https://ambient-test.cloudflareaccess.com',audience='a'.repeat(64);
-const emails=['owner@example.com','andy@example.com','alex@example.com','dionne@example.com','said@example.com','sixth@example.com'];
+const emails=['owner@example.com','andy@example.com','alex@example.com','dionne@example.com','said@example.com','sixth@example.com','seventh@example.com'];
 const {privateKey,publicKey}=await generateKeyPair('RS256');
 const alien=await generateKeyPair('RS256');
 let reads=0,feeds=0;
@@ -119,9 +119,10 @@ test('signed sessions are bound to this Access app, issuer, expiry, type and exa
 
 test('configuration fails closed and cannot widen to domains or empty email lists',async()=>{
   for(const invalid of [{ACCESS_AUD:''},{ACCESS_ISSUER:'https://attacker.test'},{ACCESS_EMAILS:'[]'},
-    {ACCESS_EMAILS:JSON.stringify(emails.slice(0,5))},
-    {ACCESS_EMAILS:JSON.stringify([...emails.slice(0,5),emails[0]])},
-    {ACCESS_EMAILS:JSON.stringify([...emails.slice(0,5),'*@example.com'])}]){
+    {ACCESS_EMAILS:JSON.stringify(emails.slice(0,6))},
+    {ACCESS_EMAILS:JSON.stringify([...emails,'eighth@example.com'])},
+    {ACCESS_EMAILS:JSON.stringify([...emails.slice(0,6),emails[0]])},
+    {ACCESS_EMAILS:JSON.stringify([...emails.slice(0,6),'*@example.com'])}]){
     assert.throws(()=>accessSettings({...env,...invalid}));
     assert.equal((await handler(request('/',await token()),{...env,...invalid})).status,503);
   }
@@ -140,4 +141,4 @@ test('authenticated preview is read-only, no-store, exact-path only, with no alt
   const feed=await handler(request('/api/cheerlights',jwt),env);assert.deepEqual(await feed.json(),{status:'unknown',color:null});
 });
 
-test('the sixth configured viewer can read the preview',async()=>{const res=await handler(request('/',await token({email:emails[5]})),env);assert.equal(res.status,200);});
+test('the seventh configured viewer can read the preview',async()=>{const res=await handler(request('/',await token({email:emails[6]})),env);assert.equal(res.status,200);});

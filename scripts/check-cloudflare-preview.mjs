@@ -25,7 +25,7 @@ const issuer='https://local-fixture.cloudflareaccess.com',audience='a'.repeat(64
 const {privateKey,publicKey}=await generateKeyPair('RS256');
 const jwt=await new SignJWT({type:'app',email:'owner@example.com'}).setProtectedHeader({alg:'RS256'}).setSubject('local-fixture').setIssuer(issuer).setAudience(audience).setIssuedAt().setExpirationTime('5m').sign(privateKey);
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'application/javascript','.txt':'text/plain','.gz':'application/gzip'};
-const env={ACCESS_ISSUER:issuer,ACCESS_AUD:audience,ACCESS_EMAILS:JSON.stringify(['owner@example.com','andy@example.com','alex@example.com','dionne@example.com','said@example.com','sixth@example.com']),ASSETS:{fetch:async request=>{
+const env={ACCESS_ISSUER:issuer,ACCESS_AUD:audience,ACCESS_EMAILS:JSON.stringify(['owner@example.com','andy@example.com','alex@example.com','dionne@example.com','said@example.com','sixth@example.com','seventh@example.com']),ASSETS:{fetch:async request=>{
   const name=basename(new URL(request.url).pathname),extension=name.slice(name.lastIndexOf('.'));
   try{return new Response(await readFile(join(assets,name)),{headers:{'Content-Type':types[extension]??'application/octet-stream'}});}catch{return new Response('Not found',{status:404});}
 }}};
