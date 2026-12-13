@@ -6,11 +6,47 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
 
 class MonitorExportSourceIOTests(unittest.TestCase):
+    def test_sampling_snapshot_fifos_fail_before_browser_or_output(self):
+        # Both snapshot positions exercise the real CLI, including validation
+        # of a regular primary snapshot before opening a FIFO held snapshot.
+        snapshot=dict(tracks=[],index=None,elapsedSeconds=None,status='unavailable',
+                      playing=False,levels=None,transitionTitle=None)
+        for held in (False,True):
+            with self.subTest(held=held),tempfile.TemporaryDirectory() as temporary:
+                root=Path(temporary);output=root/'output';output.mkdir()
+                primary=root/'snapshot.json';fifo=root/'pipe';os.mkfifo(fifo)
+                primary.write_text(json.dumps(snapshot))
+                inputs=[str(primary),str(output),str(fifo)] if held else [str(fifo),str(output)]
+                result=subprocess.run(['node',str(Path(__file__).with_name('export-room-monitor-sampling.mjs')),*inputs],
+                    capture_output=True,text=True,timeout=5)
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn('Bounded regular file required',result.stderr)
+                self.assertNotIn('capture-ready',result.stdout)
+                self.assertEqual(list(output.iterdir()),[])
+
+    def test_sampling_checker_fifos_fail_before_reading(self):
+        for name in ('sampling.json','black.rgba16'):
+            with self.subTest(name=name),tempfile.TemporaryDirectory() as temporary:
+                root=Path(temporary);scene=b'synthetic source, not executed'
+                (root/'room3d.bundle.js').write_bytes(scene)
+                manifest=dict(kind='ambient-room-monitor-sampling-experiment',complete=True,synthetic_fixture=True,
+                    width=1024,height=1024,face=1,scene_sha256=hashlib.sha256(scene).hexdigest(),
+                    records=[dict(kind='black',file='black.rgba16',sha256='0'*64)])
+                (root/'sampling.json').write_text(json.dumps(manifest))
+                target=root/name
+                if target.exists():target.unlink()
+                os.mkfifo(target)
+                result=subprocess.run([sys.executable,str(Path(__file__).with_name('check-room-monitor-sampling.py')),str(root)],
+                    capture_output=True,text=True,timeout=5)
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn('regular exact-size diagnostic file required',result.stderr)
+
     def test_fifo_and_oversized_prepared_inputs_fail_without_capture(self):
         sha=lambda raw:hashlib.sha256(raw).hexdigest()
         for exporter in ('export-room-monitor-contexts.mjs','export-room-monitor-light-response.mjs'):

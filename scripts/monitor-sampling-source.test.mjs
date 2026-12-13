@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {frozenSamplingSource,samplingBundleBytes} from './monitor-sampling-source.mjs';
+const sourceModuleUrl=new URL('./monitor-sampling-source.mjs',import.meta.url).href;
 
 async function fixture(work){
   const directory=await mkdtemp(join(tmpdir(),'monitor-source-test-'));
@@ -37,8 +38,9 @@ test('FIFO scene and linked notices refuse without waiting for a writer',()=>fix
   const scene=join(dir,'scene.js');await writeFile(scene,'room3d.bundle.js.LEGAL.txt');
   assert.equal(spawnSync('mkfifo',[scene+'.LEGAL.txt']).status,0);
   for(const path of [fifo,scene]){
-    const code=`import {frozenSamplingSource} from ${JSON.stringify(new URL('./monitor-sampling-source.mjs',import.meta.url).href)};await frozenSamplingSource(${JSON.stringify(path)});`;
-    const result=spawnSync(process.execPath,['--input-type=module','--eval',code],{encoding:'utf8',timeout:3000});
+    const code=`import {frozenSamplingSource} from ${JSON.stringify(sourceModuleUrl)};await frozenSamplingSource(${JSON.stringify(path)});`;
+    const driver=join(dir,'fifo-reader.mjs');await writeFile(driver,code);
+    const result=spawnSync(process.execPath,[driver],{cwd:tmpdir(),encoding:'utf8',timeout:3000});
     assert.equal(result.error,undefined,'FIFO must fail before subprocess timeout');
     assert.notEqual(result.status,0);assert.match(result.stderr,/Bounded regular/);
   }

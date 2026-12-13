@@ -42,7 +42,7 @@ def sample(image, u, v):
 
 
 def owned_file(files, path, exact=None):
-    handle = files.enter_context(os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb'))
+    handle = files.enter_context(os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb'))
     details = os.fstat(handle.fileno())
     if not stat.S_ISREG(details.st_mode) or exact is not None and details.st_size != exact:
         raise ValueError('regular exact-size diagnostic file required')

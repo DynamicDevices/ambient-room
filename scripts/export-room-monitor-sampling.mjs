@@ -2,8 +2,7 @@
 // Assisted-by: Briar. h/t Hans Scharler — CheerLights Live / Dial-Up Dusk.
 // Finite raw cube texel diagnostics; no encoder, home feed or live qualification.
 import assert from 'node:assert/strict';
-import {readFile,mkdtemp,writeFile,open} from 'node:fs/promises';
-import {constants} from 'node:fs';
+import {readFile,mkdtemp,writeFile} from 'node:fs/promises';
 import {join,isAbsolute} from 'node:path';
 import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
@@ -12,7 +11,7 @@ import {createCanvas} from '@napi-rs/canvas';
 import {ROOM_MAX_SNAPSHOT_BYTES} from '../public/room-contract.js';
 import {monitorFixture} from './room-monitor-fixtures.mjs';
 import {withOfflineRoomCapture} from './offline-room-capture.mjs';
-import {frozenSamplingSource,samplingBundleBytes} from './monitor-sampling-source.mjs';
+import {frozenSamplingSource,samplingBundleBytes,boundedRegularBytes} from './monitor-sampling-source.mjs';
 import {monitorProjectionPartition} from './monitor-projection-partition.mjs';
 const args=process.argv.slice(2),preparedMode=args.at(-1)==='--prepared-artwork'?'gpu':args.at(-1)==='--canonical-artwork'?'canonical':null;
 if(preparedMode!==null)args.pop();
@@ -25,23 +24,10 @@ if(args.includes('--scene-bundle')){
 }
 assert.ok(args.length>=2&&args.length<=4,'Usage: export-room-monitor-sampling.mjs PRIVATE_SNAPSHOT_JSON PRIVATE_OUTPUT_PARENT [SECOND_PRIVATE_SNAPSHOT_JSON [baseline|lit|race]] [--scene-bundle ABSOLUTE_PATH] [--prepared-artwork|--canonical-artwork]');
 const {profile,seconds,values}=monitorFixture(args[3]??'baseline');
-const input=await open(args[0],constants.O_RDONLY|constants.O_NOFOLLOW);
-let playback;
-try{
-  const stat=await input.stat();assert.ok(stat.isFile()&&stat.size<=ROOM_MAX_SNAPSHOT_BYTES);
-  const raw=Buffer.alloc(ROOM_MAX_SNAPSHOT_BYTES+1),{bytesRead}=await input.read(raw,0,raw.length,0);
-  assert.ok(bytesRead<=ROOM_MAX_SNAPSHOT_BYTES);
-  playback=validatedPlayerSnapshot(JSON.parse(raw.subarray(0,bytesRead).toString('utf8')));
-}finally{await input.close();}
+const playback=validatedPlayerSnapshot(JSON.parse((await boundedRegularBytes(args[0],ROOM_MAX_SNAPSHOT_BYTES)).toString('utf8')));
 let heldPlayback=null;
 if(args[2]){
-  const held=await open(args[2],constants.O_RDONLY|constants.O_NOFOLLOW);
-  try{
-    const stat=await held.stat();assert.ok(stat.isFile()&&stat.size<=ROOM_MAX_SNAPSHOT_BYTES);
-    const bytes=Buffer.alloc(ROOM_MAX_SNAPSHOT_BYTES+1),{bytesRead}=await held.read(bytes,0,bytes.length,0);
-    assert.ok(bytesRead<=ROOM_MAX_SNAPSHOT_BYTES);
-    heldPlayback=validatedPlayerSnapshot(JSON.parse(bytes.subarray(0,bytesRead).toString('utf8')));
-  }finally{await held.close();}
+  heldPlayback=validatedPlayerSnapshot(JSON.parse((await boundedRegularBytes(args[2],ROOM_MAX_SNAPSHOT_BYTES)).toString('utf8')));
 }
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const frozenUrl=new URL('../public/room3d.bundle.js',import.meta.url),frozen=sha(await readFile(frozenUrl));
