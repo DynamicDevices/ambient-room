@@ -71,7 +71,7 @@ const config={name:'ambient-room-preview',account_id:'51e90cf10e3adee37feb278efd
   observability:{enabled:false}};
 if(digitaltwins){
   Object.assign(config,twinsConfig);
-  // AUTH0_CLIENT_SECRET, AUTH0_SESSION_SECRET and LAMP_PUBLISH_KEY are injected
+  // AUTH0_CLIENT_SECRET, AUTH0_SESSION_SECRET, BRIAR_LOGOUT_SECRET and LAMP_PUBLISH_KEY are injected
   // separately as Worker secrets. They never enter config, assets or source.
 }
 await writeFile(join(stage,'wrangler.json'),JSON.stringify(config,null,2)+'\n',{mode:0o600});
@@ -79,6 +79,6 @@ const names=['room3d.html','room3d.css','room3d.bundle.js','room3d.bundle.js.LEG
 const hashes={};for(const name of names)hashes[name]=createHash('sha256').update(await readFile(join(assets,name))).digest('hex');
 hashes['worker.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/worker.mjs'))).digest('hex');
 hashes['lamp-live.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/lamp-live.mjs'))).digest('hex');
-if(digitaltwins)for(const name of ['digitaltwins-worker.mjs','digitaltwins-auth.mjs'])hashes[name]=createHash('sha256').update(await readFile(join(root,'cloudflare',name))).digest('hex');
+if(digitaltwins)for(const name of ['digitaltwins-worker.mjs','digitaltwins-auth.mjs','site-logout.mjs','site-session-ui.mjs'])hashes[name]=createHash('sha256').update(await readFile(join(root,'cloudflare',name))).digest('hex');
 await writeFile(join(stage,'manifest.json'),JSON.stringify({files:hashes,privatePhotosIncluded:false,source:root},null,2)+'\n',{mode:0o600});
 console.log(JSON.stringify({config:join(stage,'wrangler.json'),manifest:join(stage,'manifest.json'),assetCount:names.length}));

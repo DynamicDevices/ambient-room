@@ -28,19 +28,22 @@ test('foreign origins and GET cannot initiate logout',async()=>{
 });
 test('copied URLs without the browser transaction cannot clear sessions',async()=>{
   const {source,target,b,c}=await flow(SITES[0]);
-  await assert.rejects(logoutStep(new Request(b.location),config(source)));
-  await assert.rejects(logoutStep(new Request(c.location),config(target)));
+  // Responses point to the next host: b -> source/authorize, c -> target/finish.
+  assert.equal(new URL(b.location).origin,source);
+  assert.equal(new URL(c.location).origin,target);
+  await assert.rejects(logoutStep(new Request(b.location),config(source)),/Invalid ticket/);
+  await assert.rejects(logoutStep(new Request(c.location),config(target)),/Invalid ticket/);
 });
 test('tickets reject tampering, expiry, wrong route and unconfigured signing keys',async()=>{
   const {source,target,a,b}=await flow(SITES[0]);
   const url=new URL(a.location);url.searchParams.set('ticket',url.searchParams.get('ticket')+'x');
   await assert.rejects(logoutStep(new Request(url),config(target)));
   await assert.rejects(logoutStep(new Request(a.location),{...config(target),now:1061}));
-  await assert.rejects(logoutStep(new Request(b.location),{...config(source),secret:'invalid'}));
+  await assert.rejects(logoutStep(new Request(b.location),{...config(source),secret:'invalid'}),/Logout is not configured/);
   await assert.rejects(logoutStep(new Request(a.location.replace('/prepare','/finish')),config(target)));
 });
 test('changing either session during the handshake fails closed',async()=>{
   const {source,target,a,b,c}=await flow(SITES[0]);
-  await assert.rejects(logoutStep(new Request(b.location,{headers:{Cookie:cookies(a.cookies)}}),{...config(source),sessionIdentity:'new-session'}));
-  await assert.rejects(logoutStep(new Request(c.location,{headers:{Cookie:cookies(b.cookies)}}),{...config(target),sessionIdentity:'new-session'}));
+  await assert.rejects(logoutStep(new Request(b.location,{headers:{Cookie:cookies(a.cookies)}}),{...config(source),sessionIdentity:'new-session'}),/Invalid intent/);
+  await assert.rejects(logoutStep(new Request(c.location,{headers:{Cookie:cookies(b.cookies)}}),{...config(target),sessionIdentity:'new-session'}),/Invalid challenge/);
 });

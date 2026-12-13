@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 Dynamic Devices Ltd
 // Assisted-by: Briar. Event-driven session updates; no polling.
 export const WATCH_SCRIPT = "(()=>{const leave=()=>location.replace(location.origin==='https://briar.codes'?'/?signedout=1':'/auth/account?signedout=1');try{new BroadcastChannel('briar-session').addEventListener('message',e=>{if(e.data?.type==='signed-out')leave();});}catch{}const check=async()=>{if(document.visibilityState!=='visible')return;try{const r=await fetch('/auth/session',{credentials:'same-origin',cache:'no-store',redirect:'error'});if(r.ok&&(await r.json()).authenticated===false)leave();}catch{}};addEventListener('focus',check);addEventListener('pageshow',check);document.addEventListener('visibilitychange',check);})();";
 const hash = async text => 'sha256-'+btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text)))));

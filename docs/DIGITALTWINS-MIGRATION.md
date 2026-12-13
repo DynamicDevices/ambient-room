@@ -10,7 +10,7 @@ polycam room paths. Keep private scan assets in that private repository.
 Use a dedicated **Regular Web Application** in `briar.uk.auth0.com`, on Auth0
 Free, with Google, GitHub and email/password connections. Configure exactly
 `https://digitaltwins.briar.codes/auth/callback` as its callback and
-`https://digitaltwins.briar.codes/auth/account` as its logout return URL. Do not reuse the
+`https://briar.codes/?signedout=1` as its logout return URL. Do not reuse the
 telemetry client, its secret or its client-specific Action. Shared-connection
 changes require coordination before activation. No paid Organizations or MFA
 features are used by this code. Google social login alone does not establish
@@ -56,7 +56,8 @@ Worker's more-specific routes handle `/auth/*` and `/polycam/...`.
 
 Generate `AUTH0_SESSION_SECRET` as 32 cryptographically random bytes encoded as
 64 lowercase hex characters using the approved secret tooling; never print it.
-Inject `AUTH0_CLIENT_SECRET`, `AUTH0_SESSION_SECRET` and `LAMP_PUBLISH_KEY` as
+Generate a separate `BRIAR_LOGOUT_SECRET` in the same format, shared with the main site and companion Worker.
+Inject `AUTH0_CLIENT_SECRET`, `AUTH0_SESSION_SECRET`, `BRIAR_LOGOUT_SECRET` and `LAMP_PUBLISH_KEY` as
 Worker secrets. Do not put them in Wrangler vars or the served source download.
 The generated config contains `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, the private
 access policy and an explicit `DIGITALTWINS_STOP_AT`. Missing/expired stop time

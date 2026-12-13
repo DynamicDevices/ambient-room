@@ -94,3 +94,9 @@ test('denied signed-in navigation offers account recovery while assets remain pl
  const asset=requireResource(new Request(ORIGIN+'/polycam/alsoldroom/room.glb'),auth,'alsoldroom');
  assert.equal(asset.status,403);assert.doesNotMatch(await asset.text(),/<a /);
 });
+
+test('signed-in account permits its same-origin session check',async()=>{
+ const result=await makeAuth()(new Request(ORIGIN+'/auth/account',{headers:{Cookie:await sessionCookie()}}),env);
+ assert.equal(result.response.status,200);
+ assert.match(result.response.headers.get('Content-Security-Policy'),/connect-src 'self'/);
+});

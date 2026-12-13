@@ -167,7 +167,7 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
           ? '<p>You are signed in to Briar. Private rooms require an invitation.</p><p><a href="https://briar.codes/auth/login?returnTo=%2F">Briar home</a></p><p><a href="/">Open ambient room</a></p><form method="post" action="/auth/logout"><button>Sign out</button></form>'
           : '<p><a href="/auth/login">Sign in</a></p>';
         const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your Briar account</title><body><main><h1>Your Briar account</h1>' + message + '</main></body></html>';
-        return respond(privateResponse(signedIn?watchHTML(html):html,200,{'Content-Type':'text/html; charset=utf-8',...(signedIn?{'Content-Security-Policy':watchCSP("default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")}: {})}));
+        return respond(privateResponse(signedIn?watchHTML(html):html,200,{'Content-Type':'text/html; charset=utf-8',...(signedIn?{'Content-Security-Policy':watchCSP("default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")}: {})}));
       }
       if (!state?.user) return {context, policy, user: undefined};
       const expiresAt = Math.min((state.internal.createdAt + SESSION_SECONDS) * 1000,
