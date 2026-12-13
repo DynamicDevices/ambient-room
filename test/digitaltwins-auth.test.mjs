@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {ORIGIN, SESSION, cookies, cookieContext, createClient, makeAuth, permits, accessPolicy, returnPath, finish, privateResponse} from '../cloudflare/digitaltwins-auth.mjs';
+
+import {env, sessionCookie} from './digitaltwins-fixtures.mjs';
+
+test('real SDK encrypted session is readable, host-only and bounded',async()=>{
+  const cookie=await sessionCookie();
+  assert.ok(!cookie.includes('google-oauth2'));
+  const result=await makeAuth()(new Request(ORIGIN+'/polycam/alsoldroom/',{headers:{Cookie:cookie}}),env);
+  assert.equal(result.user.sub,'google-oauth2|viewer');
+  assert.ok(result.expiresAt>Date.now() && result.expiresAt<=Date.now()+3600000);
+  const context=cookieContext(new Request(ORIGIN));
+  cookies.setCookie(SESSION,'test',{domain:'.briar.codes',secure:false,httpOnly:false,sameSite:'none',path:'/other',maxAge:999999},context);
+  assert.equal(context.setCookies[0],SESSION+'=test; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=3600');
+  assert.equal(finish(privateResponse('ok'),context).headers.getSetCookie().length,1);
+});
+
+test('invalid session never supplies identity; unconfigured issuer fails closed',async()=>{
+  const auth=makeAuth();
+  const bad=await auth(new Request(ORIGIN,{headers:{Cookie:SESSION+'=invalid'}}),env);
+  assert.equal(bad.user,undefined);
+  const cfg=await auth(new Request(ORIGIN),{...env,AUTH0_DOMAIN:'other.auth0.com'});
+  assert.equal(cfg.response.status,503);
+  const expired=await auth(new Request(ORIGIN,{headers:{Cookie:await sessionCookie(undefined,7200)}}),env);
+  assert.ok(expired.response?.status===401 || expired.user===undefined);
+});
+
+test('duplicate application cookies and injected cookie values are rejected',()=>{
+  assert.throws(()=>cookieContext(new Request(ORIGIN,{headers:{Cookie:SESSION+'=one; '+SESSION+'=two'}})));
+  assert.throws(()=>cookies.setCookie(SESSION,'x; Domain=example.com',{},{}));
+});
+
+test('only explicit stable subjects receive private access; registration and same email do not',()=>{
+  const policy=accessPolicy(env.DIGITALTWINS_ACCESS);
+  assert.equal(permits(policy,'alsoldroom',{sub:'google-oauth2|viewer',email_verified:true}),true);
+  for(const user of [undefined,{sub:'google-oauth2|viewer',email_verified:false},
+    {sub:'github|viewer',email_verified:true,email:'same@example.invalid'},
+    {sub:'auth0|new-user',email_verified:true,role:'admin'}]) assert.equal(permits(policy,'alsoldroom',user),false);
+  assert.equal(permits({},'alsoldroom',{sub:'google-oauth2|viewer',email_verified:true}),false);
+  assert.equal(permits(policy,'alsnewroom',{sub:'google-oauth2|viewer',email_verified:true}),false);
+  assert.throws(()=>accessPolicy('{"room":{"visibility":"public","subjects":[]}}'));
+});
+
+test('registered visibility requires verified login and current policy governs existing cookies',()=>{
+  const user={sub:'github|viewer',email_verified:true};
+  assert.equal(permits(accessPolicy('{"demo":{"visibility":"registered","subjects":[]}}'),'demo',user),true);
+  assert.equal(permits(accessPolicy('{"demo":{"visibility":"private","subjects":[]}}'),'demo',user),false);
+});
+
+test('return locations cannot leave this origin or loop into authentication',()=>{
+  for(const p of ['https://example.com','//example.com','/\\example.com','/auth/logout','/auth/login?returnTo=/']) assert.equal(returnPath(p),'/');
+  assert.equal(returnPath('/polycam/alsoldroom/?view=1'),'/polycam/alsoldroom/?view=1');
+});
+
+test('login callback routing delegates to SDK and logout requires same-origin POST',async()=>{
+  let completed=false,logout=false;
+  const auth=makeAuth({clientFactory:()=>({stateStore:{get:async()=>undefined},client:{
+    startInteractiveLogin:async(options)=>{assert.equal(options.appState.returnTo,'/');return new URL('https://briar.uk.auth0.com/authorize');},
+    completeInteractiveLogin:async()=>{completed=true;return {appState:{returnTo:'//example.com'}};},
+    logout:async()=>{logout=true;return new URL('https://briar.uk.auth0.com/logout');},
+  }})});
+  const login=await auth(new Request(ORIGIN+'/auth/login?returnTo=//example.com'),env);
+  assert.equal(login.response.headers.get('Location'),'https://briar.uk.auth0.com/authorize');
+  const callback=await auth(new Request(ORIGIN+'/auth/callback?code=synthetic'),env);
+  assert.equal(completed,true);assert.equal(callback.response.headers.get('Location'),'/');
+  assert.equal((await auth(new Request(ORIGIN+'/auth/logout'),env)).response.status,405);
+  assert.equal((await auth(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Origin:'https://example.com'}}),env)).response.status,403);
+  assert.equal(logout,false);
+  assert.equal((await auth(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Origin:ORIGIN}}),env)).response.status,303);
+  assert.equal(logout,true);
+});

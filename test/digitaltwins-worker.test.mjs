@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {makeHandler} from '../cloudflare/digitaltwins-worker.mjs';
+const origin='https://digitaltwins.briar.codes';
+const now=Date.now();
+const env={DIGITALTWINS_STOP_AT:new Date(now+60000).toISOString(),
+  ASSETS:{fetch:async()=>new Response('room')}};
+const identity={user:{sub:'google-oauth2|viewer',email_verified:true},expiresAt:now+30000,
+  policy:{'ambient-room':{visibility:'private',subjects:['google-oauth2|viewer']}}};
+
+test('new ambient entrypoint requires explicit stop time and room authorization',async()=>{
+  const handler=makeHandler({authenticate:async()=>identity,now:()=>now});
+  assert.equal((await handler(new Request(origin+'/'),env)).status,200);
+  assert.equal((await handler(new Request(origin+'/'),{...env,DIGITALTWINS_STOP_AT:''})).status,503);
+  assert.equal((await handler(new Request(origin+'/'),{...env,DIGITALTWINS_STOP_AT:new Date(now-1).toISOString()})).status,503);
+  const anonymous=makeHandler({authenticate:async()=>({policy:{}}),now:()=>now});
+  for(const path of ['/','/source.tar.gz','/room3d.bundle.js','/api/cheerlights','/api/live/room']) {
+    assert.equal((await anonymous(new Request(origin+path),env)).status,401);
+  }
+  const uninvited=makeHandler({authenticate:async()=>({...identity,policy:{}}),now:()=>now});
+  assert.equal((await uninvited(new Request(origin+'/'),env)).status,403);
+});
+
+test('publisher stays machine-authenticated and cannot use human session as authority',async()=>{
+  const handler=makeHandler({authenticate:async()=>{throw Error('Publisher must not use human login');},now:()=>now});
+  const response=await handler(new Request(origin+'/state',{method:'POST',body:'{}'}),{...env,LAMP_PUBLISH_KEY:'ab'.repeat(32)});
+  assert.equal(response.status,401);
+  assert.equal((await handler(new Request('https://ambient-feed.dynamicdevices.co.uk/state',{method:'POST',body:'{}'}),env)).status,404);
+});
+
+test('live viewer requires the new origin and an unexpired session',async()=>{
+  const handler=makeHandler({authenticate:async()=>identity,now:()=>now});
+  const response=await handler(new Request(origin+'/api/live/room',{headers:{Upgrade:'websocket',Origin:'https://ambient.dynamicdevices.co.uk'}}),env);
+  assert.equal(response.status,403);
+  const expired=makeHandler({authenticate:async()=>({...identity,expiresAt:now-1}),now:()=>now});
+  assert.equal((await expired(new Request(origin+'/'),env)).status,401);
+});

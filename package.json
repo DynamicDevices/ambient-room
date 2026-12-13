@@ -21,6 +21,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@auth0/auth0-server-js": "1.17.0",
     "@napi-rs/canvas": "0.1.100",
     "hls.js": "1.7.5",
     "jose": "6.3.1",

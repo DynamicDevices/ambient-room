@@ -8,12 +8,17 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {build} from 'esbuild';
 import {accessSettings} from '../cloudflare/worker.mjs';
+import {createClient,accessPolicy} from '../cloudflare/digitaltwins-auth.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-if(![3,4].includes(process.argv.length)||(process.argv.length===4&&process.argv[3]!=='--room'))throw new Error('Provide private settings JSON path and optional --room');
-const roomLive=process.argv[3]==='--room';
+const flags=process.argv.slice(3);
+if(!process.argv[2]||flags.some(flag=>!['--room','--digitaltwins'].includes(flag))||new Set(flags).size!==flags.length)throw new Error('Provide private settings JSON path and optional --room / --digitaltwins');
+const roomLive=flags.includes('--room'),digitaltwins=flags.includes('--digitaltwins');
 const settings=JSON.parse(await readFile(process.argv[2],'utf8'));
-accessSettings(settings);
+if(digitaltwins){
+  createClient(settings);accessPolicy(settings.DIGITALTWINS_ACCESS);
+  if(!Number.isFinite(Date.parse(settings.DIGITALTWINS_STOP_AT)))throw new Error('Explicit approved stop time required');
+}else accessSettings(settings);
 await mkdir(join(root,'artifacts'),{recursive:true});
 const stage=await mkdtemp(join(root,'artifacts/cloudflare-preview-'));
 const assets=join(stage,'assets');await mkdir(assets,{mode:0o700});
@@ -32,11 +37,24 @@ const musicModules=['room-christmas-pcm-worker.js','room-christmas-pcm.js','room
 for(const file of ['room3d.css',...musicModules])await copyFile(join(root,'public',file),join(assets,file));
 for(const file of ['LICENSE','ATTRIBUTION.md'])await copyFile(join(root,file),join(assets,file));
 await writeFile(join(assets,'THIRD_PARTY_NOTICES.txt'),await readFile(join(root,'public/THIRD_PARTY_NOTICES.txt'),'utf8')+'\n\nWorker JWT verification: jose 6.3.1\n\n'+await readFile(join(root,'node_modules/jose/LICENSE.md'),'utf8'),{mode:0o600});
+if(digitaltwins){
+  const notices=[];
+  for(const name of ['@auth0/auth0-server-js','@auth0/auth0-auth-js','oauth4webapi']){
+    const dir=join(root,'node_modules',name);
+    const pkg=JSON.parse(await readFile(join(dir,'package.json'),'utf8'));
+    const license=(await readdir(dir)).find(name=>/^license(?:\.(?:md|txt))?$/i.test(name));
+    if(!license)throw new Error('Missing SDK dependency licence: '+name);
+    notices.push(name+' '+pkg.version+'\n'+await readFile(join(dir,license),'utf8'));
+  }
+  const file=join(assets,'THIRD_PARTY_NOTICES.txt');
+  await writeFile(file,await readFile(file,'utf8')+'\n\n'+notices.join('\n\n'),{mode:0o600});
+}
 // Exact corresponding source, not a repository archive: no photos, artifacts,
 // private deployment settings, credentials or email allowlist can enter it.
 const source=join(stage,'source');await mkdir(source,{mode:0o700});
 const sourceNames=['LICENSE','ATTRIBUTION.md','AGENTS.md','package.json','package-lock.json','cheerlights.mjs','cloudflare/worker.mjs','cloudflare/lamp-live.mjs','scripts/build-cloudflare-preview.mjs','public/room3d.html','public/room3d.css','public/THIRD_PARTY_NOTICES.txt','public/after-the-workbench.wav',
   ...(await readdir(join(root,'public'))).filter(name=>/^room[\w-]*\.js$/.test(name)&&!name.endsWith('.bundle.js')).map(name=>'public/'+name)];
+sourceNames.push('cloudflare/digitaltwins-worker.mjs','cloudflare/digitaltwins-auth.mjs');
 for(const name of sourceNames){await mkdir(dirname(join(source,name)),{recursive:true});await copyFile(join(root,name),join(source,name));}
 await writeFile(join(source,'BUILD.txt'),'Ambient Room private preview. Assisted-by: Briar.\nGPL-3.0-or-later; h/t Hans Scharler — https://cheerlights.com/live/\nRun npm ci, then npm run build to rebuild the browser bundle.\nThe hosted HTML changes its local-only label and adds the source-download link.\nCloudflare deployment requires private ACCESS_ISSUER, ACCESS_AUD and ACCESS_EMAILS settings; none are included.\n',{mode:0o600});
 execFileSync('tar',['-czf',join(assets,'source.tar.gz'),'-C',source,'.'],{timeout:10000});
@@ -48,10 +66,19 @@ const config={name:'ambient-room-preview',account_id:'51e90cf10e3adee37feb278efd
   assets:{directory:assets,binding:'ASSETS',run_worker_first:true,html_handling:'none',not_found_handling:'none'},
   vars:{ACCESS_ISSUER:settings.ACCESS_ISSUER,ACCESS_AUD:settings.ACCESS_AUD,ACCESS_EMAILS:settings.ACCESS_EMAILS},
   observability:{enabled:false}};
+if(digitaltwins){
+  config.name='digitaltwins-ambient';config.main=join(root,'cloudflare/digitaltwins-worker.mjs');
+  config.routes=[{pattern:'digitaltwins.briar.codes',custom_domain:true}];
+  config.vars={AUTH0_DOMAIN:settings.AUTH0_DOMAIN,AUTH0_CLIENT_ID:settings.AUTH0_CLIENT_ID,
+    DIGITALTWINS_ACCESS:settings.DIGITALTWINS_ACCESS,DIGITALTWINS_STOP_AT:settings.DIGITALTWINS_STOP_AT};
+  // AUTH0_CLIENT_SECRET, AUTH0_SESSION_SECRET and LAMP_PUBLISH_KEY are injected
+  // separately as Worker secrets. They never enter config, assets or source.
+}
 await writeFile(join(stage,'wrangler.json'),JSON.stringify(config,null,2)+'\n',{mode:0o600});
 const names=['room3d.html','room3d.css','room3d.bundle.js','room3d.bundle.js.LEGAL.txt',...musicModules,'LICENSE','ATTRIBUTION.md','THIRD_PARTY_NOTICES.txt','source.tar.gz'];
 const hashes={};for(const name of names)hashes[name]=createHash('sha256').update(await readFile(join(assets,name))).digest('hex');
 hashes['worker.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/worker.mjs'))).digest('hex');
 hashes['lamp-live.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/lamp-live.mjs'))).digest('hex');
+if(digitaltwins)for(const name of ['digitaltwins-worker.mjs','digitaltwins-auth.mjs'])hashes[name]=createHash('sha256').update(await readFile(join(root,'cloudflare',name))).digest('hex');
 await writeFile(join(stage,'manifest.json'),JSON.stringify({files:hashes,privatePhotosIncluded:false,source:root},null,2)+'\n',{mode:0o600});
 console.log(JSON.stringify({config:join(stage,'wrangler.json'),manifest:join(stage,'manifest.json'),assetCount:names.length}));
