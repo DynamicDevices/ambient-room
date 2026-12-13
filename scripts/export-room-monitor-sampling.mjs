@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import {readFile,mkdtemp,writeFile,open} from 'node:fs/promises';
 import {constants} from 'node:fs';
-import {join} from 'node:path';
+import {join,isAbsolute} from 'node:path';
 import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
 import {drawRoomPlayer,validatedPlayerSnapshot} from '../public/room-player-display.js';
@@ -12,9 +12,18 @@ import {createCanvas} from '@napi-rs/canvas';
 import {ROOM_MAX_SNAPSHOT_BYTES} from '../public/room-contract.js';
 import {monitorFixture} from './room-monitor-fixtures.mjs';
 import {withOfflineRoomCapture} from './offline-room-capture.mjs';
+import {frozenSamplingSource,samplingBundleBytes} from './monitor-sampling-source.mjs';
+import {monitorProjectionPartition} from './monitor-projection-partition.mjs';
 const args=process.argv.slice(2),preparedMode=args.at(-1)==='--prepared-artwork'?'gpu':args.at(-1)==='--canonical-artwork'?'canonical':null;
 if(preparedMode!==null)args.pop();
-assert.ok(args.length>=2&&args.length<=4,'Usage: export-room-monitor-sampling.mjs PRIVATE_SNAPSHOT_JSON PRIVATE_OUTPUT_PARENT [SECOND_PRIVATE_SNAPSHOT_JSON [baseline|lit|race]] [--prepared-artwork|--canonical-artwork]');
+let frozenBundle=null;
+if(args.includes('--scene-bundle')){
+  const index=args.indexOf('--scene-bundle');
+  assert.ok(index>=2&&index+2===args.length,'Place --scene-bundle ABSOLUTE_PATH after positional arguments and before artwork mode');
+  frozenBundle=args[index+1];assert.ok(isAbsolute(frozenBundle),'Frozen scene bundle must be an absolute path');
+  args.splice(index,2);
+}
+assert.ok(args.length>=2&&args.length<=4,'Usage: export-room-monitor-sampling.mjs PRIVATE_SNAPSHOT_JSON PRIVATE_OUTPUT_PARENT [SECOND_PRIVATE_SNAPSHOT_JSON [baseline|lit|race]] [--scene-bundle ABSOLUTE_PATH] [--prepared-artwork|--canonical-artwork]');
 const {profile,seconds,values}=monitorFixture(args[3]??'baseline');
 const input=await open(args[0],constants.O_RDONLY|constants.O_NOFOLLOW);
 let playback;
@@ -36,9 +45,14 @@ if(args[2]){
 }
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const frozenUrl=new URL('../public/room3d.bundle.js',import.meta.url),frozen=sha(await readFile(frozenUrl));
-const built=await build({entryPoints:[new URL('../public/room3d.js',import.meta.url).pathname],bundle:true,format:'esm',write:false,
-  legalComments:'linked',outfile:'room3d.bundle.js',logLevel:'silent'});
-const candidate=Buffer.from(built.outputFiles.find(file=>file.path.endsWith('/room3d.bundle.js')).contents);
+let built;
+if(frozenBundle===null){
+  built=await build({entryPoints:[new URL('../public/room3d.js',import.meta.url).pathname],bundle:true,format:'esm',write:false,
+    legalComments:'linked',outfile:'room3d.bundle.js',logLevel:'silent'});
+}else{
+  built={outputFiles:await frozenSamplingSource(frozenBundle)};
+}
+const candidate=samplingBundleBytes(built.outputFiles);
 assert.equal(sha(await readFile(frozenUrl)),frozen);
 const directory=await mkdtemp(join(args[1],'monitor-sampling-'));
 const playerSource=preparedMode===null?null:await readFile(new URL('../public/room-player-display.js',import.meta.url));
@@ -49,7 +63,9 @@ const result=await withOfflineRoomCapture(async({capture,capturePreparedMonitor,
   const before=sha(await capture(values,seconds)),records=[];
   const transfer=Buffer.from(JSON.stringify(await captureMonitorTransfer()));
   await writeFile(join(directory,'transfer.json'),transfer,{flag:'wx',mode:0o600});
-  const weights=await captureMonitorWeights(values,seconds);
+  const rawWeights=await captureMonitorWeights(values,seconds);
+  const {bytes:weights,method:projectionMethod}=monitorProjectionPartition(rawWeights);
+  await writeFile(join(directory,'projection-original.weights32'),rawWeights,{flag:'wx',mode:0o600});
   await writeFile(join(directory,'projection.weights32'),weights,{flag:'wx',mode:0o600});
   for(const kind of ['black','white','uv','lod','player',...(heldPlayback?['player-held']:[])]){
     let bytes,texturePng,rgba=null;
@@ -86,7 +102,8 @@ const result=await withOfflineRoomCapture(async({capture,capturePreparedMonitor,
     profile,seconds,values,playback,held_playback:heldPlayback,records,
     artwork_origin:preparedMode===null?'browser-canvas-export':'original-source-prepared-bytes',mip_mode:preparedMode??'gpu',
     ...(preparedMode===null?{}:{player_source_sha256:sha(playerSource),normal_browser_artwork_qualified:false}),
-    projection:{file:'projection.weights32',sha256:sha(weights),x:468,y:530,width:74,height:48,face:1},
+    projection:{file:'projection.weights32',sha256:sha(weights),x:468,y:530,width:74,height:48,face:1,
+      derivation:{method:projectionMethod,original_file:'projection-original.weights32',original_sha256:sha(rawWeights)}},
     transfer:{file:'transfer.json',sha256:sha(transfer)},materials_restored:true,native_sampler_qualified:false,
     encoder_started:false,live_acceptance:false,credit:'h/t Hans Scharler — CheerLights Live / Dial-Up Dusk'};
   await writeFile(join(directory,'sampling.json'),JSON.stringify(manifest),{flag:'wx',mode:0o600});

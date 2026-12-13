@@ -54,3 +54,29 @@ test('only an opaque colour background selects complete-room coverage on every o
     }
   }finally{panorama.dispose();THREE.CubeCamera.prototype.update=update;}
 });
+
+for(const fail of [false,true])test(`projection probe preserves weight alpha and restores room coverage (failure=${fail})`,()=>{
+  const scene=new THREE.Scene();scene.background=new THREE.Color('#303641');
+  const draws=[];let currentTarget=null,probe=false,linearShader;
+  const renderer={toneMappingExposure:1.05,setPixelRatio(){},setSize(){},
+    getRenderTarget(){return currentTarget;},setRenderTarget(value){currentTarget=value;},
+    render(screen){
+      const shader=screen.children[0].material;
+      if(shader.uniforms.opaqueBackground){
+        linearShader=shader;draws.push(shader.uniforms.opaqueBackground.value);
+        if(probe&&fail)throw new Error('injected projection failure');
+      }
+    },readRenderTargetPixels(target,x,y,w,h,pixels){pixels.fill(0);}};
+  const update=THREE.CubeCamera.prototype.update;THREE.CubeCamera.prototype.update=()=>{};
+  const panorama=makePanorama(renderer,scene,{width:16,height:8,faceSize:8});
+  try{
+    panorama.render({readLinearPixels:true});assert.equal(draws.at(-1),true);
+    const target=currentTarget;probe=true;
+    if(fail)assert.throws(()=>panorama.readCubeWeights(1,{x:0,y:0,width:2,height:2}),/injected/);
+    else panorama.readCubeWeights(1,{x:0,y:0,width:2,height:2});
+    assert.equal(draws.at(-1),false);
+    assert.equal(linearShader.uniforms.opaqueBackground.value,true);
+    assert.equal(currentTarget,target);
+    probe=false;panorama.render({readLinearPixels:true});assert.equal(draws.at(-1),true);
+  }finally{panorama.dispose();THREE.CubeCamera.prototype.update=update;}
+});

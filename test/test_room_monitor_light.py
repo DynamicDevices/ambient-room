@@ -2,6 +2,7 @@
 # Assisted-by: Briar. h/t Hans Scharler — CheerLights Live / Dial-Up Dusk.
 """Synthetic package/ownership tests, not actual room or live acceptance."""
 import copy
+import importlib.util
 from dataclasses import replace
 import json
 import os
@@ -78,6 +79,56 @@ class MonitorLightAdmissionTests(unittest.TestCase):
         for row in result['records']:
             if row['channel'] in changes:row['value']=changes[row['channel']]
         return result
+
+    def make_cycle(self):
+        # Synthetic proof packets exercise admission, never numerical validity.
+        target=Path(__file__).parents[1]/'scripts/finalize-room-monitor-cycle.py'
+        spec=importlib.util.spec_from_file_location('light_cycle_fixture',target)
+        cycle=importlib.util.module_from_spec(spec);spec.loader.exec_module(cycle)
+        reports=self.root/'phase-reports';reports.mkdir()
+        for index in range(320):
+            report=dict(schema=1,kind='ambient-room-monitor-light-phase-comparison',phase_index=index,
+                baseline_manifest_sha256=self.digest,capture_sha256=_sha(f'original capture {index}'.encode()),
+                scene_sha256=self.scene,new_phase_references_passed=True,new_phase_max_display_error=0,
+                identical_sampling_geometry={name:True for name in cycle.GEOMETRY},
+                coefficient_layout_equal=True,changed_coefficient_planes=[],
+                phase0_predictions=[dict(id=name,max_display_error=0,channels_over_1=0) for name,_,_ in MONITOR_HELD_OUT],
+                phase0_prediction_passed=True,runtime_phase_guard_unchanged=True,
+                continuous_cycle_qualified=False,live_acceptance=False)
+            (reports/f'phase-{index}.json').write_text(json.dumps(report))
+        result=cycle.build_cycle(self.path,self.digest,reports,self.root)
+        return Path(result['directory'])/'cycle.json',result['manifest_sha256']
+
+    def test_incomplete_or_unpinned_cycle_refuses_before_native_start(self):
+        with patch('room_monitor_light.NativeReferenceBands') as native:
+            for changes in ({'cycle_path':self.root/'missing.json'},
+                    {'expected_cycle_sha256':'a'*64},
+                    {'cycle_path':self.root/'missing.json','expected_cycle_sha256':'a'*64}):
+                with self.assertRaises((ValueError,OSError)):self.load(**changes)
+            native.assert_not_called()
+
+    @unittest.skipUnless(BINARY,'set AMBIENT_NATIVE_COMPOSITOR for real native lifecycle')
+    def test_complete_cycle_admits_all_phases_but_preserves_context_and_freshness(self):
+        path,digest=self.make_cycle()
+        with self.load(cycle_path=path,expected_cycle_sha256=digest) as region:
+            prepared=region.prepare(self.snapshot,NOW,0)
+            for index in range(320):
+                self.assertIs(region.prepare(self.snapshot,NOW,index/20),prepared)
+            texture=np.zeros((360,640,3),np.uint8)
+            for elapsed in (0,.05,4,15.95,16,32.5):
+                self.assertEqual(region.render(texture,self.snapshot,NOW,elapsed,prepared=prepared).shape,(48,74,3))
+            for state,now,elapsed in ((self.snapshot,NOW+MAX_AGE+1,1),
+                    (self.state(**{'panda.presence':'present'}),NOW,1),
+                    (self.state(**{'lights.small':'unknown'}),NOW,1),
+                    (self.snapshot,NOW,float('nan')),(self.snapshot,NOW,-1)):
+                with self.assertRaises(ValueError):region.render(texture,state,now,elapsed,prepared=prepared)
+
+    def test_changed_cycle_phase_refuses_before_native_children_start(self):
+        path,digest=self.make_cycle()
+        (path.parent/'phase-319.json').write_bytes(b'changed')
+        with patch('room_monitor_light.NativeReferenceBands') as native:
+            with self.assertRaises(ValueError):self.load(cycle_path=path,expected_cycle_sha256=digest)
+            native.assert_not_called()
 
     def test_source_geometry_backend_manifest_and_fixture_are_exact(self):
         with patch('room_monitor_light.NativeReferenceBands') as native:

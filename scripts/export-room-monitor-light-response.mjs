@@ -10,6 +10,7 @@ import {withOfflineRoomCapture} from './offline-room-capture.mjs';
 import {lightInteractionCases,FIXTURE_LIGHTS} from './room-light-fixtures.mjs';
 import {ROOM_LOOP_SECONDS,ROOM_LOOP_FPS} from '../public/room-animation.js';
 import {captureStopControl} from './capture-stop.mjs';
+import {monitorProjectionPartition} from './monitor-projection-partition.mjs';
 
 const args=process.argv.slice(2);
 let phaseIndex=0;
@@ -142,7 +143,18 @@ try{
       if(rows.length===0){
         uv=await take('uv.rgba16',1024*1024*4*2,async()=>(await captureMonitorCube(values,seconds,'uv',null)).bytes,true);
         lod=await take('lod.rgba16',1024*1024*4*2,async()=>(await captureMonitorCube(values,seconds,'lod',null)).bytes,true);
-        projection=await take('projection.weights32',48*74*4*4,()=>captureMonitorWeights(values,seconds),true);
+        projection=await take('projection.weights32',48*74*4*4,async()=>{
+          const rawRecord=await take('projection-original.weights32',48*74*4*4,
+            ()=>captureMonitorWeights(values,seconds),true);
+          const raw=await bound(join(root,rawRecord.file),rawRecord.bytes);
+          const {bytes,method}=monitorProjectionPartition(raw);
+          // Sidecar keeps the source-bound derivation without changing the
+          // strict coefficient-capture schema or any numerical acceptance gate.
+          await take('projection-origin.json',2048,async()=>Buffer.from(JSON.stringify({
+            method,original:rawRecord,corrected_sha256:sha(bytes),scene_sha256:sceneSha256,
+            capture_sha256:captureSha256,seconds})),true,false);
+          return bytes;
+        },true);
         transfer=await take('transfer.json',16384,async()=>Buffer.from(JSON.stringify(await captureMonitorTransfer())),true,false);
       }
       const captured={id,mask,color,basis,black,white};
