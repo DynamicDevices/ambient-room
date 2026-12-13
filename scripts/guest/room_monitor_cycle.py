@@ -68,7 +68,7 @@ class MonitorCycleEvidence:
     def phase_index(self, elapsed):
         if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0:
             raise ValueError('finite nonnegative room time required')
-        return int((elapsed % 16) * 20)
+        return math.floor((elapsed % 16) * 20 + 1e-8) % 320
 
 
 def load_monitor_cycle(path, *, expected_sha256, baseline_sha256, expected_scene,

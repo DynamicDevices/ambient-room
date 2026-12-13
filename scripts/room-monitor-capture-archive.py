@@ -59,8 +59,19 @@ def header_at(root):
     return raw,header
 
 
-def assets(root,header):
+def capture_descriptors(root,header):
     result=descriptors(header)
+    if 'projection_origin' in header:
+        record=header['projection_origin']
+        if record['bytes']>2048:raise ValueError('bounded projection origin required')
+        origin=_json(verified(root,record))
+        _fields(origin,'method original corrected_sha256 scene_sha256 capture_sha256 seconds')
+        result=descriptors([header,origin['original']])
+    return result
+
+
+def assets(root,header):
+    result=capture_descriptors(root,header)
     for name,digest in zip(EXTRA,(header['scene_sha256'],header['player_source_sha256'])):
         raw=_read(Path(root)/name,MAX_RAW)
         if _sha(raw)!=digest:raise ValueError('actual capture source changed')
@@ -125,6 +136,11 @@ def archive(root,baseline,parent):
     if _read(root/'capture.json',MAX_HEADER)!=header_raw or _read(baseline/'capture.json',MAX_HEADER)!=base_raw:
         raise ValueError('capture header changed during archive')
     save(destination/'capture.json',header_raw)
+    # Recovery needs the authenticated sidecar to discover its nested asset
+    # before decoding the archive layout. Keep this small descriptor verbatim.
+    if 'projection_origin' in header:
+        record=header['projection_origin']
+        save(destination/record['file'],verified(root,record))
     manifest=dict(schema=1,kind='ambient-room-monitor-lossless-capture-archive',synthetic_fixture=True,
         baseline_capture_sha256=_sha(base_raw),capture_sha256=_sha(header_raw),codec='zstd-patch-from',files=rows,
         numerical_qualification=False,credit='h/t Hans Scharler — CheerLights Live / Dial-Up Dusk')
@@ -146,7 +162,7 @@ def restore(root,baseline,parent):
         raise ValueError('archive/baseline header changed')
     if header['scene_sha256']!=base['scene_sha256'] or header['graphics']!=base['graphics']:
         raise ValueError('matching source and graphics baseline required')
-    seeds=assets(baseline,base);expected=descriptors(header)
+    seeds=assets(baseline,base);expected=capture_descriptors(root,header)
     expected.update({name:dict(file=name,sha256=header[key]) for name,key in zip(EXTRA,('scene_sha256','player_source_sha256'))})
     rows=manifest['files']
     if type(rows) is not list or len(rows)!=len(expected):raise ValueError('complete archive layout required')

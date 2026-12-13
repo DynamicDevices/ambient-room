@@ -54,6 +54,11 @@ class MonitorCycleAdmissionTests(unittest.TestCase):
             self.assertEqual(proof.phase_index(index / 20), index)
         self.assertEqual(proof.phase_index(16), 0)
         self.assertEqual(proof.phase_index(32.5), 10)
+        for cycle in range(1, 5):
+            for index in range(320):
+                self.assertEqual(proof.phase_index(cycle * 16 + index / 20), index)
+        for elapsed, index in ((16.15, 3), (16.4, 8), (16.149, 2), (16.151, 3)):
+            self.assertEqual(proof.phase_index(elapsed), index)
         for value in (True, -1, float('nan'), float('inf'), '0'):
             with self.assertRaises(ValueError):
                 proof.phase_index(value)

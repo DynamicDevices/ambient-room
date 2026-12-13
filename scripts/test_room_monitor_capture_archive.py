@@ -44,6 +44,48 @@ class CaptureArchiveTests(unittest.TestCase):
         for root,before in self.originals.items():
             self.assertEqual({p.name:p.read_bytes() for p in root.iterdir()},before)
 
+    def projection_fixture(self):
+        import numpy as np
+        for root in (self.base,self.target):
+            header=json.loads((root/'capture.json').read_bytes())
+            weights=np.full((48,74,4),.25,dtype='<f4');weights[:,:,3]=1
+            original=weights.tobytes();weights[:,:,3]=.25;corrected=weights.tobytes()
+            def asset(name,raw):
+                (root/name).write_bytes(raw)
+                return dict(file=name,bytes=len(raw),sha256=archive._sha(raw))
+            record=asset('projection-original.weights32',original)
+            header['projection']=asset('projection.weights32',corrected)
+            header.update(capture_sha256='a'*64,seconds=0)
+            origin=dict(method='bilinear-partition-of-unity-fourth-weight',original=record,
+                corrected_sha256=archive._sha(corrected),scene_sha256=header['scene_sha256'],
+                capture_sha256=header['capture_sha256'],seconds=0)
+            header['projection_origin']=asset('projection-origin.json',json.dumps(origin).encode())
+            (root/'capture.json').write_text(json.dumps(header))
+            self.originals[root]={p.name:p.read_bytes() for p in root.iterdir()}
+
+    def test_projection_roundtrip_passes_real_derivation_checker(self):
+        self.projection_fixture();self.pack()
+        restored=Path(archive.restore(self.bundle,self.base,self.parent)['directory'])
+        spec=importlib.util.spec_from_file_location('response_checker',Path(__file__).with_name('check-room-monitor-light-response.py'))
+        checker=importlib.util.module_from_spec(spec);spec.loader.exec_module(checker)
+        self.assertEqual(checker.projection_derivation(restored,json.loads((restored/'capture.json').read_bytes())),
+            (self.target/'projection.weights32').read_bytes())
+        self.assertEqual({p.name:p.read_bytes() for p in restored.iterdir()},self.originals[self.target])
+        for root,before in self.originals.items():
+            self.assertEqual({p.name:p.read_bytes() for p in root.iterdir()},before)
+
+    def test_projection_sidecar_and_nested_asset_are_required(self):
+        self.projection_fixture();self.pack()
+        path=self.bundle/'projection-origin.json';raw=path.read_bytes()
+        path.write_bytes(b'!'+raw[1:])
+        with self.assertRaisesRegex(ValueError,'asset changed'):
+            archive.restore(self.bundle,self.base,self.parent)
+        path.write_bytes(raw)
+        self.alter(lambda m:m['files'].__setitem__(slice(None),
+            [row for row in m['files'] if row['target']['file']!='projection-original.weights32']))
+        with self.assertRaisesRegex(ValueError,'complete archive layout'):
+            archive.restore(self.bundle,self.base,self.parent)
+
     def test_changed_baseline_header_refused(self):
         self.pack();(self.base/'capture.json').write_bytes((self.base/'capture.json').read_bytes()+b' ')
         with self.assertRaisesRegex(ValueError,'header changed'):archive.restore(self.bundle,self.base,self.parent)
