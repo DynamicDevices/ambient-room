@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Alex J Lennon. Assisted-by: Briar.
 import {ServerClient, CookieTransactionStore, StatelessStateStore} from '@auth0/auth0-server-js';
 
@@ -60,7 +60,7 @@ export function returnPath(value) {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\x00-\x20]/.test(value)) return fallback;
   const url = new URL(value, ORIGIN);
   if (url.origin !== ORIGIN || url.pathname.startsWith('//') || url.pathname.includes('\\')
-    || (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account')) return fallback;
+    || url.pathname === '/auth' || (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account')) return fallback;
   return url.pathname + url.search;
 }
 
@@ -71,6 +71,12 @@ export function accessPolicy(raw) {
     if (!/^[a-z][a-z0-9-]*$/.test(resource) || !rule || !['private', 'registered'].includes(rule.visibility)
       || !Array.isArray(rule.subjects) || rule.subjects.some(s => typeof s !== 'string' || !/^[^\s|]+\|[^\s]+$/.test(s))
       || new Set(rule.subjects).size !== rule.subjects.length) throw new Error('Invalid policy');
+  }
+  for (const resource of ['alsoldroom', 'alsnewroom']) {
+    const rule = Object.hasOwn(policy, resource) && policy[resource];
+    if (rule && (rule.visibility !== 'private' || rule.subjects.length !== 7)) {
+      throw new Error('Existing rooms require seven private viewers');
+    }
   }
   return policy;
 }

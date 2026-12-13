@@ -8,17 +8,15 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {build} from 'esbuild';
 import {accessSettings} from '../cloudflare/worker.mjs';
-import {createClient,accessPolicy} from '../cloudflare/digitaltwins-auth.mjs';
+import {digitaltwinsSettings} from './digitaltwins-settings.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const flags=process.argv.slice(3);
 if(!process.argv[2]||flags.some(flag=>!['--room','--digitaltwins'].includes(flag))||new Set(flags).size!==flags.length)throw new Error('Provide private settings JSON path and optional --room / --digitaltwins');
 const roomLive=flags.includes('--room'),digitaltwins=flags.includes('--digitaltwins');
 const settings=JSON.parse(await readFile(process.argv[2],'utf8'));
-if(digitaltwins){
-  createClient(settings);accessPolicy(settings.DIGITALTWINS_ACCESS);
-  if(!Number.isFinite(Date.parse(settings.DIGITALTWINS_STOP_AT)))throw new Error('Explicit approved stop time required');
-}else accessSettings(settings);
+const twinsConfig=digitaltwins?digitaltwinsSettings(settings):null;
+if(!digitaltwins)accessSettings(settings);
 await mkdir(join(root,'artifacts'),{recursive:true});
 const stage=await mkdtemp(join(root,'artifacts/cloudflare-preview-'));
 const assets=join(stage,'assets');await mkdir(assets,{mode:0o700});
@@ -31,7 +29,7 @@ let html=(await readFile(join(root,'public/room3d.html'),'utf8'))
   .replace('LOCAL ONLY · NO BROADCAST','PRIVATE PREVIEW · NO HOME CONTROL')
   .replace('href="/">← 2D stream','href="/explore/">Room preview')
   .replace('Third-party notices</a>','Third-party notices</a> · <a href="/source.tar.gz">Source (GPLv3+)</a>');
-if(digitaltwins)html=html.replace('Third-party notices</a>','Third-party notices</a> · <a href="/auth/account">Account / sign out</a>');
+if(digitaltwins)html=html.replace('Third-party notices</a>','Third-party notices</a> · <a href="/auth/account">Account</a>');
 await writeFile(join(assets,'room3d.html'),html,{mode:0o600});
 const musicModules=['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js',
   'room-everyday-pcm-worker.js','room-everyday-pcm.js','after-the-workbench.wav'];
@@ -53,7 +51,7 @@ if(digitaltwins){
 // Exact corresponding source, not a repository archive: no photos, artifacts,
 // private deployment settings, credentials or email allowlist can enter it.
 const source=join(stage,'source');await mkdir(source,{mode:0o700});
-const sourceNames=['LICENSE','ATTRIBUTION.md','AGENTS.md','package.json','package-lock.json','cheerlights.mjs','cloudflare/worker.mjs','cloudflare/lamp-live.mjs','scripts/build-cloudflare-preview.mjs','public/room3d.html','public/room3d.css','public/THIRD_PARTY_NOTICES.txt','public/after-the-workbench.wav',
+const sourceNames=['LICENSE','ATTRIBUTION.md','AGENTS.md','package.json','package-lock.json','cheerlights.mjs','cloudflare/worker.mjs','cloudflare/lamp-live.mjs','scripts/build-cloudflare-preview.mjs','scripts/digitaltwins-settings.mjs','public/room3d.html','public/room3d.css','public/THIRD_PARTY_NOTICES.txt','public/after-the-workbench.wav',
   ...(await readdir(join(root,'public'))).filter(name=>/^room[\w-]*\.js$/.test(name)&&!name.endsWith('.bundle.js')).map(name=>'public/'+name)];
 sourceNames.push('cloudflare/digitaltwins-worker.mjs','cloudflare/digitaltwins-auth.mjs');
 if(digitaltwins)sourceNames.push('docs/DIGITALTWINS-MIGRATION.md');
@@ -72,10 +70,7 @@ const config={name:'ambient-room-preview',account_id:'51e90cf10e3adee37feb278efd
   vars:{ACCESS_ISSUER:settings.ACCESS_ISSUER,ACCESS_AUD:settings.ACCESS_AUD,ACCESS_EMAILS:settings.ACCESS_EMAILS},
   observability:{enabled:false}};
 if(digitaltwins){
-  config.name='digitaltwins-ambient';config.main=join(root,'cloudflare/digitaltwins-worker.mjs');
-  config.routes=[{pattern:'digitaltwins.briar.codes',custom_domain:true}];
-  config.vars={AUTH0_DOMAIN:settings.AUTH0_DOMAIN,AUTH0_CLIENT_ID:settings.AUTH0_CLIENT_ID,
-    DIGITALTWINS_ACCESS:settings.DIGITALTWINS_ACCESS,DIGITALTWINS_STOP_AT:settings.DIGITALTWINS_STOP_AT};
+  Object.assign(config,twinsConfig);
   // AUTH0_CLIENT_SECRET, AUTH0_SESSION_SECRET and LAMP_PUBLISH_KEY are injected
   // separately as Worker secrets. They never enter config, assets or source.
 }

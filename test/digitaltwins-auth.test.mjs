@@ -49,7 +49,7 @@ test('registered visibility requires verified login and current policy governs e
 });
 
 test('return locations cannot leave this origin or loop into authentication',()=>{
-  for(const p of ['https://example.com','//example.com','/\\example.com','/auth/logout','/auth/login?returnTo=/','/..//example.com','/%2e%2e//example.com']) assert.equal(returnPath(p),'/auth/account');
+  for(const p of ['/auth','https://example.com','//example.com','/\\example.com','/auth/logout','/auth/login?returnTo=/','/..//example.com','/%2e%2e//example.com']) assert.equal(returnPath(p),'/auth/account');
   assert.equal(returnPath('/polycam/alsoldroom/?view=1'),'/polycam/alsoldroom/?view=1');
 });
 
@@ -75,4 +75,14 @@ test('policy accepts JSON objects from settings and JSON strings from Worker bin
  const policy=JSON.parse(env.DIGITALTWINS_ACCESS);
  assert.deepEqual(accessPolicy(policy),accessPolicy(JSON.stringify(policy)));
  for(const value of [false,3,[],{room:{visibility:'private',subjects:['invalid']}}]) assert.throws(()=>accessPolicy(value));
+});
+
+test('existing scans reject broader visibility and invalid viewer counts',()=>{
+  for (const resource of ['alsoldroom','alsnewroom']) {
+    for (const count of [0,6,8]) assert.throws(()=>accessPolicy({[resource]:{visibility:'private',subjects:Array.from({length:count},(_,i)=>'auth0|fixture-'+i)}}));
+    const subjects=Array.from({length:7},(_,i)=>'auth0|fixture-'+i);
+    assert.throws(()=>accessPolicy({[resource]:{visibility:'registered',subjects}}));
+    assert.throws(()=>accessPolicy({[resource]:{visibility:'private',subjects:[...subjects.slice(0,6),subjects[0]]}}));
+    assert.equal(accessPolicy({[resource]:{visibility:'private',subjects}})[resource].subjects.length,7);
+  }
 });

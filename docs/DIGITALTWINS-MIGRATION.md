@@ -107,3 +107,9 @@ Cloudflare runtime behavior and production cutover remain unverified.
 
 h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk:
 https://cheerlights.com/live/. Assisted-by: Briar.
+
+### Authentication route ownership
+
+The polycam Worker is the production owner of /auth/* through the explicit more-specific route. The ambient handler implements the same protocol only for isolated tests and candidate previews; it is not an additional production auth owner. The cutover check must verify actual route precedence and identical Auth0 client, host-only cookie names, session key and callback URL across the two Workers. Do not cut over if those settings differ. The shared auth implementation differs only in its repository-specific licence header.
+
+The builder validates non-secret settings only. Omit runtime secrets from the settings file and install them separately as Worker secrets. DIGITALTWINS_ACCESS must be explicitly present and nonempty. The existing scan rules must remain private with exactly seven unique approved subjects; absent rules continue to deny access.
