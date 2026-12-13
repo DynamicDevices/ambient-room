@@ -117,6 +117,18 @@ class NativeLightingPlayerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'current lighting was not ready'):
             runtime.prime(self.fixture.snapshot, fixtures.NOW, 0., timeout=0.)
 
+    def test_prefetched_timer_key_is_current_without_a_writer_wait(self):
+        # Component handoff only: the separate AudioClockFrameSource owns
+        # sample/room-time alignment; this frozen fixture admits phase zero.
+        runtime=self.runtime().start()
+        runtime.prime_with_playback(self.fixture.snapshot,fixtures.NOW,0.,PLAYBACK,timeout=2)
+        cached=runtime.player._artwork_preparer._prefetched
+        self.assertIsNotNone(cached)
+        with patch.object(runtime.player._artwork_preparer,'wait_current',side_effect=AssertionError('writer waited')):
+            runtime.render_with_playback(self.fixture.snapshot,fixtures.NOW,0.,{**PLAYBACK,'elapsedSeconds':1})
+        self.assertEqual(runtime.presentation_state,'room')
+        self.assertIs(runtime.player._artwork_preparer.selection().texture,cached.texture)
+
     def test_valid_monitor_lighting_change_keeps_moving_room_without_holding(self):
         playback={**PLAYBACK,'samplePosition':0,'sampleRate':48000}
         runtime = self.runtime().start()
@@ -234,7 +246,8 @@ class NativeLightingPlayerTests(unittest.TestCase):
         try:
             with self.assertRaises(ValueError):
                 runtime.render_with_playback(self.fixture.snapshot, fixtures.NOW, 0.,
-                                             {**PLAYBACK, 'elapsedSeconds': 1})
+                                             {**PLAYBACK, 'elapsedSeconds': 1,
+                                              'transitionTitle':'A different actual transition'})
             self.assertTrue(entered.wait(2))
             with self.assertRaisesRegex(RuntimeError, 'pipes retained safely'): runtime.close()
             self.artwork.close.assert_not_called()

@@ -100,7 +100,7 @@ class LightingPlayerRoomRenderer:
         self.presentation_state = 'room'
         try:
             self._preparer = MonitorLightingPreparer(region, **({} if clock is None else {'clock': clock}))
-            self._artwork_preparer = ArtworkPreparer(artwork)
+            self._artwork_preparer = ArtworkPreparer(artwork,prefetch=True)
         except Exception:
             self._display.close()
             raise

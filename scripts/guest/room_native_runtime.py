@@ -231,6 +231,9 @@ class NativeRoomRenderer:
             self._lighting_player.prepare(snapshot, observed_now, elapsed, playback)
             for worker in (self._lighting_player._preparer, self._lighting_player._artwork_preparer):
                 worker.wait_current(max(0., deadline-time.monotonic()))
+            artwork = self._lighting_player._artwork_preparer
+            if artwork.selection() is not None:
+                artwork.wait_prefetched(max(0., deadline-time.monotonic()))
         image = self.render_with_playback(snapshot, observed_now, elapsed, playback)
         if self.presentation_state != 'room':
             raise ValueError('current monitor lighting was not ready before startup deadline')
