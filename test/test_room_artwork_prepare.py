@@ -12,6 +12,7 @@ from unittest.mock import patch
 import numpy as np
 sys.path.insert(0, str(Path(__file__).parents[1] / 'scripts/guest'))
 from room_artwork_prepare import ArtworkPreparer
+from room_player_artwork import PreparedPlayerArtwork
 
 
 PLAYBACK = dict(status='playing', playing=True, levels=None,
@@ -81,6 +82,27 @@ class ArtworkPreparationTests(unittest.TestCase):
         self.assertEqual(worker.selection().version,version)
         self.assertIs(worker.selection().texture,cached.texture)
         self.assertEqual(next_actual['samplePosition'],48000)
+
+    def test_exact_prefetched_text_can_change_only_its_neutral_colour_slot(self):
+        provider=object.__new__(PreparedPlayerArtwork)
+        provider.texture=lambda playback,**kwargs:texture(int(playback['elapsedSeconds'])+7)
+        worker=ArtworkPreparer(provider,prefetch=True).start();self.addCleanup(worker.close)
+        worker.request(PLAYBACK,cheerlights_color='#112233')
+        self.assertIsNotNone(worker.wait_current(2))
+        cached=worker.wait_prefetched(2);self.assertIsNotNone(cached)
+        current=worker.selection()
+        worker.request({**PLAYBACK,'elapsedSeconds':.5},cheerlights_color='#112233')
+        self.assertIs(worker.selection(),current)
+        self.assertIs(worker._prefetched,cached,'Same-key acknowledgements must not erase the next image')
+        actual={**PLAYBACK,'elapsedSeconds':1,'samplePosition':48000,'sampleRate':48000}
+        with patch.object(provider,'texture',side_effect=AssertionError('writer file IO')):
+            worker.request(actual,cheerlights_color='#ffffff')
+            selected=worker.selection();self.assertIsNotNone(selected)
+            image=selected.texture
+            np.testing.assert_array_equal(image[22:28,600:610],255)
+            restored=image.copy();restored[22:28,600:610]=cached.texture[22:28,600:610]
+            np.testing.assert_array_equal(restored,cached.texture)
+            self.assertFalse(image.flags.writeable)
 
     def test_prefetch_miss_keeps_current_but_actual_missing_key_fails(self):
         worker=self.worker(lambda playback,**kwargs:texture() if playback['elapsedSeconds']==0 else None,

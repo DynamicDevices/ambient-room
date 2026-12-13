@@ -146,15 +146,22 @@ class NativeLightingPlayerTests(unittest.TestCase):
         self.base_renderer.return_value = np.full_like(self.base_image, 19)
         with patch.object(self.region, 'prepare', side_effect=delayed):
             try:
-                image, state = frames.frame_with_playback(0., playback)
+                image,state=frames.frame_with_playback(0.,playback)
+                self.assertEqual(state,'room-updating')
+                np.testing.assert_array_equal(image[530:578,468:542],first[530:578,468:542])
+                # Light and timer change together: no stale clock text may be
+                # substituted while old valid lighting is retained.
+                image=runtime.render_with_playback(changed,fixtures.NOW,0.,{**PLAYBACK,'elapsedSeconds':1})
+                state=runtime.presentation_state
                 self.assertTrue(entered.wait(2))
                 self.assertEqual(state, 'room-updating')
                 self.assertEqual(int(image[100,100,0]),19,'The room must keep moving, not repeat the last frame')
-                np.testing.assert_array_equal(image[530:578,468:542],first[530:578,468:542])
+                self.assertEqual(runtime.player._retained[2],runtime.player._artwork_preparer.selection().key[0])
             finally:release.set()
         self.assertIsNotNone(runtime.player._preparer.wait_current(2))
         self.assertIsNotNone(runtime.player._artwork_preparer.wait_current(2))
-        _, state = frames.frame_with_playback(0., playback)
+        runtime.render_with_playback(changed,fixtures.NOW,0.,{**PLAYBACK,'elapsedSeconds':1})
+        state=runtime.presentation_state
         self.assertEqual(state,'room')
         retained=runtime.player._retained[1]
         self.assertEqual(next(row['value'] for row in retained['records'] if row['channel']=='lights.tall'),'on')

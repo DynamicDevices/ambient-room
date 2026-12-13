@@ -154,14 +154,21 @@ class LightingPlayerRoomRenderer:
             valid_until = self._clock() + (min(deadlines)-observed_now)/1000
         else:
             retained = self._retained
-            if retained is None or retained[2] != playback_key or self._clock() >= retained[3]:
+            if (retained is None or artwork is None and retained[2] != playback_key
+                    or retained is not None and self._clock() >= retained[3]):
                 if artwork is None:
                     raise ValueError('no prepared artwork for the produced audio')
                 raise ValueError('no still-valid monitor lighting for the produced audio')
-            region, previous_snapshot, _, valid_until = retained
+            region, previous_snapshot, _, valid_until, previous_lighting = retained
             # The old observations must ALSO remain supported and unexpired.
             # This does not change the region's current-generation render gate.
             self._region._weights(previous_snapshot, observed_now, elapsed)
+            if artwork is not None:
+                # New audio-clock text can use old STILL-VALID lighting. The
+                # region checks the old observations against its owned response;
+                # neither metadata nor a current-generation claim is substituted.
+                region = self._display.display(self._region.render(artwork.texture,
+                    previous_snapshot,observed_now,elapsed,prepared=previous_lighting))
         if region.shape != (48, 74, 3):
             raise ValueError('qualified spherical monitor dimensions required')
         image = self._full(snapshot, observed_now, elapsed)
@@ -176,9 +183,10 @@ class LightingPlayerRoomRenderer:
             raise ValueError('monitor preparation expired or superseded during composition')
         if current and (self._preparer.selection() is not prepared or self._artwork_preparer.selection() is not artwork):
             raise ValueError('monitor preparation expired or superseded during composition')
-        if current:
+        if artwork is not None:
             patch = np.frombuffer(region.tobytes(), np.uint8).reshape(48,74,3)
-            self._retained = (patch, copy.deepcopy(snapshot), playback_key, valid_until)
+            self._retained = (patch, copy.deepcopy(snapshot) if current else previous_snapshot,
+                playback_key, valid_until, prepared if current else previous_lighting)
         self.presentation_state = 'room' if current else 'room-updating'
         return output
 

@@ -12,7 +12,7 @@ import re
 import threading
 
 import numpy as np
-from room_player_artwork import player_artwork_key
+from room_player_artwork import PreparedPlayerArtwork, player_artwork_key
 
 
 @dataclass(frozen=True)
@@ -65,15 +65,25 @@ class ArtworkPreparer:
                 self._version+=1
                 self._condition.notify_all()
                 raise
+            cached=next((image for image in (self._prefetched,self._ready)
+                         if image is not None and image.key[0]==key[0]),None)
+            if (self.failure is None and cached is not None and cached.key!=key
+                    and type(self.artwork) is PreparedPlayerArtwork):
+                # The admitted provider changes ONLY this small colour slot.
+                # The title/timer key must match exactly; never reuse old text.
+                cached=PreparedArtwork(self._version,key,self.artwork.recolour(cached.texture,colour))
+            elif cached is not None and cached.key!=key:
+                cached=None
             if self._desired is None or self._desired[1]!=key:
                 self._version+=1
                 self.failure=None
             self._desired=(self._version,key,copied,colour)
-            if self._prefetched is not None and self._prefetched.key==key:
+            if cached is not None and cached.key==key:
                 # Only the actual produced-audio request can select this key.
-                self._ready=PreparedArtwork(self._version,key,self._prefetched.texture)
-                self._attempted=self._version
-                self._prefetched=None
+                if self._ready is None or self._ready.version!=self._version or self._ready.key!=key:
+                    self._ready=PreparedArtwork(self._version,key,cached.texture)
+                    self._attempted=self._version
+                    self._prefetched=None
             elif self._ready is None or self._ready.key!=key:
                 self._prefetched=None
             self._condition.notify_all()

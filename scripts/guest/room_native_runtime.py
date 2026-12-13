@@ -150,7 +150,7 @@ class NativeRoomRenderer:
                 # aggregate RSS/cgroup acceptance or a sum of disk asset sizes.
                 linear_bytes = arrays['planes'][0].size * 8
                 self.payload_peak_bytes += (sum(array.nbytes for array in arrays.values())
-                    + 6*linear_bytes + 8*640*360*4 + 3*1920*1080*3 + 48*74*3)
+                    + 7*linear_bytes + 8*640*360*4 + 3*1920*1080*3 + 48*74*3)
             if self.payload_peak_bytes > max_asset_bytes:
                 raise ValueError('combined motion/region payload exceeds runtime allowance')
         except BaseException:
