@@ -7,6 +7,7 @@ import {constants} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {withOfflineRoomCapture} from './offline-room-capture.mjs';
+import {monitorProjectionPartition} from './monitor-projection-partition.mjs';
 
 const args=process.argv.slice(2);
 assert.equal(args.length,2,'Usage: export-room-monitor-contexts.mjs QUALIFIED_PREPARED_SAMPLING_ROOT PRIVATE_OUTPUT_PARENT');
@@ -70,15 +71,18 @@ try{
         records.push(record);
       }
       const transfer=Buffer.from(JSON.stringify(await captureMonitorTransfer()));
-      const weights=await captureMonitorWeights(values,seconds);
+      const rawWeights=await captureMonitorWeights(values,seconds);
+      const {bytes:weights,method:projectionMethod}=monitorProjectionPartition(rawWeights);
       await writeFile(join(directory,'transfer.json'),transfer,{flag:'wx',mode:0o600});
+      await writeFile(join(directory,'projection-original.weights32'),rawWeights,{flag:'wx',mode:0o600});
       await writeFile(join(directory,'projection.weights32'),weights,{flag:'wx',mode:0o600});
       await writeFile(join(directory,'room-player-display.js'),playerSource,{flag:'wx',mode:0o600});
       await writeFile(join(directory,'room3d.bundle.js'),bundle,{flag:'wx',mode:0o600});
       assert.equal(sha(await capture(values,seconds)),before,'Probe material was not restored');
       const manifest={...original,scene_sha256:sceneSha256,capture_sha256:captureSha256,graphics,
         profile:`context-probe-${index}`,seconds,values,held_playback:null,records,
-        projection:{file:'projection.weights32',sha256:sha(weights),x:468,y:530,width:74,height:48,face:1},
+        projection:{file:'projection.weights32',sha256:sha(weights),x:468,y:530,width:74,height:48,face:1,
+          derivation:{method:projectionMethod,original_file:'projection-original.weights32',original_sha256:sha(rawWeights)}},
         transfer:{file:'transfer.json',sha256:sha(transfer)},materials_restored:true,
         native_sampler_qualified:false,encoder_started:false,live_acceptance:false};
       const raw=Buffer.from(JSON.stringify(manifest));

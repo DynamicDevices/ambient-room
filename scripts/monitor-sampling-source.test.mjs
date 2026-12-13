@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,readFile,symlink,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,symlink,rm,open,appendFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -30,6 +30,33 @@ test('missing linked notices refuse instead of silently dropping licence',()=>fi
 test('source symlink refused',()=>fixture(async dir=>{
   const path=join(dir,'source.js');await writeFile(path,'scene');await symlink(path,join(dir,'link.js'));
   await assert.rejects(frozenSamplingSource(join(dir,'link.js')),/ELOOP/);
+}));
+test('FIFO scene and linked notices refuse without waiting for a writer',()=>fixture(async dir=>{
+  const fifo=join(dir,'pipe');
+  assert.equal(spawnSync('mkfifo',[fifo]).status,0);
+  const scene=join(dir,'scene.js');await writeFile(scene,'room3d.bundle.js.LEGAL.txt');
+  assert.equal(spawnSync('mkfifo',[scene+'.LEGAL.txt']).status,0);
+  for(const path of [fifo,scene]){
+    const code=`import {frozenSamplingSource} from ${JSON.stringify(new URL('./monitor-sampling-source.mjs',import.meta.url).href)};await frozenSamplingSource(${JSON.stringify(path)});`;
+    const result=spawnSync(process.execPath,['--input-type=module','--eval',code],{encoding:'utf8',timeout:3000});
+    assert.equal(result.error,undefined,'FIFO must fail before subprocess timeout');
+    assert.notEqual(result.status,0);assert.match(result.stderr,/Bounded regular frozen/);
+  }
+}));
+test('file growth after stat is refused with a size-plus-one read, never readFile',t=>fixture(async dir=>{
+  const path=join(dir,'scene.js');await writeFile(path,'old');
+  const handle=await open(path,'r'),prototype=Object.getPrototypeOf(handle);await handle.close();
+  const originalStat=prototype.stat,originalRead=prototype.read;
+  let bound;
+  t.mock.method(prototype,'stat',async function(...args){
+    const result=await originalStat.apply(this,args);await appendFile(path,'growing contents');return result;
+  });
+  t.mock.method(prototype,'read',async function(buffer,...args){bound=buffer.length;return originalRead.call(this,buffer,...args);});
+  t.mock.method(prototype,'readFile',()=>assert.fail('Unbounded readFile must not be used'));
+  try{
+    await assert.rejects(frozenSamplingSource(path),/size changed/);
+    assert.equal(bound,4);
+  }finally{t.mock.restoreAll();}
 }));
 test('relative source refused',async()=>assert.rejects(frozenSamplingSource('relative.js'),/absolute path/));
 test('scene selection accepts build absolute paths and frozen bare filenames',()=>{

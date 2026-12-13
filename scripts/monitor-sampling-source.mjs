@@ -12,10 +12,12 @@ export function samplingBundleBytes(files){
 }
 
 async function regularBytes(path,limit){
-  const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+  const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{
     const stat=await file.stat();assert.ok(stat.isFile()&&stat.size<=limit,'Bounded regular frozen scene/notices required');
-    const bytes=await file.readFile();assert.equal(bytes.length,stat.size);return bytes;
+    const bytes=Buffer.alloc(stat.size+1),{bytesRead}=await file.read(bytes,0,bytes.length,0);
+    assert.equal(bytesRead,stat.size,'Frozen source size changed during bounded read');
+    return bytes.subarray(0,bytesRead);
   }finally{await file.close();}
 }
 
