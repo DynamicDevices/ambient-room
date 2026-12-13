@@ -72,22 +72,9 @@ def projection_derivation(root,manifest):
     if (type(origin['original']) is not dict or origin['original'].get('file')!='projection-original.weights32'
             or type(manifest['projection']) is not dict or manifest['projection'].get('file')!='projection.weights32'):
         raise ValueError('exact original and corrected projection files required')
-    original=file_bytes(root,origin['original'],48*74*4*4)
-    corrected=file_bytes(root,manifest['projection'],48*74*4*4)
+    from room_monitor_projection_proof import verify_projection_derivation
+    corrected=verify_projection_derivation(root,origin['original'],manifest['projection'],origin['method'])
     if origin['corrected_sha256']!=_sha(corrected):raise ValueError('corrected projection derivation changed')
-    weights=np.frombuffer(original,'<f4').reshape(48,74,4)
-    if not np.isfinite(weights).all() or np.any(weights<0) or np.any(weights>1):
-        raise ValueError('finite bounded original projection required')
-    derived=weights.copy()
-    opaque=bool(np.all(weights[:,:,3]==1))
-    method='bilinear-partition-of-unity-fourth-weight' if opaque else 'four-measured-channels'
-    if opaque:
-        total=(weights[:,:,0]+weights[:,:,1])+weights[:,:,2]
-        if np.any(total>1):raise ValueError('invalid original RGB partition')
-        derived[:,:,3]=np.float32(1)-total
-    if (origin['method']!=method or derived.tobytes()!=corrected
-            or np.any(abs(derived.sum(axis=2)-1)>4*np.finfo(np.float32).eps)):
-        raise ValueError('projection partition derivation does not match its original bytes')
     return corrected
 
 

@@ -20,6 +20,7 @@ from room_canonical_monitor import CanonicalMonitorTextureSampler
 from room_monitor_mips import monitor_mip_bytes
 from room_monitor_screen import MonitorScreenRenderer
 from room_player_renderer import PlayerRoomRenderer, monitor_context_digest
+from room_monitor_projection_proof import sampling_projection
 
 
 def linear(value):
@@ -86,6 +87,9 @@ def check_files(root, files, player_kind, artwork=None, *, native_executable=Non
             or manifest.get('complete') is not True or manifest.get('synthetic_fixture') is not True
             or (manifest.get('width'), manifest.get('height'), manifest.get('face')) != (1024, 1024, 1)):
         raise ValueError('exact complete cube diagnostic required')
+    # Validate provenance before cube/texture reads or any native child. The
+    # same derivation gate is used by the lighting-response checker.
+    projection_raw=sampling_projection(root,manifest['projection']) if 'projection' in manifest else None
     handle = owned_file(files, root / 'room3d.bundle.js')
     if hashlib.file_digest(handle, 'sha256').hexdigest() != manifest['scene_sha256']:
         raise ValueError('saved source digest mismatch')
@@ -142,14 +146,7 @@ def check_files(root, files, player_kind, artwork=None, *, native_executable=Non
     reference_projection_error = None
     backend_sha = hashlib.sha256(json.dumps(manifest['graphics'], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     if 'projection' in manifest:
-        plan = manifest['projection']
-        if (plan.get('file'), plan.get('x'), plan.get('y'), plan.get('width'), plan.get('height'), plan.get('face')) != ('projection.weights32', 468, 530, 74, 48, 1):
-            raise ValueError('exact measured projection region required')
-        handle = owned_file(files, root / 'projection.weights32', 74 * 48 * 4 * 4)
-        raw = handle.read()
-        if hashlib.sha256(raw).hexdigest() != plan['sha256']:
-            raise ValueError('measured projection digest mismatch')
-        weights = np.frombuffer(raw, dtype='<f4').reshape(48, 74, 4)
+        weights = np.frombuffer(projection_raw, dtype='<f4').reshape(48, 74, 4)
         projector = files.enter_context(MonitorProjector(weights, scene_sha256=manifest['scene_sha256'],
             backend_sha256=backend_sha, allow_fixture=True,
             backend='python' if native_executable is None else 'rust', native_executable=native_executable))

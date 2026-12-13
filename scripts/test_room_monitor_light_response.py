@@ -32,7 +32,7 @@ class MonitorLightResponseTests(unittest.TestCase):
             (prepared/'sampling.json').write_text(json.dumps(original))
             code=r'''
 import {mock} from 'node:test';
-const [prepared,parent,exporter,offline,...resume]=process.argv.slice(1);
+const [prepared,parent,exporter,offline,...resume]=process.argv.slice(2);
 const raw=Buffer.alloc(48*74*16);
 for(let offset=0;offset<raw.length;offset+=16){
   [.125,.25,.5,1].forEach((value,i)=>raw.writeFloatLE(value,offset+4*i));
@@ -47,10 +47,12 @@ let reads=0;mock.method(performance,'now',()=>reads++ ? 110001 : 0);
 process.argv=[process.execPath,exporter,prepared,parent,...resume];
 await import(exporter);
 ''' % checker._sha(b'scene')
-            command=['node','--experimental-test-module-mocks','--input-type=module','--eval',code,
+            driver=parent/'capture-driver.mjs';driver.write_text(code)
+            command=['node','--experimental-test-module-mocks',str(driver),
                 str(prepared),str(parent),Path(__file__).with_name('export-room-monitor-light-response.mjs').resolve().as_uri(),
                 Path(__file__).with_name('offline-room-capture.mjs').resolve().as_uri()]
-            completed=subprocess.run(command,capture_output=True,text=True,timeout=20,check=True)
+            completed=subprocess.run(command,capture_output=True,text=True,timeout=20)
+            self.assertEqual(completed.returncode,0,completed.stderr[-2048:])
             result=json.loads(completed.stdout.splitlines()[-1]);self.assertEqual(result['rows'],1)
             root=Path(result['root']);manifest=json.loads((root/'capture.partial.json').read_text())
             self.assertEqual(len(manifest['rows']),1)

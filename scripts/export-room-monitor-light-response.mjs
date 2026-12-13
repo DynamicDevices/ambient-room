@@ -3,6 +3,7 @@
 // Finite synthetic coefficient/held-out capture, never runtime admission.
 import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,lstat,realpath} from 'node:fs/promises';
+import {constants} from 'node:fs';
 import {join,dirname,basename,isAbsolute} from 'node:path';
 import {createHash} from 'node:crypto';
 import {withOfflineRoomCapture} from './offline-room-capture.mjs';
