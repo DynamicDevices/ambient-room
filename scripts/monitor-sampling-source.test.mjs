@@ -40,7 +40,7 @@ test('FIFO scene and linked notices refuse without waiting for a writer',()=>fix
     const code=`import {frozenSamplingSource} from ${JSON.stringify(new URL('./monitor-sampling-source.mjs',import.meta.url).href)};await frozenSamplingSource(${JSON.stringify(path)});`;
     const result=spawnSync(process.execPath,['--input-type=module','--eval',code],{encoding:'utf8',timeout:3000});
     assert.equal(result.error,undefined,'FIFO must fail before subprocess timeout');
-    assert.notEqual(result.status,0);assert.match(result.stderr,/Bounded regular frozen/);
+    assert.notEqual(result.status,0);assert.match(result.stderr,/Bounded regular/);
   }
 }));
 test('file growth after stat is refused with a size-plus-one read, never readFile',t=>fixture(async dir=>{

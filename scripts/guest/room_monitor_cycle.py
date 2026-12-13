@@ -17,7 +17,8 @@ GEOMETRY = ('u', 'v', 'lod', 'transfer', 'x', 'y', 'projection')
 def validate_phase_report(raw, index, context):
     report = _json(raw)
     _fields(report, 'schema kind phase_index baseline_manifest_sha256 capture_sha256 scene_sha256 '
-            'new_phase_references_passed new_phase_max_display_error identical_sampling_geometry '
+            'new_phase_references_passed new_phase_max_display_error '
+            'new_phase_cube_max_display_error new_phase_cube_channels_over_1 identical_sampling_geometry '
             'coefficient_layout_equal changed_coefficient_planes phase0_predictions phase0_prediction_passed '
             'runtime_phase_guard_unchanged continuous_cycle_qualified live_acceptance')
     if (type(index) is not int or not 0 <= index < 320
@@ -29,6 +30,10 @@ def validate_phase_report(raw, index, context):
             or report['new_phase_references_passed'] is not True
             or type(report['new_phase_max_display_error']) is not int
             or not 0 <= report['new_phase_max_display_error'] <= 1
+            or type(report['new_phase_cube_max_display_error']) is not int
+            or not 0 <= report['new_phase_cube_max_display_error'] <= 1
+            or type(report['new_phase_cube_channels_over_1']) is not int
+            or report['new_phase_cube_channels_over_1'] != 0
             or report['coefficient_layout_equal'] is not True
             or report['changed_coefficient_planes'] != []
             or report['phase0_prediction_passed'] is not True

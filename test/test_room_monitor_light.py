@@ -39,7 +39,7 @@ class MonitorLightAdmissionTests(unittest.TestCase):
         self.qualification=dict(kind='ambient-room-monitor-light-response-check',
             scene_sha256=self.scene,all_references_passed=True,
             held_out=[dict(id=name,mask=mask,color=color,max_display_error=0,
-                cube_max_display_error=0,channels_over_1=0,native_equals_python=True)
+                cube_max_display_error=0,cube_channels_over_1=0,channels_over_1=0,native_equals_python=True)
                 for name,mask,color in MONITOR_HELD_OUT])
         qualification=json.dumps(self.qualification).encode()
         self.save('qualification.json',qualification)
@@ -90,6 +90,7 @@ class MonitorLightAdmissionTests(unittest.TestCase):
             report=dict(schema=1,kind='ambient-room-monitor-light-phase-comparison',phase_index=index,
                 baseline_manifest_sha256=self.digest,capture_sha256=_sha(f'original capture {index}'.encode()),
                 scene_sha256=self.scene,new_phase_references_passed=True,new_phase_max_display_error=0,
+                new_phase_cube_max_display_error=0,new_phase_cube_channels_over_1=0,
                 identical_sampling_geometry={name:True for name in cycle.GEOMETRY},
                 coefficient_layout_equal=True,changed_coefficient_planes=[],
                 phase0_predictions=[dict(id=name,max_display_error=0,channels_over_1=0) for name,_,_ in MONITOR_HELD_OUT],
@@ -171,9 +172,11 @@ class MonitorLightAdmissionTests(unittest.TestCase):
             variants.append({**copy.deepcopy(self.qualification),field:value})
         for field,value in (('id','another-case'),('mask',True),('color','#000000'),
                 ('native_equals_python',False),('channels_over_1',1),
-                ('max_display_error',2),('max_display_error',True),('cube_max_display_error',2)):
+                ('max_display_error',2),('max_display_error',True),('cube_max_display_error',2),
+                ('cube_channels_over_1',1),('cube_channels_over_1',True)):
             qa=copy.deepcopy(self.qualification);qa['held_out'][0][field]=value;variants.append(qa)
         qa=copy.deepcopy(self.qualification);qa['held_out'].reverse();variants.append(qa)
+        qa=copy.deepcopy(self.qualification);del qa['held_out'][0]['cube_channels_over_1'];variants.append(qa)
         qa=copy.deepcopy(self.qualification);qa['held_out'][1]=copy.deepcopy(qa['held_out'][0]);variants.append(qa)
         with patch('room_monitor_light.NativeReferenceBands') as native:
             for qa in variants:

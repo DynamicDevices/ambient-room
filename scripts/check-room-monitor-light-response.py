@@ -49,6 +49,48 @@ def file_bytes(root,row,size):
     return raw
 
 
+def reference_passed(row):
+    return (row.get('native_equals_python') is True
+        and all(type(row.get(key)) is int and 0<=row[key]<=1
+                for key in ('max_display_error','cube_max_display_error'))
+        and all(type(row.get(key)) is int and row[key]==0
+                for key in ('channels_over_1','cube_channels_over_1')))
+
+
+def projection_derivation(root,manifest):
+    """Verify the bound sidecar and independently derive its corrected bytes."""
+    record=manifest['projection_origin']
+    if (type(record) is not dict or record.get('file')!='projection-origin.json'
+            or type(record.get('bytes')) is not int or not 0<record['bytes']<=2048):
+        raise ValueError('bounded projection derivation record required')
+    origin=_json(file_bytes(root,record,record['bytes']))
+    _fields(origin,'method original corrected_sha256 scene_sha256 capture_sha256 seconds')
+    if (not _digest(origin['scene_sha256']) or not _digest(origin['capture_sha256'])
+            or type(origin['seconds']) not in (int,float) or not np.isfinite(origin['seconds'])
+            or any(origin[key]!=manifest[key] for key in ('scene_sha256','capture_sha256','seconds'))):
+        raise ValueError('projection derivation source or phase changed')
+    if (type(origin['original']) is not dict or origin['original'].get('file')!='projection-original.weights32'
+            or type(manifest['projection']) is not dict or manifest['projection'].get('file')!='projection.weights32'):
+        raise ValueError('exact original and corrected projection files required')
+    original=file_bytes(root,origin['original'],48*74*4*4)
+    corrected=file_bytes(root,manifest['projection'],48*74*4*4)
+    if origin['corrected_sha256']!=_sha(corrected):raise ValueError('corrected projection derivation changed')
+    weights=np.frombuffer(original,'<f4').reshape(48,74,4)
+    if not np.isfinite(weights).all() or np.any(weights<0) or np.any(weights>1):
+        raise ValueError('finite bounded original projection required')
+    derived=weights.copy()
+    opaque=bool(np.all(weights[:,:,3]==1))
+    method='bilinear-partition-of-unity-fourth-weight' if opaque else 'four-measured-channels'
+    if opaque:
+        total=(weights[:,:,0]+weights[:,:,1])+weights[:,:,2]
+        if np.any(total>1):raise ValueError('invalid original RGB partition')
+        derived[:,:,3]=np.float32(1)-total
+    if (origin['method']!=method or derived.tobytes()!=corrected
+            or np.any(abs(derived.sum(axis=2)-1)>4*np.finfo(np.float32).eps)):
+        raise ValueError('projection partition derivation does not match its original bytes')
+    return corrected
+
+
 def source_digest(path):
     with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):raise ValueError('regular source file required')
@@ -83,7 +125,7 @@ def check(root,executable,*,collect_assets=False,expected_phase_index=0):
         raise ValueError('explicit exact20Hz phase within the16second room cycle required')
     root=Path(root);raw=_read(root/'capture.json',64*1024);manifest=_json(raw)
     _fields(manifest,'schema kind synthetic_fixture complete scene_sha256 capture_sha256 graphics seconds values '
-        'source_owned_rgba player_source_sha256 uv lod projection transfer rows artwork_scope '
+        'source_owned_rgba player_source_sha256 uv lod projection projection_origin transfer rows artwork_scope '
         'continuous_cycle_qualified native_qualified live_acceptance credit recovered_partial_capture rechecked_shared_probes')
     if (type(manifest['recovered_partial_capture']) is not bool
             or type(manifest['rechecked_shared_probes']) is not bool
@@ -118,7 +160,7 @@ def check(root,executable,*,collect_assets=False,expected_phase_index=0):
     transfer_data=_json(file_bytes(root,manifest['transfer'],manifest['transfer']['bytes']))
     if transfer_data.get('kind')!='monitor-srgb-transfer':raise ValueError('measured upload transfer required')
     transfer=np.array(transfer_data['values'],np.float64)
-    projection=np.frombuffer(file_bytes(root,manifest['projection'],48*74*4*4),'<f4').reshape(48,74,4)
+    projection=np.frombuffer(projection_derivation(root,manifest),'<f4').reshape(48,74,4)
     rgba=file_bytes(root,manifest['source_owned_rgba'],640*360*4)
     pixels=np.frombuffer(rgba,np.uint8).reshape(360,640,4)
     if not np.all(pixels[:,:,3]==255):raise ValueError('opaque original prepared pixels required')
@@ -189,8 +231,9 @@ def check(root,executable,*,collect_assets=False,expected_phase_index=0):
             cube_error=np.abs(display_rgb(response).astype(np.int16)-display_rgb(cube_truth).astype(np.int16))
             reports.append(dict(id=row['id'],mask=row['mask'],color=row['color'],
                 max_display_error=int(error.max()),channels_over_1=int(np.count_nonzero(error>1)),
-                cube_max_display_error=int(cube_error.max()),native_equals_python=True))
-        passed=all(row['max_display_error']<=1 for row in reports)
+                cube_max_display_error=int(cube_error.max()),
+                cube_channels_over_1=int(np.count_nonzero(cube_error>1)),native_equals_python=True))
+        passed=all(reference_passed(row) for row in reports)
         result=dict(schema=1,kind='ambient-room-monitor-light-response-check',
             capture_sha256=_sha(raw),scene_sha256=binding['scene_sha256'],basis_planes=28,
             phase_index=expected_phase_index,

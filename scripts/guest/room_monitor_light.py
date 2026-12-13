@@ -48,6 +48,7 @@ def validate_monitor_qualification(raw, expected_sha256, expected_scene):
                 or type(row.get('mask')) is not int or row['mask'] != mask
                 or row.get('color') != color or row.get('native_equals_python') is not True
                 or type(row.get('channels_over_1')) is not int or row['channels_over_1'] != 0
+                or type(row.get('cube_channels_over_1')) is not int or row['cube_channels_over_1'] != 0
                 or any(type(row.get(key)) is not int or not 0 <= row[key] <= 1
                        for key in ('max_display_error', 'cube_max_display_error'))):
             raise ValueError('all twelve exact monitor held-out comparisons must pass')

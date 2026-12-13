@@ -2,24 +2,16 @@
 // Assisted-by: Briar. h/t Hans Scharler — CheerLights Live / Dial-Up Dusk.
 // Four finite synthetic contexts. No runtime admission or source-guard changes.
 import assert from 'node:assert/strict';
-import {open,mkdtemp,writeFile,readFile} from 'node:fs/promises';
-import {constants} from 'node:fs';
+import {mkdtemp,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {withOfflineRoomCapture} from './offline-room-capture.mjs';
 import {monitorProjectionPartition} from './monitor-projection-partition.mjs';
+import {boundedRegularBytes as bounded} from './monitor-sampling-source.mjs';
 
 const args=process.argv.slice(2);
 assert.equal(args.length,2,'Usage: export-room-monitor-contexts.mjs QUALIFIED_PREPARED_SAMPLING_ROOT PRIVATE_OUTPUT_PARENT');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-async function bounded(path,limit,exact=null){
-  const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
-  try{
-    const stat=await file.stat();assert.ok(stat.isFile()&&stat.size<=limit&&(exact===null||stat.size===exact));
-    const bytes=Buffer.alloc(stat.size+1),{bytesRead}=await file.read(bytes,0,bytes.length,0);
-    assert.equal(bytesRead,stat.size);return bytes.subarray(0,bytesRead);
-  }finally{await file.close();}
-}
 const original=JSON.parse(await bounded(join(args[0],'sampling.json'),16384));
 assert.equal(original.kind,'ambient-room-monitor-sampling-experiment');
 assert.equal(original.complete,true);assert.equal(original.synthetic_fixture,true);
@@ -31,9 +23,9 @@ assert.equal(sha(rgba),player.original_rgba_sha256);
 const png=await bounded(join(args[0],'player-texture.png'),640*360*4);
 assert.equal(sha(png),player.texture_sha256);
 // The original source itself is pinned, not rebuilt from possibly newer files.
-const bundle=await readFile(join(args[0],'room3d.bundle.js'));
+const bundle=await bounded(join(args[0],'room3d.bundle.js'),16*1024*1024);
 assert.equal(sha(bundle),original.scene_sha256);
-const playerSource=await readFile(join(args[0],'room-player-display.js'));
+const playerSource=await bounded(join(args[0],'room-player-display.js'),1024*1024);
 assert.equal(sha(playerSource),original.player_source_sha256);
 const root=await mkdtemp(join(args[1],'monitor-contexts-'));
 const cases=[{seconds:0,mask:0},{seconds:6,mask:0},{seconds:9,mask:15},{seconds:11.5,mask:15}];

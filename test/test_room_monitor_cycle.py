@@ -80,6 +80,10 @@ class MonitorCycleAdmissionTests(unittest.TestCase):
     def test_failed_or_changed_coefficients_refuse(self):
         for key, value in [('new_phase_references_passed', False),
                            ('new_phase_max_display_error', 2),
+                           ('new_phase_cube_max_display_error', 2),
+                           ('new_phase_cube_channels_over_1', 1),
+                           ('new_phase_cube_max_display_error', True),
+                           ('new_phase_cube_channels_over_1', True),
                            ('changed_coefficient_planes', [{'plane': 0}]),
                            ('runtime_phase_guard_unchanged', False), ('phase_index', True)]:
             report = self.fixture.report(1)

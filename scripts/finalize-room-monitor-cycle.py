@@ -17,6 +17,7 @@ sys.path.insert(0,str(Path(__file__).parent/'guest'))
 from room_animation_assets import _digest,_fields,_json,_read,_sha
 from room_native_status_config import bound_asset
 from room_monitor_light import MONITOR_HELD_OUT, validate_monitor_qualification
+from room_monitor_cycle import validate_phase_report
 
 GEOMETRY=('u','v','lod','transfer','x','y','projection')
 
@@ -47,37 +48,9 @@ def baseline_context(path,digest):
 
 
 def validate_phase(raw,index,context):
-    report=_json(raw)
-    _fields(report,'schema kind phase_index baseline_manifest_sha256 capture_sha256 scene_sha256 '
-        'new_phase_references_passed new_phase_max_display_error identical_sampling_geometry '
-        'coefficient_layout_equal changed_coefficient_planes phase0_predictions phase0_prediction_passed '
-        'runtime_phase_guard_unchanged continuous_cycle_qualified live_acceptance')
-    if (type(index) is not int or not 0<=index<320 or type(report['schema']) is not int or report['schema']!=1
-            or report['kind']!='ambient-room-monitor-light-phase-comparison'
-            or type(report['phase_index']) is not int or report['phase_index']!=index
-            or any(report[key]!=context[key] for key in ('baseline_manifest_sha256','scene_sha256'))
-            or not _digest(report['capture_sha256'])
-            or report['new_phase_references_passed'] is not True
-            or type(report['new_phase_max_display_error']) is not int or not 0<=report['new_phase_max_display_error']<=1
-            or report['coefficient_layout_equal'] is not True
-            or report['changed_coefficient_planes']!=[]
-            or report['phase0_prediction_passed'] is not True
-            or report['runtime_phase_guard_unchanged'] is not True
-            or report['continuous_cycle_qualified'] is not False or report['live_acceptance'] is not False):
-        raise ValueError('exact source/phase and unchanged qualified coefficients required')
-    geometry=report['identical_sampling_geometry']
-    if type(geometry) is not dict or set(geometry)!=set(GEOMETRY) or any(value is not True for value in geometry.values()):
-        raise ValueError('every sampling/projection array must be byte-identical')
-    predictions=report['phase0_predictions']
-    if (type(predictions) is not list or any(type(row) is not dict for row in predictions)
-            or [row.get('id') for row in predictions]!=context['case_ids']):
-        raise ValueError('every exact held-out prediction required')
-    for row in predictions:
-        _fields(row,'id max_display_error channels_over_1')
-        if (type(row['max_display_error']) is not int or not 0<=row['max_display_error']<=1
-                or type(row['channels_over_1']) is not int or row['channels_over_1']!=0):
-            raise ValueError('failed monitor prediction')
-    return report
+    # Packaging and runtime admission must enforce exactly the same cube and
+    # spherical bounds; duplicate validators previously let these drift.
+    return validate_phase_report(raw,index,context)
 
 
 def build_cycle(baseline,digest,reports,parent):

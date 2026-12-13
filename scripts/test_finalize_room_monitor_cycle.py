@@ -24,7 +24,7 @@ class MonitorCycleTests(unittest.TestCase):
         self.ids=[name for name,_,_ in cycle.MONITOR_HELD_OUT]
         qa=dict(kind='ambient-room-monitor-light-response-check',all_references_passed=True,
             scene_sha256=scene,held_out=[dict(id=name,mask=mask,color=color,max_display_error=0,
-                cube_max_display_error=0,channels_over_1=0,native_equals_python=True)
+                cube_max_display_error=0,cube_channels_over_1=0,channels_over_1=0,native_equals_python=True)
                 for name,mask,color in cycle.MONITOR_HELD_OUT])
         qa_raw=json.dumps(qa).encode();(self.root/'qualification.json').write_bytes(qa_raw)
         baseline=dict(schema=1,kind='ambient-room-native-monitor-light-assets',synthetic_fixture=True,
@@ -39,6 +39,7 @@ class MonitorCycleTests(unittest.TestCase):
         return dict(schema=1,kind='ambient-room-monitor-light-phase-comparison',phase_index=index,
             baseline_manifest_sha256=self.digest,capture_sha256=cycle._sha(f'original capture {index}'.encode()),
             scene_sha256=self.context['scene_sha256'],new_phase_references_passed=True,new_phase_max_display_error=0,
+            new_phase_cube_max_display_error=0,new_phase_cube_channels_over_1=0,
             identical_sampling_geometry={name:True for name in cycle.GEOMETRY},coefficient_layout_equal=True,
             changed_coefficient_planes=[],phase0_predictions=[dict(id=name,max_display_error=0,channels_over_1=0) for name in self.ids],
             phase0_prediction_passed=True,runtime_phase_guard_unchanged=True,continuous_cycle_qualified=False,live_acceptance=False)
@@ -67,12 +68,17 @@ class MonitorCycleTests(unittest.TestCase):
         changes=[{'changed_coefficient_planes':[dict(plane=1,channels=1,max_linear_change=1e-12)]},
             {'coefficient_layout_equal':False},{'scene_sha256':'f'*64},{'baseline_manifest_sha256':'f'*64},
             {'new_phase_max_display_error':2},{'new_phase_references_passed':False},
+            {'new_phase_cube_max_display_error':2},{'new_phase_cube_channels_over_1':1},
+            {'new_phase_cube_max_display_error':True},{'new_phase_cube_channels_over_1':True},
             {'phase_index':True},{'runtime_phase_guard_unchanged':False}]
         for changed in changes:
             with self.subTest(changed=changed),self.assertRaises(ValueError):
                 cycle.validate_phase(json.dumps({**self.report(1),**changed}).encode(),1,self.context)
         report=self.report(1);report['identical_sampling_geometry']['projection']=1
         with self.assertRaises(ValueError):cycle.validate_phase(json.dumps(report).encode(),1,self.context)
+        for field in ('new_phase_cube_max_display_error','new_phase_cube_channels_over_1'):
+            report=self.report(1);del report[field]
+            with self.assertRaises(ValueError):cycle.validate_phase(json.dumps(report).encode(),1,self.context)
         report=self.report(1);report['phase0_predictions'].pop()
         with self.assertRaises(ValueError):cycle.validate_phase(json.dumps(report).encode(),1,self.context)
         report=self.report(1);report['phase0_predictions'][0]['channels_over_1']=1
