@@ -650,6 +650,38 @@ pass all12 held-out comparisons (maximum display error1, no pixels beyond1,
 zero negative predicted channels). Adding and qualifying the complete320-phase
 cycle, other room contexts and continuous parameters remains open.
 
+### Optional full-cycle monitor admission
+
+The native lighting-player asset manifest may include a `cycle` asset record:
+`"cycle": {"file": "monitor-cycle/cycle.json", "sha256": "<exact SHA-256>"}`.
+The local relative path and manifest hash are checked before native children
+start. Omitting it retains phase-zero-only monitor admission; it does not
+silently enable motion. A present but invalid cycle refuses loading.
+
+`finalize-room-monitor-cycle.py` packages all320 ordered phase reports, covering
+the16-second20Hz cycle and all12 held-out cases per phase (3,840 comparisons).
+The runtime revalidates the complete pinned packet against the exact baseline
+monitor manifest, scene, nonlighting geometry and graphics backend. Each phase
+must have distinct capture provenance, byte-identical sampling/projection arrays
+and coefficient planes, and passing held-out spherical AND cube references:
+maximum display error at most1 and no channels beyond1. Cube residuals are
+explicit required integers, not inferred from a report's pass flag. Baseline
+qualification is independently required as well. Incomplete packets, changed
+bindings, missing metrics and rehashed failed evidence refuse admission.
+
+This changes runtime phase admission only for that qualified source/context.
+It does not bypass unsupported states, context/freshness/expiry checks, fixture
+guards, or the real-time lag limit. Capture manifests bind the original raw
+projection weights and their correction sidecar, including source, generation,
+phase and method; the checker independently derives the corrected bytes.
+Existing receipts without these fields require revalidation from saved exact
+evidence, not relabelling or automatic recapture.
+
+Source support and metadata tests do not establish an actual completed cycle,
+combined writer/encoding, moving title/timer, stereo/audio-clock correctness,
+guest resources, viewer playback or YouTube acceptance. Those gates remain
+separate and must use the final candidate and its matching scene/wardrobe state.
+
 ### Bounded cycle capture catalogue
 
 `export-room-light-cycle.mjs` runs one existing isolated native-Brave capture

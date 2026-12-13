@@ -24,7 +24,8 @@ def load_lighting_player_parts(row, directory, *, expected_scene, expected_geome
     path, raw = bound_asset(row, directory, min(max_asset_bytes, 64*1024))
     manifest = _json(raw)
     _fields(manifest, 'schema kind synthetic_fixture scene_sha256 geometry_sha256 '
-                     'backend_sha256 player_source_sha256 monitor artwork')
+                     'backend_sha256 player_source_sha256 monitor artwork'
+                     + (' cycle' if type(manifest) is dict and 'cycle' in manifest else ''))
     if (type(manifest['schema']) is not int or manifest['schema'] != 1
             or manifest['kind'] != 'ambient-room-native-lighting-player-assets'
             or manifest['synthetic_fixture'] is not True
@@ -34,6 +35,9 @@ def load_lighting_player_parts(row, directory, *, expected_scene, expected_geome
             or not _digest(manifest['player_source_sha256'])):
         raise ValueError('exact diagnostic lighting player source/context required')
     monitor_path, _ = bound_asset(manifest['monitor'], path.parent, min(max_asset_bytes, 64*1024))
+    cycle_path=None
+    if 'cycle' in manifest:
+        cycle_path,_=bound_asset(manifest['cycle'],path.parent,min(max_asset_bytes,128*1024))
     art_path, art_raw = bound_asset(manifest['artwork'], path.parent, min(max_asset_bytes, 1024*1024))
     with ExitStack() as cleanup:
         artwork = PreparedPlayerArtwork(art_path.parent, _json(art_raw),
@@ -42,7 +46,8 @@ def load_lighting_player_parts(row, directory, *, expected_scene, expected_geome
         region = load_monitor_light(monitor_path, expected_scene=expected_scene,
             expected_geometry=expected_geometry, expected_backend=manifest['backend_sha256'],
             expected_manifest_sha256=manifest['monitor']['sha256'],
-            native_executable=native_executable, max_asset_bytes=max_asset_bytes, allow_fixture=True)
+            native_executable=native_executable, max_asset_bytes=max_asset_bytes, allow_fixture=True,
+            cycle_path=cycle_path,expected_cycle_sha256=None if cycle_path is None else manifest['cycle']['sha256'])
         cleanup.callback(region.close)
         parts = LightingPlayerParts(region, artwork)
         cleanup.pop_all()

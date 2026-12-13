@@ -42,6 +42,24 @@ class LightingPlayerConfigTests(unittest.TestCase):
             native_executable=BINARY, max_asset_bytes=256*1024*1024)
         return load_lighting_player_parts(self.row, self.root, **{**options, **changes})
 
+    def test_explicit_complete_cycle_is_bound_into_the_same_region(self):
+        path,digest=self.fixture.make_cycle()
+        self.manifest['cycle']=dict(file=str(path),sha256=digest);self.write()
+        parts=self.load()
+        try:
+            self.assertEqual(parts.region._cycle_evidence.manifest_sha256,digest)
+            parts.region.prepare(self.fixture.snapshot,fixtures.NOW,4.)
+        finally:
+            parts.region.close();parts.artwork.close()
+
+    def test_changed_cycle_refuses_instead_of_falling_back_to_phase_zero(self):
+        path,digest=self.fixture.make_cycle()
+        self.manifest['cycle']=dict(file=str(path),sha256=digest);self.write()
+        path.write_bytes(b'changed cycle')
+        with patch('room_monitor_light.NativeReferenceBands') as native:
+            with self.assertRaises(ValueError):self.load()
+            native.assert_not_called()
+
     def test_real_assets_load_without_starting_workers_and_close_normally(self):
         parts = self.load()
         try:

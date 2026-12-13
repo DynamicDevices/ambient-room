@@ -48,6 +48,7 @@ def validate_monitor_qualification(raw, expected_sha256, expected_scene):
                 or type(row.get('mask')) is not int or row['mask'] != mask
                 or row.get('color') != color or row.get('native_equals_python') is not True
                 or type(row.get('channels_over_1')) is not int or row['channels_over_1'] != 0
+                or type(row.get('cube_channels_over_1')) is not int or row['cube_channels_over_1'] != 0
                 or any(type(row.get(key)) is not int or not 0 <= row[key] <= 1
                        for key in ('max_display_error', 'cube_max_display_error'))):
             raise ValueError('all twelve exact monitor held-out comparisons must pass')
@@ -62,10 +63,11 @@ class PreparedMonitorLighting:
 
 
 class MonitorLightRegion:
-    def __init__(self,manifest,arrays,*,asset_sha256,native_executable):
+    def __init__(self,manifest,arrays,*,asset_sha256,native_executable,cycle_evidence=None):
         # Internal constructor; the public loader performs source/file admission.
         self.manifest=manifest;self.arrays=arrays;self._owner=object()
         self.asset_sha256=asset_sha256;self._closed=False;self._closing=False;self._cached=None
+        self._cycle_evidence=cycle_evidence
         self.stats={'preparations':0,'cache_hits':0,'frames':0}
         self._native=None;self._projector=None;self._sum=None
         count=manifest['count'];packed=arrays['planes'].reshape(28,-1,3)
@@ -109,8 +111,13 @@ class MonitorLightRegion:
 
     def _weights(self,snapshot,now,elapsed):
         if self._closed or self._closing:raise RuntimeError('monitor region is closed or closing')
-        if type(elapsed) not in (int,float) or elapsed!=self.manifest['phase_index']/20:
-            raise ValueError('no prepared monitor response for this phase')
+        if self._cycle_evidence is None:
+            if type(elapsed) not in (int,float) or elapsed!=self.manifest['phase_index']/20:
+                raise ValueError('no prepared monitor response for this phase')
+        else:
+            # Only the public loader can attach the complete, source-bound
+            # cycle evidence. All lighting/context/freshness checks below stay.
+            self._cycle_evidence.phase_index(elapsed)
         plan=render_plan(snapshot,now)
         if response_key(snapshot,now,self.manifest['wardrobe_pose'])!=self.manifest['geometry_sha256']:
             raise ValueError('monitor room combination changed')
@@ -170,12 +177,16 @@ class MonitorLightRegion:
 
 
 def load_monitor_light(path,*,expected_scene,expected_geometry,expected_backend,
-                       expected_manifest_sha256,native_executable,max_asset_bytes,allow_fixture=False):
+                       expected_manifest_sha256,native_executable,max_asset_bytes,allow_fixture=False,
+                       cycle_path=None,expected_cycle_sha256=None):
     if (allow_fixture is not True or not all(_digest(value) for value in
             (expected_scene,expected_geometry,expected_backend,expected_manifest_sha256))
             or native_executable is None or not Path(native_executable).is_absolute()
             or type(max_asset_bytes) is not int or max_asset_bytes<=0):
         raise ValueError('explicit source-bound offline native monitor configuration required')
+    if ((cycle_path is None)!=(expected_cycle_sha256 is None)
+            or cycle_path is not None and not _digest(expected_cycle_sha256)):
+        raise ValueError('cycle file and pinned identity are required together')
     path=Path(path)
     if path.parent.is_symlink():raise ValueError('monitor asset directory symlink refused')
     raw=_read(path,min(max_asset_bytes,64*1024))
@@ -199,19 +210,28 @@ def load_monitor_light(path,*,expected_scene,expected_geometry,expected_backend,
         raise ValueError('exact captured monitor scene/context/backend/phase required')
     _,source=bound_asset(manifest['source'],path.parent,max_asset_bytes)
     if _sha(source)!=expected_scene:raise ValueError('actual prepared monitor source changed')
-    validate_monitor_qualification(_read(path.parent/'qualification.json',64*1024),
+    cases=validate_monitor_qualification(_read(path.parent/'qualification.json',64*1024),
         manifest['qualification_sha256'],expected_scene)
+    cycle_evidence=None
+    if cycle_path is not None:
+        from room_monitor_cycle import load_monitor_cycle
+        cycle_evidence=load_monitor_cycle(cycle_path,expected_sha256=expected_cycle_sha256,
+            baseline_sha256=expected_manifest_sha256,expected_scene=expected_scene,
+            expected_geometry=expected_geometry,expected_backend=expected_backend,
+            case_ids=cases,max_metadata_bytes=max_asset_bytes)
     count=manifest['count'];width=manifest['packed_width'];height=manifest['packed_height']
     specs={'planes':((28,height,width,3),'<f4'),'u':((count,),'<f4'),'v':((count,),'<f4'),
         'lod':((count,),'<f4'),'transfer':((256,),'<f8'),'x':((count,),'<i4'),'y':((count,),'<i4'),
         'projection':((48,74,4),'<f4')}
     _fields(manifest['arrays'],' '.join(specs))
     sizes={name:int(np.prod(shape))*np.dtype(dtype).itemsize for name,(shape,dtype) in specs.items()}
-    if sum(sizes.values())>max_asset_bytes:raise ValueError('monitor response exceeds payload allowance')
+    metadata_bytes=0 if cycle_evidence is None else cycle_evidence.metadata_bytes
+    if sum(sizes.values())+metadata_bytes>max_asset_bytes:raise ValueError('monitor response exceeds payload allowance')
     arrays={}
     for name,(shape,dtype) in specs.items():
         _,data=bound_asset(manifest['arrays'][name],path.parent,sizes[name])
         if len(data)!=sizes[name]:raise ValueError('exact monitor response array size required')
         arrays[name]=np.frombuffer(data,dtype=dtype).reshape(shape)
         if not np.isfinite(arrays[name]).all():raise ValueError('finite monitor response arrays required')
-    return MonitorLightRegion(manifest,arrays,asset_sha256=_sha(raw),native_executable=native_executable)
+    return MonitorLightRegion(manifest,arrays,asset_sha256=_sha(raw),native_executable=native_executable,
+                             cycle_evidence=cycle_evidence)
