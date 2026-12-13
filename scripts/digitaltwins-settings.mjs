@@ -4,13 +4,17 @@ import {fileURLToPath} from 'node:url';
 import {accessPolicy} from '../cloudflare/digitaltwins-auth.mjs';
 
 // Build inputs are non-secret. Runtime credentials are installed separately.
-export function digitaltwinsSettings(settings) {
+export function digitaltwinsSettings(settings,now=Date.now()) {
   if (settings.AUTH0_DOMAIN !== 'briar.uk.auth0.com' ||
       !/^[a-zA-Z0-9_-]{16,128}$/.test(settings.AUTH0_CLIENT_ID || '')) throw new Error('Missing Auth0 public settings');
   if (settings.DIGITALTWINS_ACCESS == null) throw new Error('Explicit access policy required');
   const policy = accessPolicy(settings.DIGITALTWINS_ACCESS);
-  if (!Object.keys(policy).length) throw new Error('Nonempty access policy required');
-  if (typeof settings.DIGITALTWINS_STOP_AT !== 'string' || !Number.isFinite(Date.parse(settings.DIGITALTWINS_STOP_AT))) throw new Error('Explicit approved stop time required');
+  if (!Object.hasOwn(policy,'ambient-room')) throw new Error('Explicit ambient-room policy required');
+  const stop=settings.DIGITALTWINS_STOP_AT, stopTime=Date.parse(stop);
+  if (typeof stop!=='string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(stop)
+      || !Number.isFinite(stopTime) || stopTime<=now
+      || new Date(stopTime).toISOString().replace('.000Z','Z')!==stop.replace('.000Z','Z'))
+    throw new Error('Explicit future approved UTC stop time required');
   return {
     name: 'digitaltwins-ambient',
     main: fileURLToPath(new URL('../cloudflare/digitaltwins-worker.mjs',import.meta.url)),

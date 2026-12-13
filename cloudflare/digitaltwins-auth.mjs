@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Alex J Lennon. Assisted-by: Briar.
+import {watchHTML,watchCSP,logoutTransition} from './site-session-ui.mjs';
+import {logoutStep} from './site-logout.mjs';
 import {ServerClient, CookieTransactionStore, StatelessStateStore} from '@auth0/auth0-server-js';
 
 export const ORIGIN = 'https://digitaltwins.briar.codes';
@@ -126,23 +128,46 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
         const result = await client.completeInteractiveLogin(url, context);
         return respond(redirect(returnPath(result.appState?.returnTo)));
       }
-      if (url.pathname === '/auth/logout') {
-        if (request.method !== 'POST') return respond(privateResponse('Method not allowed', 405));
-        if (request.headers.get('Origin') !== ORIGIN) return respond(privateResponse('Not permitted', 403));
-        const target = await client.logout({returnTo: ORIGIN + '/auth/account'}, context);
-        return respond(redirect(target.href));
+      if (url.pathname === '/auth/logout' || url.pathname.startsWith('/auth/logout/')) {
+        if (url.pathname === '/auth/logout' && request.method !== 'POST') return respond(privateResponse('Method not allowed',405));
+        if (!env.BRIAR_LOGOUT_SECRET) return respond(privateResponse('Shared sign-out is not configured', 503));
+        try {
+          const provider = new URL('https://briar.uk.auth0.com/v2/logout');
+          provider.searchParams.set('client_id', env.AUTH0_CLIENT_ID);
+          provider.searchParams.set('returnTo', 'https://briar.codes/?signedout=1');
+          const session=await stateStore.get(SESSION,context);
+          const sessionIdentity=session?JSON.stringify({sub:session.user?.sub,createdAt:session.internal?.createdAt,sid:session.internal?.sid,tokens:session.tokenSets}):'';
+          const step = await logoutStep(request, {origin:ORIGIN, secret:env.BRIAR_LOGOUT_SECRET,
+            sessionIdentity, providerLogoutURL:provider.href});
+          let response;
+          if (step.clearSession) {
+            await stateStore.delete(SESSION, context);
+            const transition=await logoutTransition(step.location);
+            response=privateResponse(transition.html,200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':transition.csp});
+          } else response=redirect(step.location);
+          for (const cookie of step.cookies) response.headers.append('Set-Cookie', cookie);
+          return respond(response);
+        } catch { return respond(privateResponse('Sign-out could not complete. Return to your account and try again.', 403)); }
       }
-      if (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account') return respond(privateResponse('Not found', 404));
+      if (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account' && url.pathname !== '/auth/session') return respond(privateResponse('Not found', 404));
       if (url.pathname === '/auth/account' && request.method !== 'GET') return respond(privateResponse('Method not allowed', 405));
       const state = await stateStore.get(SESSION, context);
+      if (url.pathname === '/auth/session') {
+        if(request.method!=='GET')return respond(privateResponse('Method not allowed',405));
+        const active=!!state?.user && Number.isFinite(state.internal?.createdAt)
+          && (state.internal.createdAt+SESSION_SECONDS)*1000>now()
+          && (state.sessionExpiresAt==null || state.sessionExpiresAt*1000>now());
+        return respond(privateResponse(JSON.stringify({authenticated:active}),200,{'Content-Type':'application/json'}));
+      }
       if (url.pathname === '/auth/account') {
         const signedIn = state?.user && Number.isFinite(state.internal?.createdAt)
           && (state.internal.createdAt + SESSION_SECONDS) * 1000 > now()
           && (state.sessionExpiresAt == null || state.sessionExpiresAt * 1000 > now());
         const message = signedIn
-          ? '<p>You are signed in. Private rooms require an invitation.</p><p><a href="/">Open ambient room</a></p><form method="post" action="/auth/logout"><button>Sign out</button></form>'
-          : '<p><a href="/auth/login">Sign in or create an account</a></p>';
-        return respond(privateResponse('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Digital twins account</title><body><main><h1>Digital twins account</h1>' + message + '</main></body></html>', 200, {'Content-Type':'text/html; charset=utf-8'}));
+          ? '<p>You are signed in to Briar. Private rooms require an invitation.</p><p><a href="https://briar.codes/auth/login?returnTo=%2F">Briar home</a></p><p><a href="/">Open ambient room</a></p><form method="post" action="/auth/logout"><button>Sign out</button></form>'
+          : '<p><a href="/auth/login">Sign in</a></p>';
+        const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your Briar account</title><body><main><h1>Your Briar account</h1>' + message + '</main></body></html>';
+        return respond(privateResponse(signedIn?watchHTML(html):html,200,{'Content-Type':'text/html; charset=utf-8',...(signedIn?{'Content-Security-Policy':watchCSP("default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")}: {})}));
       }
       if (!state?.user) return {context, policy, user: undefined};
       const expiresAt = Math.min((state.internal.createdAt + SESSION_SECONDS) * 1000,
@@ -156,7 +181,11 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
 export function requireResource(request, auth, resource) {
   if (auth.response) return auth.response;
   if (permits(auth.policy, resource, auth.user)) return null;
-  if (auth.user) return privateResponse('This room is available only to invited viewers.', 403);
+  if (auth.user) {
+    if(request.method==='GET' && request.headers.get('Accept')?.includes('text/html'))
+      return privateResponse('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Access to this room</title><body><main><h1>This room needs an invitation</h1><p>You are signed in, but this account does not have access.</p><p><a href="/auth/account">Open your account to sign out or switch accounts</a></p></main></body></html>',403,{'Content-Type':'text/html; charset=utf-8'});
+    return privateResponse('This room is available only to invited viewers.', 403);
+  }
   const url = new URL(request.url);
   if (request.method === 'GET' && request.headers.get('Accept')?.includes('text/html')) {
     return privateResponse(null, 303, {Location: '/auth/login?returnTo=' + encodeURIComponent(returnPath(url.pathname + url.search))});

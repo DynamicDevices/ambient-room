@@ -43,10 +43,10 @@ test('ambient entrypoint dispatches same-origin logout before its read-only asse
     logout:async(options,context)=>{loggedOut=true;cookies.deleteCookie(SESSION,context);return new URL('https://briar.uk.auth0.com/logout');},
   }})});
   const handler=makeHandler({authenticate,now:()=>now});
-  const response=await handler(new Request(origin+'/auth/logout',{method:'POST',headers:{Origin:origin}}),env);
-  assert.equal(response.status,303);assert.equal(loggedOut,true);
-  assert.match(response.headers.get('Set-Cookie'),/Max-Age=0/);
+  const response=await handler(new Request(origin+'/auth/logout',{method:'POST',headers:{Origin:origin}}),{...env,BRIAR_LOGOUT_SECRET:'cd'.repeat(32)});
+  assert.equal(response.status,303);assert.equal(loggedOut,false);
+  assert.match(response.headers.get('Set-Cookie'),/__Host-briar_logout_intent=/);
   loggedOut=false;
-  assert.equal((await handler(new Request(origin+'/auth/logout',{method:'POST',headers:{Origin:'https://example.invalid'}}),env)).status,403);
+  assert.equal((await handler(new Request(origin+'/auth/logout',{method:'POST',headers:{Origin:'https://example.invalid'}}),{...env,BRIAR_LOGOUT_SECRET:'cd'.repeat(32)})).status,403);
   assert.equal(loggedOut,false);
 });

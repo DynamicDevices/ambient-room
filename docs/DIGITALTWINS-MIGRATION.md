@@ -113,3 +113,10 @@ https://cheerlights.com/live/. Assisted-by: Briar.
 The polycam Worker is the production owner of /auth/* through the explicit more-specific route. The ambient handler implements the same protocol only for isolated tests and candidate previews; it is not an additional production auth owner. The cutover check must verify actual route precedence and identical Auth0 client, host-only cookie names, session key and callback URL across the two Workers. Do not cut over if those settings differ. The shared auth implementation differs only in its repository-specific licence header.
 
 The builder validates non-secret settings only. Omit runtime secrets from the settings file and install them separately as Worker secrets. DIGITALTWINS_ACCESS must be explicitly present and nonempty. The existing scan rules must remain private with exactly seven unique approved subjects; absent rules continue to deny access.
+
+
+### Shared Briar account integration candidate
+
+Account labels are generic Briar controls. The main site uses its existing Briar Web client; the Digital Twins client uses the same tenant and its own host-only cookies. Both Workers must include site-logout.mjs and receive the same dedicated BRIAR_LOGOUT_SECRET (64 lowercase hex characters) through Worker secrets, also installed in the main-site service. The build remains secret-free. Both clients require the exact allowed logout destination https://briar.codes/?signedout=1. The signed, browser-bound sign-out handshake clears both host sessions before ending the Auth0 session. Preserve callback/route ownership as documented above.
+
+This change is not yet a production acceptance claim: real-provider SSO, both-host cookie handling, open-tab navigation and closure of established live sockets still require verification and completion. Main-site source is agent-skills-exchange/briar-body, web/. Its avatar permissions are independent of room permissions.

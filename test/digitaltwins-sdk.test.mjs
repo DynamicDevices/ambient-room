@@ -1,3 +1,4 @@
+import {logoutStep} from '../cloudflare/site-logout.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPair,exportJWK,SignJWT} from 'jose';
@@ -62,6 +63,17 @@ test('real SDK login, callback and logout use protected cookies and PKCE with a 
   assert.match(await account.response.text(),/form method="post" action="\/auth\/logout"/);
   const logout=await auth(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Origin:ORIGIN,Cookie:cookieHeader(sessions)}}),env);
   assert.equal(logout.response.status,303);
-  assert.ok(logout.response.headers.getSetCookie().some(x=>x.startsWith('__Host-dt_session')&&x.endsWith('Max-Age=0')));
-  assert.equal(new URL(logout.response.headers.get('Location')).origin,'https://briar.uk.auth0.com');
+  const startCookies=logout.response.headers.getSetCookie();
+  assert.ok(startCookies.some(x=>x.startsWith('__Host-briar_logout_intent=')));
+  const prepared=await logoutStep(new Request(logout.response.headers.get('Location')),{
+    origin:'https://briar.codes',secret:env.BRIAR_LOGOUT_SECRET,sessionPrefix:'__Host-briar_session',
+    providerLogoutURL:'https://briar.uk.auth0.com/v2/logout'});
+  const authorized=await auth(new Request(prepared.location,{headers:{Cookie:cookieHeader([...sessions,...startCookies])}}),env);
+  assert.equal(authorized.response.status,200);
+  assert.ok(authorized.response.headers.getSetCookie().some(x=>x.startsWith('__Host-dt_session')&&x.endsWith('Max-Age=0')));
+  const finished=await logoutStep(new Request((await authorized.response.text()).match(/href="([^"]+)"/)[1].replaceAll('&amp;','&'),{headers:{Cookie:cookieHeader(prepared.cookies)}}),{
+    origin:'https://briar.codes',secret:env.BRIAR_LOGOUT_SECRET,sessionPrefix:'__Host-briar_session',
+    providerLogoutURL:'https://briar.uk.auth0.com/v2/logout'});
+  assert.equal(finished.clearSession,true);
+  assert.equal(new URL(finished.location).origin,'https://briar.uk.auth0.com');
 });

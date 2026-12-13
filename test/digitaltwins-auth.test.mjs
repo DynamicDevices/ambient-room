@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ORIGIN, SESSION, cookies, cookieContext, createClient, makeAuth, permits, accessPolicy, returnPath, finish, privateResponse} from '../cloudflare/digitaltwins-auth.mjs';
+import {ORIGIN, SESSION, cookies, cookieContext, createClient, makeAuth, permits, accessPolicy, returnPath, finish, privateResponse, requireResource} from '../cloudflare/digitaltwins-auth.mjs';
 
 import {env, sessionCookie} from './digitaltwins-fixtures.mjs';
 
@@ -68,7 +68,7 @@ test('login callback routing delegates to SDK and logout requires same-origin PO
   assert.equal((await auth(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Origin:'https://example.com'}}),env)).response.status,403);
   assert.equal(logout,false);
   assert.equal((await auth(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Origin:ORIGIN}}),env)).response.status,303);
-  assert.equal(logout,true);
+  assert.equal(logout,false); // Provider logout happens only after both host sessions are cleared.
 });
 
 test('policy accepts JSON objects from settings and JSON strings from Worker bindings',()=>{
@@ -85,4 +85,12 @@ test('existing scans reject broader visibility and invalid viewer counts',()=>{
     assert.throws(()=>accessPolicy({[resource]:{visibility:'private',subjects:[...subjects.slice(0,6),subjects[0]]}}));
     assert.equal(accessPolicy({[resource]:{visibility:'private',subjects}})[resource].subjects.length,7);
   }
+});
+
+test('denied signed-in navigation offers account recovery while assets remain plain denied',async()=>{
+ const auth={user:{sub:'auth0|not-invited',email_verified:true},policy:accessPolicy(env.DIGITALTWINS_ACCESS)};
+ const page=requireResource(new Request(ORIGIN+'/polycam/alsoldroom/',{headers:{Accept:'text/html'}}),auth,'alsoldroom');
+ assert.equal(page.status,403);assert.match(await page.text(),/href="\/auth\/account"/);
+ const asset=requireResource(new Request(ORIGIN+'/polycam/alsoldroom/room.glb'),auth,'alsoldroom');
+ assert.equal(asset.status,403);assert.doesNotMatch(await asset.text(),/<a /);
 });
