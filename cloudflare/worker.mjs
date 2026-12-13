@@ -44,13 +44,13 @@ function protect(response,head=false){
 // alternate route, service binding or forged identity header cannot serve assets.
 export const TRIAL_END=Date.parse('2026-12-12T00:47:12Z');
 export function makeHandler({keys=remoteKeys,feed=cheerlights,now=Date.now,host=HOST,
-  publishHost=PUBLISH_HOST,stopAt=TRIAL_END,viewerSession}={}){
+  publishHost=PUBLISH_HOST,stopAt=TRIAL_END,ongoing=false,viewerSession}={}){
   return async function(request,env){
     const url=new URL(request.url),head=request.method==='HEAD';
     const reject=(message,status)=>protect(new Response(message,{status}),head);
     // Both viewer and signed machine routes stop at the approved boundary.
     // Existing sockets receive the same upper bound below, not just JWT expiry.
-    if(!Number.isFinite(stopAt)||now()>=stopAt)return reject('Trial ended',503);
+    if(!(Number.isFinite(stopAt)||(ongoing&&stopAt===Infinity))||now()>=stopAt)return reject('Trial ended',503);
     if(url.protocol==='https:'&&url.hostname===publishHost&&!url.port
       &&(publishHost!==host||url.pathname==='/state'))return protect(await publish(request,env));
     if(url.protocol!=='https:'||url.hostname!==host||url.port)return reject('Not found',404);
@@ -58,7 +58,7 @@ export function makeHandler({keys=remoteKeys,feed=cheerlights,now=Date.now,host=
     let sessionExpires;
     if(viewerSession){
       const session=await viewerSession(request,env);
-      if(session.response)return session.response;
+      if(session.response)return head?new Response(null,{status:session.response.status,headers:session.response.headers}):session.response;
       sessionExpires=Math.min(session.expiresAt,stopAt);
       if(!Number.isFinite(sessionExpires)||sessionExpires<=now())return reject('Session expired',401);
     }else{

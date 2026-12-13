@@ -66,26 +66,34 @@ export function returnPath(value) {
   return url.pathname + url.search;
 }
 
+const invitedRooms = ['alsoldroom','alsnewroom','ambient-room'];
+const validEmail = value => typeof value==='string' && value===value.toLowerCase()
+  && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 export function accessPolicy(raw) {
   const policy = raw == null ? {} : typeof raw === 'string' ? JSON.parse(raw) : raw;
   if (!policy || Array.isArray(policy) || typeof policy !== 'object') throw new Error('Invalid policy');
   for (const [resource, rule] of Object.entries(policy)) {
     if (!/^[a-z][a-z0-9-]*$/.test(resource) || !rule || !['private', 'registered'].includes(rule.visibility)
       || !Array.isArray(rule.subjects) || rule.subjects.some(s => typeof s !== 'string' || !/^[^\s|]+\|[^\s]+$/.test(s))
-      || new Set(rule.subjects).size !== rule.subjects.length) throw new Error('Invalid policy');
+      || new Set(rule.subjects).size !== rule.subjects.length
+      || (rule.emails!==undefined && (!Array.isArray(rule.emails)||rule.emails.some(s=>!validEmail(s))
+        || new Set(rule.emails).size!==rule.emails.length))) throw new Error('Invalid policy');
+    if(invitedRooms.includes(resource) && (rule.visibility!=='private'||rule.subjects.length!==0||rule.emails?.length!==7))
+      throw new Error('Existing rooms require seven private email invitations');
   }
-  for (const resource of ['alsoldroom', 'alsnewroom']) {
-    const rule = Object.hasOwn(policy, resource) && policy[resource];
-    if (rule && (rule.visibility !== 'private' || rule.subjects.length !== 7)) {
-      throw new Error('Existing rooms require seven private viewers');
-    }
-  }
+  const required = ['ambient-room'];
+  if(required.some(name=>!Object.hasOwn(policy,name)))throw new Error('Existing room policy is missing');
+  const rooms=invitedRooms.filter(name=>Object.hasOwn(policy,name));
+  if(rooms.some(name=>policy[name].emails.some(email=>!policy[rooms[0]].emails.includes(email))))
+    throw new Error('Existing rooms require the same seven email invitations');
   return policy;
 }
 
 export function permits(policy, resource, user) {
   const rule = Object.hasOwn(policy, resource) && policy[resource];
   if (!rule || !user || typeof user.sub !== 'string' || user.email_verified !== true) return false;
+  const email=typeof user.email==='string'?user.email.toLowerCase():'';
+  if(invitedRooms.includes(resource))return validEmail(email)&&rule.emails?.includes(email)===true;
   return rule.visibility === 'registered' || rule.subjects.includes(user.sub);
 }
 

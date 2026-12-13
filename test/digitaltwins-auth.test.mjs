@@ -28,24 +28,30 @@ test('invalid session never supplies identity; unconfigured issuer fails closed'
 
 test('duplicate application cookies and injected cookie values are rejected',()=>{
   assert.throws(()=>cookieContext(new Request(ORIGIN,{headers:{Cookie:SESSION+'=one; '+SESSION+'=two'}})));
-  assert.throws(()=>cookies.setCookie(SESSION,'x; Domain=example.com',{},{}));
+  const context=cookieContext(new Request(ORIGIN));
+  assert.throws(()=>cookies.setCookie(SESSION,'x; Domain=example.com',{},context),/Invalid cookie/);
+  assert.deepEqual(context.setCookies,[]);
 });
 
-test('only explicit stable subjects receive private access; registration and same email do not',()=>{
-  const policy=accessPolicy(env.DIGITALTWINS_ACCESS);
-  assert.equal(permits(policy,'alsoldroom',{sub:'google-oauth2|viewer',email_verified:true}),true);
-  for(const user of [undefined,{sub:'google-oauth2|viewer',email_verified:false},
-    {sub:'github|viewer',email_verified:true,email:'same@example.invalid'},
-    {sub:'auth0|new-user',email_verified:true,role:'admin'}]) assert.equal(permits(policy,'alsoldroom',user),false);
-  assert.equal(permits({},'alsoldroom',{sub:'google-oauth2|viewer',email_verified:true}),false);
-  assert.equal(permits(policy,'alsnewroom',{sub:'google-oauth2|viewer',email_verified:true}),false);
-  assert.throws(()=>accessPolicy('{"room":{"visibility":"public","subjects":[]}}'));
+test('only the seven verified email invitations grant existing room access',()=>{
+ const policy=accessPolicy(env.DIGITALTWINS_ACCESS);
+ for(const provider of ['google-oauth2','github','auth0']) for(const room of ['alsoldroom','alsnewroom','ambient-room'])
+  for(const email of policy[room].emails)
+   assert.equal(permits(policy,room,{sub:provider+'|first-login',email,email_verified:true}),true);
+ for(const user of [undefined,{sub:'auth0|viewer',email:'viewer@example.invalid'},
+  {sub:'auth0|viewer',email:'viewer@example.invalid',email_verified:false},
+  {sub:'auth0|viewer',email:'viewer@example.invalid',email_verified:'true'},
+  {sub:'google-oauth2|viewer',email:'outsider@example.invalid',email_verified:true},
+  {sub:'auth0|new-user',email_verified:true,role:'admin'}])
+  assert.equal(permits(policy,'alsoldroom',user),false);
+ assert.equal(permits(policy,'alsoldroom',{sub:'auth0|first-login',email:'VIEWER@EXAMPLE.INVALID',email_verified:true}),true);
+ assert.equal(permits({},'alsoldroom',{sub:'auth0|viewer',email:'viewer@example.invalid',email_verified:true}),false);
 });
 
 test('registered visibility requires verified login and current policy governs existing cookies',()=>{
   const user={sub:'github|viewer',email_verified:true};
-  assert.equal(permits(accessPolicy('{"demo":{"visibility":"registered","subjects":[]}}'),'demo',user),true);
-  assert.equal(permits(accessPolicy('{"demo":{"visibility":"private","subjects":[]}}'),'demo',user),false);
+  assert.equal(permits(accessPolicy({...JSON.parse(env.DIGITALTWINS_ACCESS),demo:{visibility:'registered',subjects:[]}}),'demo',user),true);
+  assert.equal(permits(accessPolicy({...JSON.parse(env.DIGITALTWINS_ACCESS),demo:{visibility:'private',subjects:[]}}),'demo',user),false);
 });
 
 test('return locations cannot leave this origin or loop into authentication',()=>{
@@ -77,16 +83,6 @@ test('policy accepts JSON objects from settings and JSON strings from Worker bin
  for(const value of [false,3,[],{room:{visibility:'private',subjects:['invalid']}}]) assert.throws(()=>accessPolicy(value));
 });
 
-test('existing scans reject broader visibility and invalid viewer counts',()=>{
-  for (const resource of ['alsoldroom','alsnewroom']) {
-    for (const count of [0,6,8]) assert.throws(()=>accessPolicy({[resource]:{visibility:'private',subjects:Array.from({length:count},(_,i)=>'auth0|fixture-'+i)}}));
-    const subjects=Array.from({length:7},(_,i)=>'auth0|fixture-'+i);
-    assert.throws(()=>accessPolicy({[resource]:{visibility:'registered',subjects}}));
-    assert.throws(()=>accessPolicy({[resource]:{visibility:'private',subjects:[...subjects.slice(0,6),subjects[0]]}}));
-    assert.equal(accessPolicy({[resource]:{visibility:'private',subjects}})[resource].subjects.length,7);
-  }
-});
-
 test('denied signed-in navigation offers account recovery while assets remain plain denied',async()=>{
  const auth={user:{sub:'auth0|not-invited',email_verified:true},policy:accessPolicy(env.DIGITALTWINS_ACCESS)};
  const page=requireResource(new Request(ORIGIN+'/polycam/alsoldroom/',{headers:{Accept:'text/html'}}),auth,'alsoldroom');
@@ -99,4 +95,17 @@ test('signed-in account permits its same-origin session check',async()=>{
  const result=await makeAuth()(new Request(ORIGIN+'/auth/account',{headers:{Cookie:await sessionCookie()}}),env);
  assert.equal(result.response.status,200);
  assert.match(result.response.headers.get('Content-Security-Policy'),/connect-src 'self'/);
+});
+
+test('private invitation configuration rejects missing, extra, duplicate or mismatched viewers',()=>{
+ const baseline=JSON.parse(env.DIGITALTWINS_ACCESS);
+ for(const room of ['alsoldroom','alsnewroom','ambient-room']) {
+  for(const change of [r=>r.emails.pop(),r=>r.emails.push('extra@example.invalid'),
+   r=>r.emails[1]=r.emails[0],r=>r.emails[0]='different@example.invalid',
+   r=>r.emails[0]='bad-address',r=>r.emails[0]='VIEWER@example.invalid',
+   r=>r.visibility='registered',r=>r.subjects.push('auth0|bypass')]) {
+   const policy=structuredClone(baseline);change(policy[room]);assert.throws(()=>accessPolicy(policy));
+  }
+ }
+ assert.throws(()=>accessPolicy({}));
 });

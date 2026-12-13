@@ -23,28 +23,21 @@ non-rolling session. Request only `openid profile email`; Auth0 holds the
 registration profile. No automatic account linking or email-domain roles.
 
 `DIGITALTWINS_ACCESS` accepts a private JSON object or its serialized JSON string, keyed by resource:
-`ambient-room`, `alsoldroom`, `alsnewroom`. Each rule has `visibility` and
-`subjects`. `private` permits only explicitly assigned Auth0 `sub` identities;
-`registered` permits any authenticated identity with verified email. Missing
-rules deny access. Example with no viewers:
+`ambient-room`, `alsoldroom`, `alsnewroom`. Existing room rules require
+`visibility: "private"`, an empty `subjects` array and exactly seven unique,
+lowercase `emails`. All present existing-room rules must contain the same list;
+the ambient Worker requires `ambient-room`, and the scan Worker requires both
+scan rules. The production list is copied privately from the existing approved
+seven-viewer allowlist, never committed to source or served in assets.
 
-```json
-{"ambient-room":{"visibility":"private","subjects":[]}}
-```
-
-All existing rooms remain private pending Alex's classification. Registration
-does not grant private access or administration. Before cutover, bind each of
-the seven existing viewers to their intended verified identity and prove access
-to the correct rooms. Never infer account ownership by matching an email across
-providers. The private membership mapping is not source or review material.
-
-Policies are evaluated for every asset/download and WebSocket upgrade. An
-existing WebSocket lasts at most until its session or deployment deadline;
-removing a policy entry does not retroactively close an established socket.
-Stateless sessions do not offer provider back-channel logout. Local logout
-clears the browser's session; policy removal blocks subsequent private requests.
-These are explicit production review considerations, not claims of immediate
-global session revocation.
+Auth0 must supply a signed session with `email_verified: true` and an exact
+case-insensitive match to an invited address. This admits an existing viewer on
+their first Auth0 login without requiring a pre-existing user ID. Registration
+outside the list grants no private access. This does not link or merge accounts,
+trust client-supplied identity headers, or grant private avatar permissions.
+Alex selected this invitation model on 13 December 2026 after the live tenant
+showed only two registered accounts. All seven live invitations must be compared
+before activation. No live membership changes are implied by this source.
 
 ## Deployment candidate
 
@@ -60,8 +53,11 @@ Generate a separate `BRIAR_LOGOUT_SECRET` in the same format, shared with the ma
 Inject `AUTH0_CLIENT_SECRET`, `AUTH0_SESSION_SECRET`, `BRIAR_LOGOUT_SECRET` and `LAMP_PUBLISH_KEY` as
 Worker secrets. Do not put them in Wrangler vars or the served source download.
 The generated config contains `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, the private
-access policy and an explicit `DIGITALTWINS_STOP_AT`. Missing/expired stop time
-denies viewer and publisher traffic. The legacy trial is never silently renewed.
+access policy and an explicit lifetime. Alex selected an ongoing private site:
+set `DIGITALTWINS_LIFETIME` to `ongoing` and omit `DIGITALTWINS_STOP_AT`. A bounded
+trial instead requires a future canonical UTC `DIGITALTWINS_STOP_AT`. Missing or
+ambiguous configuration fails closed. Sessions and observations still expire;
+the legacy host's trial cutoff is unchanged.
 
 Human login does not authenticate the publisher. Its new endpoint is
 `https://digitaltwins.briar.codes/state`, preserving the existing HMAC, bounded
@@ -82,7 +78,7 @@ Worker. Preserve licensing, corresponding source and the visible Hans credit.
 2. Obtain genuine current-candidate Preloop review and required CI in both
    repositories. Local tests and a successful bundle are not independent review.
 3. Review the security change: Cloudflare's outer email-OTP gate and worker JWT
-   email allowlist become Auth0 SDK sessions and stable-subject resource policy.
+   email allowlist become Auth0 SDK sessions and the same seven verified-email invitations.
    This removes the old outer gate on the new host; correctness now depends on
    both new Workers, route coverage, secret custody and per-request authorization.
    Alternatives are retaining Cloudflare Access or using it during a restricted
@@ -113,7 +109,7 @@ https://cheerlights.com/live/. Assisted-by: Briar.
 
 The polycam Worker is the production owner of /auth/* through the explicit more-specific route. The ambient handler implements the same protocol only for isolated tests and candidate previews; it is not an additional production auth owner. The cutover check must verify actual route precedence and identical Auth0 client, host-only cookie names, session key and callback URL across the two Workers. Do not cut over if those settings differ. The shared auth implementation differs only in its repository-specific licence header.
 
-The builder validates non-secret settings only. Omit runtime secrets from the settings file and install them separately as Worker secrets. DIGITALTWINS_ACCESS must be explicitly present and nonempty. The existing scan rules must remain private with exactly seven unique approved subjects; absent rules continue to deny access.
+The builder validates non-secret settings only. Omit runtime secrets from the settings file and install them separately as Worker secrets. DIGITALTWINS_ACCESS must be explicitly present and nonempty. Existing room rules must remain private with exactly seven unique approved email invitations and empty subjects arrays; missing required rules fail closed.
 
 
 ### Shared Briar account integration candidate

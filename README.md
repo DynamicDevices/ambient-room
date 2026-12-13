@@ -84,3 +84,5 @@ Inspired by **Hans Scharler's [CheerLights Live / Dial-Up Dusk](https://cheerlig
 Third-party packages keep their own licences: `@napi-rs/canvas` (MIT), hls.js (Apache-2.0). Their notices are included in their installed distributions. FFmpeg is an external system dependency with its own build-dependent licensing, including GPL implications for libx264-enabled builds; it is not redistributed here.
 
 Assisted-by: Briar
+
+The Digital Twins server also uses the MIT-licensed Auth0 server SDK, openid-client, oauth4webapi and jose. Their notices are included in the generated Digital Twins `THIRD_PARTY_NOTICES.txt` and corresponding-source package.
