@@ -6,6 +6,7 @@ Ownership/admission tests only, not a qualified moving full-room workload.
 """
 import os
 import threading
+from datetime import datetime, timezone
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -15,6 +16,8 @@ import test_room_monitor_light as fixtures
 from room_motion_lighting import MotionLightResponse
 from room_native_runtime import NativeRoomRenderer, LightingPlayerParts
 from room_player_artwork import PreparedPlayerArtwork
+from room_frame_source import RoomFrameSource
+from room_state import MAX_AGE
 
 BINARY = os.environ.get('AMBIENT_NATIVE_COMPOSITOR')
 PLAYBACK = dict(status='playing', playing=True, levels=None,
@@ -113,6 +116,111 @@ class NativeLightingPlayerTests(unittest.TestCase):
         self.base_renderer.presentation_state = 'room-updating'
         with self.assertRaisesRegex(ValueError, 'current lighting was not ready'):
             runtime.prime(self.fixture.snapshot, fixtures.NOW, 0., timeout=0.)
+
+    def test_valid_monitor_lighting_change_keeps_moving_room_without_holding(self):
+        playback={**PLAYBACK,'samplePosition':0,'sampleRate':48000}
+        runtime = self.runtime().start()
+        first = runtime.prime_with_playback(self.fixture.snapshot, fixtures.NOW, 0., PLAYBACK, timeout=2)
+        changed = self.fixture.state(**{'lights.tall': 'on'})
+        entered, release = threading.Event(), threading.Event()
+        original = self.region.prepare
+        def delayed(*args):
+            entered.set()
+            if not release.wait(2):raise RuntimeError('missing test release')
+            return original(*args)
+        fallback = np.zeros_like(first)
+        frames = RoomFrameSource(lambda: changed, runtime, fallback, fallback,
+            now=lambda: fixtures.NOW, render_with_playback=runtime.render_with_playback)
+        self.base_renderer.return_value = np.full_like(self.base_image, 19)
+        with patch.object(self.region, 'prepare', side_effect=delayed):
+            try:
+                image, state = frames.frame_with_playback(0., playback)
+                self.assertTrue(entered.wait(2))
+                self.assertEqual(state, 'room-updating')
+                self.assertEqual(int(image[100,100,0]),19,'The room must keep moving, not repeat the last frame')
+                np.testing.assert_array_equal(image[530:578,468:542],first[530:578,468:542])
+            finally:release.set()
+        self.assertIsNotNone(runtime.player._preparer.wait_current(2))
+        self.assertIsNotNone(runtime.player._artwork_preparer.wait_current(2))
+        _, state = frames.frame_with_playback(0., playback)
+        self.assertEqual(state,'room')
+        retained=runtime.player._retained[1]
+        self.assertEqual(next(row['value'] for row in retained['records'] if row['channel']=='lights.tall'),'on')
+
+    def test_retained_monitor_does_not_bypass_invalid_phase_context_or_lamps(self):
+        runtime = self.runtime().start()
+        cases=[(self.fixture.snapshot,.05),
+               (self.fixture.state(**{'wardrobe.door':'closed'}),0.),
+               (self.fixture.state(**{'lights.tall':'unknown'}),0.)]
+        for state,elapsed in cases:
+            runtime.prime_with_playback(self.fixture.snapshot,fixtures.NOW,0.,PLAYBACK,timeout=2)
+            self.assertIsNotNone(runtime.player._retained)
+            with self.subTest(elapsed=elapsed,state=state),self.assertRaises(ValueError):
+                runtime.render_with_playback(state,fixtures.NOW,elapsed,PLAYBACK)
+            self.assertIsNone(runtime.player._retained)
+
+    def test_monitor_failure_invalidates_retained_patch(self):
+        runtime = self.runtime().start()
+        runtime.prime_with_playback(self.fixture.snapshot,fixtures.NOW,0.,PLAYBACK,timeout=2)
+        changed=self.fixture.state(**{'lights.tall':'on'})
+        with patch.object(self.region,'prepare',side_effect=ValueError('failed native preparation')):
+            # The worker may finish on either side of this first frame call.
+            try:runtime.render_with_playback(changed,fixtures.NOW,0.,PLAYBACK)
+            except ValueError:pass
+            self.assertIsNone(runtime.player._preparer.wait_current(2))
+            self.assertIsNotNone(runtime.player._preparer.failure)
+            with self.assertRaisesRegex(ValueError,'preparation failed'):
+                runtime.render_with_playback(changed,fixtures.NOW,0.,PLAYBACK)
+            self.assertIsNone(runtime.player._retained)
+
+    def test_old_monitor_observations_cannot_borrow_new_observation_expiry(self):
+        runtime=self.runtime().start()
+        previous=self.fixture.state()
+        for row in previous['records']:
+            row['observed_at']=datetime.fromtimestamp((fixtures.NOW+100-MAX_AGE)/1000,
+                timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
+            row['expires_at']=fixtures.NOW+100
+        runtime.prime_with_playback(previous,fixtures.NOW,0.,PLAYBACK,timeout=2)
+        changed=self.fixture.state(**{'lights.tall':'on'})
+        entered,release=threading.Event(),threading.Event()
+        original=self.region.prepare
+        def delayed(*args):
+            entered.set()
+            if not release.wait(2):raise RuntimeError('missing test release')
+            return original(*args)
+        with patch.object(self.region,'prepare',side_effect=delayed):
+            try:
+                with self.assertRaises(ValueError):
+                    runtime.render_with_playback(changed,fixtures.NOW+200,0.,PLAYBACK)
+                self.assertTrue(entered.wait(2))
+                self.assertIsNone(runtime.player._retained)
+            finally:release.set()
+
+    def test_retained_patch_expiring_during_composition_is_refused(self):
+        runtime=self.runtime().start()
+        clock=[10.];runtime.player._clock=lambda:clock[0]
+        first=runtime.prime_with_playback(self.fixture.snapshot,fixtures.NOW,0.,PLAYBACK,timeout=2)
+        entered,release=threading.Event(),threading.Event()
+        original=self.region.prepare
+        def delayed(*args):
+            entered.set()
+            if not release.wait(2):raise RuntimeError('missing test release')
+            return original(*args)
+        def moving_room(*args):
+            clock[0]+=1000
+            return self.base_image
+        self.base_renderer.side_effect=moving_room
+        changed=self.fixture.state(**{'lights.tall':'on'})
+        fallback=np.zeros_like(first)
+        frames=RoomFrameSource(lambda:changed,runtime,fallback,fallback,
+            now=lambda:fixtures.NOW,render_with_playback=runtime.render_with_playback)
+        with patch.object(self.region,'prepare',side_effect=delayed):
+            try:
+                _,state=frames.frame_with_playback(0.,{**PLAYBACK,'samplePosition':0,'sampleRate':48000})
+                self.assertTrue(entered.wait(2))
+                self.assertEqual(state,'holding')
+                self.assertIsNone(runtime.player._retained)
+            finally:release.set()
 
     def test_timed_out_monitor_worker_retains_all_graph_resources(self):
         runtime = self.runtime(shutdown_timeout=0.).start()
