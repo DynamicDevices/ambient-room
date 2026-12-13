@@ -20,7 +20,7 @@ export function accessSettings(env){
   if(!/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(env.ACCESS_ISSUER??''))throw new Error('Invalid Access issuer');
   if(!/^[a-f0-9]{64}$/.test(env.ACCESS_AUD??''))throw new Error('Invalid Access audience');
   const emails=JSON.parse(env.ACCESS_EMAILS??'null');
-  if(!Array.isArray(emails)||emails.length!==5||new Set(emails).size!==5
+  if(!Array.isArray(emails)||emails.length!==6||new Set(emails).size!==6
     ||emails.some(email=>typeof email!=='string'||email.includes('*')||email!==email.toLowerCase()||!/^[a-z0-9.!#$%&'+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)))throw new Error('Invalid exact-email allowlist');
   return {issuer:env.ACCESS_ISSUER,audience:env.ACCESS_AUD,emails};
 }
