@@ -12,6 +12,31 @@ import unittest
 
 
 class MonitorExportSourceIOTests(unittest.TestCase):
+    def test_light_checker_refuses_fifo_and_oversized_sources(self):
+        fields=('schema kind synthetic_fixture complete scene_sha256 capture_sha256 graphics seconds values '
+            'source_owned_rgba player_source_sha256 uv lod projection projection_origin transfer rows artwork_scope '
+            'continuous_cycle_qualified native_qualified live_acceptance credit recovered_partial_capture rechecked_shared_probes').split()
+        for name,limit in (('room3d.bundle.js',16*1024*1024),('room-player-display.js',1024*1024)):
+            for kind in ('fifo','oversized'):
+                with self.subTest(name=name,kind=kind),tempfile.TemporaryDirectory() as temporary:
+                    root=Path(temporary);source=b'synthetic source'
+                    for filename in ('room3d.bundle.js','room-player-display.js'):
+                        (root/filename).write_bytes(source)
+                    manifest=dict.fromkeys(fields)
+                    manifest.update(schema=1,kind='ambient-room-monitor-light-response-capture',synthetic_fixture=True,
+                        complete=True,recovered_partial_capture=False,rechecked_shared_probes=False,seconds=0,
+                        scene_sha256=hashlib.sha256(source).hexdigest(),
+                        player_source_sha256=hashlib.sha256(source).hexdigest())
+                    (root/'capture.json').write_text(json.dumps(manifest))
+                    target=root/name;target.unlink()
+                    if kind=='fifo':os.mkfifo(target)
+                    else:
+                        with target.open('wb') as stream:stream.truncate(limit+1)
+                    result=subprocess.run([sys.executable,str(Path(__file__).with_name('check-room-monitor-light-response.py')),
+                        str(root),'/nonexistent/native'],capture_output=True,text=True,timeout=5)
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn('regular asset exceeds payload allowance',result.stderr)
+
     def test_sampling_snapshot_fifos_fail_before_browser_or_output(self):
         # Both snapshot positions exercise the real CLI, including validation
         # of a regular primary snapshot before opening a FIFO held snapshot.

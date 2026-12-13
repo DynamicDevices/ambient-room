@@ -86,6 +86,29 @@ class CaptureArchiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'complete archive layout'):
             archive.restore(self.bundle,self.base,self.parent)
 
+    def test_invalid_nested_projection_descriptors_refuse_archive_and_restore(self):
+        self.projection_fixture()
+        valid=json.loads((self.target/'projection-origin.json').read_bytes())['original']
+        for value in ('missing',None,{},[],{**valid,'file':'wrong.weights32'},
+                      {**valid,'bytes':True},{**valid,'bytes':1},
+                      {**valid,'sha256':'invalid'},{**valid,'sha256':'f'*64}):
+            for operation in ('archive','restore'):
+                with self.subTest(value=value,operation=operation):
+                    for name,raw in self.originals[self.target].items():
+                        (self.target/name).write_bytes(raw)
+                    root=self.pack() if operation=='restore' else self.target
+                    path=root/'projection-origin.json';origin=json.loads(path.read_bytes())
+                    if value=='missing':origin.pop('original')
+                    else:origin['original']=value
+                    raw=json.dumps(origin).encode();path.write_bytes(raw)
+                    path=root/'capture.json';header=json.loads(path.read_bytes())
+                    header['projection_origin'].update(bytes=len(raw),sha256=archive._sha(raw))
+                    path.write_text(json.dumps(header))
+                    if operation=='restore':
+                        self.alter(lambda m:m.update(capture_sha256=archive._sha(path.read_bytes())))
+                    with self.assertRaises(ValueError):
+                        (archive.archive if operation=='archive' else archive.restore)(root,self.base,self.parent)
+
     def test_changed_baseline_header_refused(self):
         self.pack();(self.base/'capture.json').write_bytes((self.base/'capture.json').read_bytes()+b' ')
         with self.assertRaisesRegex(ValueError,'header changed'):archive.restore(self.bundle,self.base,self.parent)

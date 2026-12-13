@@ -66,7 +66,12 @@ def capture_descriptors(root,header):
         if record['bytes']>2048:raise ValueError('bounded projection origin required')
         origin=_json(verified(root,record))
         _fields(origin,'method original corrected_sha256 scene_sha256 capture_sha256 seconds')
-        result=descriptors([header,origin['original']])
+        original=origin['original'];_fields(original,'file bytes sha256')
+        if (original['file']!='projection-original.weights32'
+                or type(original['bytes']) is not int or original['bytes']!=48*74*4*4
+                or not _digest(original['sha256'])):
+            raise ValueError('exact original projection descriptor required')
+        result=descriptors([header,original])
     return result
 
 

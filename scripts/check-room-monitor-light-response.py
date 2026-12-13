@@ -3,12 +3,9 @@
 # Assisted-by: Briar. h/t Hans Scharler — CheerLights Live / Dial-Up Dusk.
 """Finite source-bound monitor lighting comparison, not live admission."""
 from contextlib import ExitStack
-import hashlib
 import json
 import math
-import os
 from pathlib import Path
-import stat
 import sys
 
 import numpy as np
@@ -78,10 +75,8 @@ def projection_derivation(root,manifest):
     return corrected
 
 
-def source_digest(path):
-    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):raise ValueError('regular source file required')
-        return hashlib.file_digest(stream,'sha256').hexdigest()
+def source_digest(path,limit=16*1024*1024):
+    return _sha(_read(path,limit))
 
 
 def cube(root,row):
@@ -124,7 +119,7 @@ def check(root,executable,*,collect_assets=False,expected_phase_index=0):
             or type(manifest['seconds']) not in (int,float) or manifest['seconds']!=expected_phase_index/20
             or not _digest(manifest['scene_sha256'])
             or source_digest(root/'room3d.bundle.js')!=manifest['scene_sha256']
-            or source_digest(root/'room-player-display.js')!=manifest['player_source_sha256']):
+            or source_digest(root/'room-player-display.js',1024*1024)!=manifest['player_source_sha256']):
         raise ValueError('exact source-owned baseline monitor response required')
     contract=sample_contract()
     if type(manifest['rows']) is not list or len(manifest['rows'])!=len(contract):

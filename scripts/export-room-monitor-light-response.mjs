@@ -64,14 +64,23 @@ if(resume){
       for(const field of ['id','mask','color','basis'])assert.equal(row[field],contract[index][field],'Resumed capture case plan changed');
       references.push(row.black,row.white,...(row.basis?[]:[row.player,row.spherical]));
     }
-    for(const row of references){
+    const verifyReference=async row=>{
       assert.ok(row&&typeof row.file==='string'&&basename(row.file)===row.file&&!['.','..'].includes(row.file));
       assert.ok(Number.isSafeInteger(row.bytes)&&row.bytes>0&&row.bytes<=1920*1080*8);
       assert.match(row.sha256,/^[a-f0-9]{64}$/);
       const bytes=await bound(join(root,row.file),row.bytes);
       assert.equal(bytes.length,row.bytes);assert.equal(sha(bytes),row.sha256,'Committed capture payload changed');
       verifiedNames.add(row.file);
+      return bytes;
+    };
+    let origin;
+    for(const row of references){
+      const bytes=await verifyReference(row);
+      if(row===partial.projection_origin)origin=JSON.parse(bytes);
     }
+    assert.equal(origin.original?.file,'projection-original.weights32','Exact original projection descriptor required');
+    assert.equal(origin.original.bytes,48*74*4*4,'Exact original projection size required');
+    await verifyReference(origin.original);
   }
 }else{
   root=await mkdtemp(join(args[1],'monitor-light-response-'));

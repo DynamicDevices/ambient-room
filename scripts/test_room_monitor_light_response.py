@@ -37,12 +37,13 @@ const raw=Buffer.alloc(48*74*16);
 for(let offset=0;offset<raw.length;offset+=16){
   [.125,.25,.5,1].forEach((value,i)=>raw.writeFloatLE(value,offset+4*i));
 }
-mock.module(offline,{namedExports:{withOfflineRoomCapture:async work=>work({
+mock.module(offline,{namedExports:{withOfflineRoomCapture:async work=>{
+  console.log('test-browser-started');return work({
   sceneSha256:'%s',captureSha256:'c'.repeat(64),graphics:{renderer:'synthetic'},
   captureMonitorCube:async()=>({bytes:Buffer.alloc(1024*1024*8)}),
   capturePreparedMonitor:async()=>{throw new Error('test must yield before heldouts');},
   captureMonitorTransfer:async()=>({synthetic:true}),captureMonitorWeights:async()=>raw
-})}});
+});}}});
 let reads=0;mock.method(performance,'now',()=>reads++ ? 110001 : 0);
 process.argv=[process.execPath,exporter,prepared,parent,...resume];
 await import(exporter);
@@ -60,6 +61,14 @@ await import(exporter);
                 (root/'projection.weights32').read_bytes())
             resumed=subprocess.run(command+[str(root)],capture_output=True,text=True,timeout=20,check=True)
             self.assertEqual(json.loads(resumed.stdout.splitlines()[-1])['rows'],1)
+            path=root/'projection-original.weights32';original_bytes=path.read_bytes()
+            for kind in ('missing','changed'):
+                if kind=='missing':path.unlink()
+                else:path.write_bytes(b'!'+original_bytes[1:])
+                refused=subprocess.run(command+[str(root)],capture_output=True,text=True,timeout=20)
+                self.assertNotEqual(refused.returncode,0,kind)
+                self.assertNotIn('test-browser-started',refused.stdout,kind)
+                path.write_bytes(original_bytes)
             path=root/'projection-origin.json';raw=path.read_bytes();changed=bytearray(raw);changed[0]^=1;path.write_bytes(changed)
             refused=subprocess.run(command+[str(root)],capture_output=True,text=True,timeout=20)
             self.assertNotEqual(refused.returncode,0)
