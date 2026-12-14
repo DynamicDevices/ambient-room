@@ -22,7 +22,8 @@ async function verify(ticket,secret,now) {
   const parts=ticket.split('.');
   if(parts.length!==2||!await crypto.subtle.verify('HMAC',await key(secret),decode(parts[1]),encoder.encode(parts[0])))throw Error('Invalid ticket');
   const value=JSON.parse(new TextDecoder().decode(decode(parts[0])));
-  if(value.v!==1||!Number.isSafeInteger(value.exp)||value.exp<now||value.exp>now+60)throw Error('Expired ticket');
+  // Permit up to 30 seconds of issuer clock lead; never extend ticket expiry.
+  if(value.v!==1||!Number.isSafeInteger(value.exp)||value.exp<now||value.exp>now+90)throw Error('Expired ticket');
   return value;
 }
 function cookie(request,name) {

@@ -2,6 +2,7 @@
 // Copyright 2026 Alex J Lennon. Assisted-by: Briar.
 import {watchHTML,watchCSP,logoutTransition} from './site-session-ui.mjs';
 import {logoutStep} from './site-logout.mjs';
+import {createRemoteJWKSet, jwtVerify, customFetch as joseFetch} from 'jose';
 import {ServerClient, CookieTransactionStore, StatelessStateStore} from '@auth0/auth0-server-js';
 
 export const ORIGIN = 'https://digitaltwins.briar.codes';
@@ -104,11 +105,30 @@ export function createClient(env, {fetchImpl = fetch} = {}) {
   const stateStore = new StatelessStateStore({secret: env.AUTH0_SESSION_SECRET, rolling: false,
     absoluteDuration: SESSION_SECONDS, inactivityDuration: SESSION_SECONDS,
     cookie: {name: SESSION, secure: true, sameSite: 'lax', path: '/'}}, cookies);
+  const issuer='https://briar.uk.auth0.com/';
+  const providerFetch=(url,options={})=>{
+    const target=new URL(typeof url==='string'?url:url.url??url);
+    if(target.origin!==new URL(issuer).origin)throw new Error('Unexpected identity provider');
+    return fetchImpl(url,{...options,signal:AbortSignal.timeout(10000)});
+  };
+  const keys=createRemoteJWKSet(new URL('.well-known/jwks.json',issuer),{[joseFetch]:providerFetch});
+  // The SDK validates the authorization response and claims. Explicitly verify
+  // the ID-token signature before it can create an authenticated session.
+  const verifiedFetch=async(url,options)=>{
+    const response=await providerFetch(url,options);
+    if(new URL(typeof url==='string'?url:url.url??url).pathname==='/oauth/token'&&response.ok){
+      const token=await response.clone().json();
+      if(typeof token.id_token!=='string')throw new Error('Missing identity token');
+      await jwtVerify(token.id_token,keys,{issuer,audience:env.AUTH0_CLIENT_ID,
+        algorithms:['RS256'],requiredClaims:['sub','iss','aud','exp','iat']});
+    }
+    return response;
+  };
   const client = new ServerClient({domain: env.AUTH0_DOMAIN, clientId: env.AUTH0_CLIENT_ID,
     clientSecret: env.AUTH0_CLIENT_SECRET, transactionIdentifier: TRANSACTION, stateIdentifier: SESSION,
     authorizationParams: {redirect_uri: ORIGIN + '/auth/callback', scope: 'openid profile email'},
     transactionStore: new CookieTransactionStore({secret: env.AUTH0_SESSION_SECRET}, cookies), stateStore,
-    customFetch: (url, options) => fetchImpl(url, {...options, signal: AbortSignal.timeout(10000)}),
+    customFetch: verifiedFetch,
   });
   return {client, stateStore};
 }

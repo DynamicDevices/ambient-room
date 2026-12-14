@@ -24,13 +24,14 @@ export function makeHandler({authenticate=makeAuth(),now=Date.now,feed}={}) {
       stopAt,ongoing,now,feed,viewerSession:async request=>{
         const auth=await authenticate(request,env);
         const response=requireResource(request,auth,'ambient-room');
-        return response?{response}:{expiresAt:auth.expiresAt};
+        // Force a new policy-checked handshake at least once per minute.
+        return response?{response}:{expiresAt:Math.min(auth.expiresAt,now()+60_000)};
       }})(request,env);
-    if(request.method==='GET' && response.status===200 && response.headers.get('Content-Type')?.includes('text/html')){
+    if(['GET','HEAD'].includes(request.method) && response.status===200 && response.headers.get('Content-Type')?.includes('text/html')){
       const headers=new Headers(response.headers);
       for(const name of ['Content-Length','ETag','Content-Encoding'])headers.delete(name);
       headers.set('Content-Security-Policy',watchCSP(headers.get('Content-Security-Policy')));
-      return new Response(watchHTML(await response.text()),{status:response.status,headers});
+      return new Response(request.method==='HEAD'?null:watchHTML(await response.text()),{status:response.status,headers});
     }
     return response;
   };

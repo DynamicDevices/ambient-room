@@ -75,3 +75,22 @@ test('HEAD denials and authentication responses never include response bodies',a
  const response=await denied(new Request(origin+'/',{method:'HEAD'}),env);
  assert.ok(response.status>=400);assert.equal(await response.text(),'');
 });
+
+test('new-host sockets expire within a minute and reconnect checks updated invitations',async()=>{
+ let current={...identity,expiresAt:now+3600000},expires;
+ const handler=makeHandler({authenticate:async()=>current,now:()=>now});
+ const settings={...env,DIGITALTWINS_LIFETIME:'ongoing',TALL_LAMP:{idFromName:()=> 'lamp',get:()=>({fetch:async(url,init)=>{expires=Number(init.headers['X-Session-Expires']);return new Response('synthetic socket', {status:200});}})}};
+ delete settings.DIGITALTWINS_STOP_AT;
+ const request=()=>new Request(origin+'/api/live/room',{headers:{Upgrade:'websocket',Origin:origin}});
+ assert.equal((await handler(request(),settings)).status,200);assert.equal(expires,now+60000);
+ current={...current,policy:{}};assert.equal((await handler(request(),settings)).status,403);
+});
+test('authenticated HEAD matches transformed HTML security headers without stale entity metadata',async()=>{
+ const handler=makeHandler({authenticate:async()=>identity,now:()=>now});
+ const settings={...env,ASSETS:{fetch:async()=>new Response('<html><body>Room</body></html>',{headers:{'Content-Type':'text/html','Content-Length':'36',ETag:'original','Content-Encoding':'identity'}})}};
+ const get=await handler(new Request(origin+'/'),settings);
+ const head=await handler(new Request(origin+'/',{method:'HEAD'}),settings);
+ assert.equal(head.status,200);assert.equal(await head.text(),'');
+ assert.equal(head.headers.get('Content-Security-Policy'),get.headers.get('Content-Security-Policy'));
+ for(const name of ['Content-Length','ETag','Content-Encoding'])assert.equal(head.headers.get(name),null);
+});
