@@ -69,7 +69,7 @@ test('HEAD denials and authentication responses never include response bodies',a
  const anonymous=makeHandler({now:()=>now});
  for(const path of ['/','/source.tar.gz','/auth/account','/auth/session']) {
   const response=await anonymous(new Request(origin+path,{method:'HEAD'}),env);
-  assert.ok(response.status>=400);assert.equal(await response.text(),'');
+  assert.equal(response.status,path.startsWith('/auth/')?200:401);assert.equal(await response.text(),'');
  }
  const denied=makeHandler({authenticate:async()=>({...identity,policy:{}}),now:()=>now});
  const response=await denied(new Request(origin+'/',{method:'HEAD'}),env);
@@ -93,4 +93,12 @@ test('authenticated HEAD matches transformed HTML security headers without stale
  assert.equal(head.status,200);assert.equal(await head.text(),'');
  assert.equal(head.headers.get('Content-Security-Policy'),get.headers.get('Content-Security-Policy'));
  for(const name of ['Content-Length','ETag','Content-Encoding'])assert.equal(head.headers.get(name),null);
+});
+
+test('early lifetime failures are bodyless for HEAD',async()=>{
+ const handler=makeHandler({authenticate:async()=>identity,now:()=>now});
+ for(const settings of [{...env,DIGITALTWINS_LIFETIME:'invalid'},{...env,DIGITALTWINS_STOP_AT:new Date(now-1).toISOString()}]) {
+  const response=await handler(new Request(origin+'/auth/session',{method:'HEAD'}),settings);
+  assert.equal(response.status,503);assert.equal(await response.text(),'');
+ }
 });

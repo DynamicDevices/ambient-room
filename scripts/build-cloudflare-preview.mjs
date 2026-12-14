@@ -36,7 +36,8 @@ const musicModules=['room-christmas-pcm-worker.js','room-christmas-pcm.js','room
 for(const file of ['room3d.css',...musicModules])await copyFile(join(root,'public',file),join(assets,file));
 for(const file of ['LICENSE','ATTRIBUTION.md'])await copyFile(join(root,file),join(assets,file));
 await writeFile(join(assets,'THIRD_PARTY_NOTICES.txt'),await readFile(join(root,'public/THIRD_PARTY_NOTICES.txt'),'utf8')+'\n\nWorker JWT verification: jose 6.3.1\n\n'+await readFile(join(root,'node_modules/jose/LICENSE.md'),'utf8'),{mode:0o600});
-if(digitaltwins){
+// Corresponding source includes both entrypoints in every build.
+{
   const notices=[];
   for(const name of ['@auth0/auth0-server-js','@auth0/auth0-auth-js','openid-client','oauth4webapi']){
     const dir=join(root,'node_modules',name);

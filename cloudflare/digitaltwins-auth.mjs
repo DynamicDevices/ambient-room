@@ -134,27 +134,39 @@ export function createClient(env, {fetchImpl = fetch} = {}) {
 }
 
 export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
-  return async function authenticate(request, env) {
+  let clientKey, bundle, activeAuth=0;
+  const authenticate=async function(request, env) {
     const url = new URL(request.url);
     if (url.origin !== ORIGIN) return {response: privateResponse('Not found', 404)};
     let context, client, stateStore, policy;
     try {
       context = cookieContext(request);
       policy = accessPolicy(env.DIGITALTWINS_ACCESS);
-      ({client, stateStore} = clientFactory(env));
+      const key=JSON.stringify([env.AUTH0_DOMAIN,env.AUTH0_CLIENT_ID,env.AUTH0_CLIENT_SECRET,env.AUTH0_SESSION_SECRET]);
+      if(!bundle||key!==clientKey){bundle=clientFactory(env);clientKey=key;}
+      ({client,stateStore}=bundle);
     } catch { return {response: privateResponse('Sign-in is not configured', 503)}; }
     const respond = response => ({response: finish(response, context)});
+    // Bound provider work per isolate; caches persist across login requests.
+    const runAuth=async operation=>{
+      if(activeAuth>=4)return respond(privateResponse('Sign-in busy; please retry shortly.',429,{'Retry-After':'1'}));
+      activeAuth++;try{return await operation();}finally{activeAuth--;}
+    };
     const redirect = location => privateResponse(null, 303, {Location: location});
     try {
       if (url.pathname === '/auth/login') {
         if (request.method !== 'GET') return respond(privateResponse('Method not allowed', 405));
-        const target = await client.startInteractiveLogin({appState: {returnTo: returnPath(url.searchParams.get('returnTo'))}}, context);
-        return respond(redirect(target.href));
+        return await runAuth(async()=>{
+          const target=await client.startInteractiveLogin({appState:{returnTo:returnPath(url.searchParams.get('returnTo'))}},context);
+          return respond(redirect(target.href));
+        });
       }
       if (url.pathname === '/auth/callback') {
         if (request.method !== 'GET') return respond(privateResponse('Method not allowed', 405));
-        const result = await client.completeInteractiveLogin(url, context);
-        return respond(redirect(returnPath(result.appState?.returnTo)));
+        return await runAuth(async()=>{
+          const result=await client.completeInteractiveLogin(url,context);
+          return respond(redirect(returnPath(result.appState?.returnTo)));
+        });
       }
       if (url.pathname === '/auth/logout' || url.pathname.startsWith('/auth/logout/')) {
         if (url.pathname === '/auth/logout' && request.method !== 'POST') return respond(privateResponse('Method not allowed',405));
@@ -178,10 +190,10 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
         } catch { return respond(privateResponse('Sign-out could not complete. Return to your account and try again.', 403)); }
       }
       if (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account' && url.pathname !== '/auth/session') return respond(privateResponse('Not found', 404));
-      if (url.pathname === '/auth/account' && request.method !== 'GET') return respond(privateResponse('Method not allowed', 405));
+      if (url.pathname === '/auth/account' && !['GET','HEAD'].includes(request.method)) return respond(privateResponse('Method not allowed', 405));
       const state = await stateStore.get(SESSION, context);
       if (url.pathname === '/auth/session') {
-        if(request.method!=='GET')return respond(privateResponse('Method not allowed',405));
+        if(!['GET','HEAD'].includes(request.method))return respond(privateResponse('Method not allowed',405));
         const active=!!state?.user && Number.isFinite(state.internal?.createdAt)
           && (state.internal.createdAt+SESSION_SECONDS)*1000>now()
           && (state.sessionExpiresAt==null || state.sessionExpiresAt*1000>now());
@@ -203,6 +215,11 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
       if (!Number.isFinite(expiresAt) || expiresAt <= now()) return {context, policy, user: undefined};
       return {context, policy, user: state.user, expiresAt};
     } catch { return respond(privateResponse('Sign-in failed or session expired. Please sign in again.', 401)); }
+  };
+  return async(request,env)=>{
+    const result=await authenticate(request,env);
+    if(request.method==='HEAD'&&result.response)result.response=new Response(null,{status:result.response.status,headers:result.response.headers});
+    return result;
   };
 }
 

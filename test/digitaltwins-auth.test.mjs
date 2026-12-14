@@ -109,3 +109,25 @@ test('private invitation configuration rejects missing, extra, duplicate or mism
  }
  assert.throws(()=>accessPolicy({}));
 });
+
+test('provider work is bounded and clients refresh only when credential settings change',async()=>{
+ let factories=0,release;const waiting=new Promise(resolve=>{release=resolve;});
+ const auth=makeAuth({clientFactory:()=>{factories++;return {client:{startInteractiveLogin:async()=>{await waiting;return new URL('https://briar.uk.auth0.com/authorize');}},stateStore:{get:async()=>undefined}};}});
+ const request=()=>new Request(ORIGIN+'/auth/login');
+ const pending=Array.from({length:4},()=>auth(request(),env));
+ const blocked=await auth(request(),env);assert.equal(blocked.response.status,429);assert.equal(factories,1);
+ release();for(const result of await Promise.all(pending))assert.equal(result.response.status,303);
+ assert.equal((await auth(request(),env)).response.status,303);assert.equal(factories,1);
+ await auth(request(),{...env,AUTH0_CLIENT_SECRET:'different-synthetic-secret'});assert.equal(factories,2);
+});
+test('HEAD account and session match GET status and all auth denials are bodyless',async()=>{
+ const auth=makeAuth();
+ for(const path of ['/auth/account','/auth/session']) {
+  const get=await auth(new Request(ORIGIN+path),env);
+  const head=await auth(new Request(ORIGIN+path,{method:'HEAD'}),env);
+  assert.equal(head.response.status,get.response.status);assert.equal(await head.response.text(),'');
+ }
+ for(const [url,settings] of [[ORIGIN+'/auth/account',{}],['https://wrong.invalid/auth/account',env]]) {
+  const result=await auth(new Request(url,{method:'HEAD'}),settings);assert.equal(await result.response.text(),'');
+ }
+});

@@ -6,7 +6,7 @@ import {ORIGIN, makeAuth, requireResource, privateResponse} from './digitaltwins
 export {TallLamp} from './lamp-live.mjs';
 
 export function makeHandler({authenticate=makeAuth(),now=Date.now,feed}={}) {
-  return async (request,env) => {
+  const handle=async (request,env) => {
     // Ongoing operation must be explicit; absent/ambiguous settings fail closed.
     // This does not change the legacy host or its trial cutoff.
     const ongoing=env.DIGITALTWINS_LIFETIME==='ongoing' && env.DIGITALTWINS_STOP_AT==null;
@@ -34,6 +34,10 @@ export function makeHandler({authenticate=makeAuth(),now=Date.now,feed}={}) {
       return new Response(request.method==='HEAD'?null:watchHTML(await response.text()),{status:response.status,headers});
     }
     return response;
+  };
+  return async(request,env)=>{
+    const response=await handle(request,env);
+    return request.method==='HEAD'?new Response(null,{status:response.status,headers:response.headers}):response;
   };
 }
 export default {fetch:makeHandler()};
