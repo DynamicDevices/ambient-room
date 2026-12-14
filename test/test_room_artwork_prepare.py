@@ -12,6 +12,7 @@ from unittest.mock import patch
 import numpy as np
 sys.path.insert(0, str(Path(__file__).parents[1] / 'scripts/guest'))
 from room_artwork_prepare import ArtworkPreparer
+from room_player_artwork import PreparedPlayerArtwork
 
 
 PLAYBACK = dict(status='playing', playing=True, levels=None,
@@ -24,8 +25,8 @@ def texture(value=7):
 
 
 class ArtworkPreparationTests(unittest.TestCase):
-    def worker(self, read):
-        worker = ArtworkPreparer(SimpleNamespace(texture=read)).start()
+    def worker(self, read, **options):
+        worker = ArtworkPreparer(SimpleNamespace(texture=read),**options).start()
         self.addCleanup(worker.close)
         return worker
 
@@ -53,6 +54,96 @@ class ArtworkPreparationTests(unittest.TestCase):
         self.assertGreater(worker.request(PLAYBACK, cheerlights_color='#ffffff'), version)
         self.assertIsNotNone(worker.wait_current(2))
         self.assertEqual(len(calls), 2)
+
+    def test_prefetch_is_selected_only_by_exact_actual_request_without_writer_io(self):
+        calls=[]
+        def read(playback,**kwargs):
+            calls.append((threading.get_ident(),copy.deepcopy(playback)))
+            return texture(int(playback['elapsedSeconds']))
+        worker=self.worker(read,prefetch=True)
+        actual={**PLAYBACK,'samplePosition':0,'sampleRate':48000}
+        original=copy.deepcopy(actual)
+        first=worker.request(actual)
+        ready=worker.wait_current(2)
+        cached=worker.wait_prefetched(2)
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached.texture[0,0,0],1)
+        self.assertIs(worker.selection(),ready,'Future metadata must not become current')
+        self.assertEqual(actual,original)
+        self.assertNotIn('samplePosition',calls[1][1])
+        self.assertNotIn('sampleRate',calls[1][1])
+        self.assertTrue(all(thread!=threading.get_ident() for thread,_ in calls))
+        next_actual={**actual,'samplePosition':48000,'elapsedSeconds':1}
+        # A concurrent future lookup may run, but request()/selection() must
+        # neither read the provider nor advance any audio position.
+        worker.artwork.texture=lambda *args,**kwargs: texture(9)
+        version=worker.request(next_actual)
+        self.assertGreater(version,first)
+        self.assertEqual(worker.selection().version,version)
+        self.assertIs(worker.selection().texture,cached.texture)
+        self.assertEqual(next_actual['samplePosition'],48000)
+
+    def test_exact_prefetched_text_can_change_only_its_neutral_colour_slot(self):
+        provider=object.__new__(PreparedPlayerArtwork)
+        provider.texture=lambda playback,**kwargs:texture(int(playback['elapsedSeconds'])+7)
+        worker=ArtworkPreparer(provider,prefetch=True).start();self.addCleanup(worker.close)
+        worker.request(PLAYBACK,cheerlights_color='#112233')
+        self.assertIsNotNone(worker.wait_current(2))
+        cached=worker.wait_prefetched(2);self.assertIsNotNone(cached)
+        current=worker.selection()
+        worker.request({**PLAYBACK,'elapsedSeconds':.5},cheerlights_color='#112233')
+        self.assertIs(worker.selection(),current)
+        self.assertIs(worker._prefetched,cached,'Same-key acknowledgements must not erase the next image')
+        actual={**PLAYBACK,'elapsedSeconds':1,'samplePosition':48000,'sampleRate':48000}
+        with patch.object(provider,'texture',side_effect=AssertionError('writer file IO')):
+            worker.request(actual,cheerlights_color='#ffffff')
+            selected=worker.selection();self.assertIsNotNone(selected)
+            image=selected.texture
+            np.testing.assert_array_equal(image[22:28,600:610],255)
+            restored=image.copy();restored[22:28,600:610]=cached.texture[22:28,600:610]
+            np.testing.assert_array_equal(restored,cached.texture)
+            self.assertFalse(image.flags.writeable)
+
+    def test_prefetch_miss_keeps_current_but_actual_missing_key_fails(self):
+        worker=self.worker(lambda playback,**kwargs:texture() if playback['elapsedSeconds']==0 else None,
+                           prefetch=True)
+        worker.request(PLAYBACK)
+        ready=worker.wait_current(2)
+        self.assertIsNone(worker.wait_prefetched(2))
+        self.assertIs(worker.selection(),ready)
+        self.assertIsNone(worker.failure)
+        worker.request({**PLAYBACK,'elapsedSeconds':1})
+        self.assertIsNone(worker.wait_current(2))
+        self.assertEqual(worker.failure,'artwork-preparation-failed')
+
+    def test_prefetched_colour_or_title_cannot_satisfy_another_actual_key(self):
+        entered,release=threading.Event(),threading.Event()
+        def read(playback,**kwargs):
+            if kwargs['cheerlights_color']=='#ffffff':
+                entered.set()
+                if not release.wait(2):raise RuntimeError('missing test release')
+            return texture()
+        worker=self.worker(read,prefetch=True)
+        worker.request(PLAYBACK,cheerlights_color='#112233')
+        self.assertIsNotNone(worker.wait_current(2));self.assertIsNotNone(worker.wait_prefetched(2))
+        changed={**PLAYBACK,'elapsedSeconds':1,
+                 'tracks':[{**PLAYBACK['tracks'][0],'title':'Different actual title'}]}
+        try:
+            worker.request(changed,cheerlights_color='#ffffff')
+            self.assertTrue(entered.wait(2))
+            self.assertIsNone(worker.selection())
+            with self.assertRaises(ValueError):worker.request(None)
+            self.assertIsNone(worker._prefetched)
+        finally:release.set()
+
+    def test_next_lookup_wraps_track_without_making_an_audio_position(self):
+        playback={**PLAYBACK,'elapsedSeconds':2.9,'samplePosition':139200,'sampleRate':48000,
+                  'tracks':PLAYBACK['tracks']+[dict(id='second',title='Another original track',durationSeconds=2)]}
+        lookup=ArtworkPreparer._next_lookup(playback)
+        self.assertEqual((lookup['index'],lookup['elapsedSeconds']),(1,0))
+        self.assertNotIn('samplePosition',lookup)
+        self.assertIsNone(ArtworkPreparer._next_lookup({**PLAYBACK,
+            'tracks':[{**PLAYBACK['tracks'][0],'durationSeconds':1}]}))
 
     def test_latest_pending_only_and_metadata_detached(self):
         entered, release = threading.Event(), threading.Event()

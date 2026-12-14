@@ -13,8 +13,10 @@ import {monitorFixture} from './room-monitor-fixtures.mjs';
 import {withOfflineRoomCapture} from './offline-room-capture.mjs';
 import {frozenSamplingSource,samplingBundleBytes,boundedRegularBytes} from './monitor-sampling-source.mjs';
 import {monitorProjectionPartition} from './monitor-projection-partition.mjs';
+import {consumeWardrobeFixtureOption} from './room-wardrobe-fixture.mjs';
 const args=process.argv.slice(2),preparedMode=args.at(-1)==='--prepared-artwork'?'gpu':args.at(-1)==='--canonical-artwork'?'canonical':null;
 if(preparedMode!==null)args.pop();
+const wardrobePose=consumeWardrobeFixtureOption(args);
 let frozenBundle=null;
 if(args.includes('--scene-bundle')){
   const index=args.indexOf('--scene-bundle');
@@ -22,8 +24,8 @@ if(args.includes('--scene-bundle')){
   frozenBundle=args[index+1];assert.ok(isAbsolute(frozenBundle),'Frozen scene bundle must be an absolute path');
   args.splice(index,2);
 }
-assert.ok(args.length>=2&&args.length<=4,'Usage: export-room-monitor-sampling.mjs PRIVATE_SNAPSHOT_JSON PRIVATE_OUTPUT_PARENT [SECOND_PRIVATE_SNAPSHOT_JSON [baseline|lit|race]] [--scene-bundle ABSOLUTE_PATH] [--prepared-artwork|--canonical-artwork]');
-const {profile,seconds,values}=monitorFixture(args[3]??'baseline');
+assert.ok(args.length>=2&&args.length<=4,'Usage: export-room-monitor-sampling.mjs PRIVATE_SNAPSHOT_JSON PRIVATE_OUTPUT_PARENT [SECOND_PRIVATE_SNAPSHOT_JSON [baseline|lit|race]] [--scene-bundle ABSOLUTE_PATH] [--wardrobe open|closed] [--prepared-artwork|--canonical-artwork]');
+const {profile,seconds,values}=monitorFixture(args[3]??'baseline',{wardrobePose});
 const playback=validatedPlayerSnapshot(JSON.parse((await boundedRegularBytes(args[0],ROOM_MAX_SNAPSHOT_BYTES)).toString('utf8')));
 let heldPlayback=null;
 if(args[2]){

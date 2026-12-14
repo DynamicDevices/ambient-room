@@ -46,6 +46,19 @@ def player_artwork_key(value):
 
 
 class PreparedPlayerArtwork:
+    @staticmethod
+    def recolour(texture,colour):
+        """Change only the admitted neutral indicator, without file IO."""
+        if (not isinstance(texture,np.ndarray) or texture.dtype!=np.uint8
+                or texture.shape!=(360,640,3) or texture.flags.writeable
+                or colour is not None and (type(colour) is not str
+                    or re.fullmatch('#[0-9a-fA-F]{6}',colour) is None)):
+            raise ValueError('owned prepared artwork and validated colour required')
+        pixels=texture.copy()
+        pixels[22:28,600:610]=([90,98,107] if colour is None else
+            [int(colour[offset:offset+2],16) for offset in (1,3,5)])
+        return np.frombuffer(pixels.tobytes(),np.uint8).reshape(360,640,3)
+
     def __init__(self, root, manifest, *, player_source_sha256, allow_fixture=False):
         if (allow_fixture is not True or type(manifest) is not dict
                 or type(player_source_sha256) is not str or not re.fullmatch('[0-9a-f]{64}', player_source_sha256)
@@ -109,9 +122,7 @@ class PreparedPlayerArtwork:
             self._cached_key = key
         pixels = np.frombuffer(self._cached, np.uint8).reshape(360, 640, 3)
         if cheerlights_color is not None:
-            pixels = pixels.copy()
-            pixels[22:28, 600:610] = [int(cheerlights_color[offset:offset+2], 16) for offset in (1, 3, 5)]
-            pixels = np.frombuffer(pixels.tobytes(), np.uint8).reshape(360, 640, 3)
+            pixels = self.recolour(pixels,cheerlights_color)
         return pixels
 
     def close(self):
