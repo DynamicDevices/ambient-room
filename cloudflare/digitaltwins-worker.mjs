@@ -11,7 +11,10 @@ export function makeHandler({authenticate=makeAuth(),now=Date.now,feed}={}) {
     // This does not change the legacy host or its trial cutoff.
     const ongoing=env.DIGITALTWINS_LIFETIME==='ongoing' && env.DIGITALTWINS_STOP_AT==null;
     const validMode=env.DIGITALTWINS_LIFETIME==null||env.DIGITALTWINS_LIFETIME==='trial'||ongoing;
-    const stopAt=ongoing?Infinity:Date.parse(env.DIGITALTWINS_STOP_AT || '');
+    const stop=env.DIGITALTWINS_STOP_AT, parsedStop=Date.parse(stop||'');
+    const canonical=typeof stop==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(stop)
+      &&Number.isFinite(parsedStop)&&new Date(parsedStop).toISOString().replace('.000Z','Z')===stop.replace('.000Z','Z');
+    const stopAt=ongoing?Infinity:canonical?parsedStop:NaN;
     if(!validMode)return privateResponse('Invalid site lifetime',503);
     const url=new URL(request.url);
     if(url.pathname.startsWith('/auth/')){

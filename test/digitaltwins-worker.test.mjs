@@ -102,3 +102,11 @@ test('early lifetime failures are bodyless for HEAD',async()=>{
   assert.equal(response.status,503);assert.equal(await response.text(),'');
  }
 });
+
+test('runtime rejects ambiguous or normalized trial cutoffs',async()=>{
+ const handler=makeHandler({authenticate:async()=>identity,now:()=>now});
+ for(const cutoff of ['2030-01-01','2030-01-01T00:00:00+00:00','2030-02-30T00:00:00Z']) {
+  const response=await handler(new Request(origin+'/'),{...env,DIGITALTWINS_STOP_AT:cutoff});
+  assert.equal(response.status,503);
+ }
+});

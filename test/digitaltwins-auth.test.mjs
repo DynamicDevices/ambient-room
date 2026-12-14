@@ -131,3 +131,9 @@ test('HEAD account and session match GET status and all auth denials are bodyles
   const result=await auth(new Request(url,{method:'HEAD'}),settings);assert.equal(await result.response.text(),'');
  }
 });
+
+test('malformed logout keys fail as configuration errors before starting a handshake',async()=>{
+ const result=await makeAuth()(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Origin:ORIGIN}}),{...env,BRIAR_LOGOUT_SECRET:'not-a-key'});
+ assert.equal(result.response.status,503);assert.equal(result.response.headers.get('Location'),null);
+ assert.ok(!result.response.headers.getSetCookie().some(c=>c.includes('logout_intent')));
+});

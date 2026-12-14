@@ -170,7 +170,7 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
       }
       if (url.pathname === '/auth/logout' || url.pathname.startsWith('/auth/logout/')) {
         if (url.pathname === '/auth/logout' && request.method !== 'POST') return respond(privateResponse('Method not allowed',405));
-        if (!env.BRIAR_LOGOUT_SECRET) return respond(privateResponse('Shared sign-out is not configured', 503));
+        if (!/^[a-f0-9]{64}$/.test(env.BRIAR_LOGOUT_SECRET||'')) return respond(privateResponse('Shared sign-out is not configured', 503));
         try {
           const provider = new URL('https://briar.uk.auth0.com/v2/logout');
           provider.searchParams.set('client_id', env.AUTH0_CLIENT_ID);
