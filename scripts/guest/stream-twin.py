@@ -174,9 +174,11 @@ def encode_twin(media, assets, target, deadline, snapshot, *, network=False,
         video.codec_context.thread_count = 2
         video.codec_context.time_base = Fraction(1, FPS)
         kbps = bitrate // 1000
-        # Leave CPU headroom for the full-light room and RTMPS transport.
-        # Format, bitrate/VBV, keyframes and the real-time guard are unchanged.
-        video.options = {'preset': 'superfast', 'tune': 'zerolatency',
+        # Full-room native composition shares the existing one-CPU budget with
+        # encoding. Keep legacy selection unchanged; the diagnostic whole-room
+        # path trades compression efficiency for bounded encoding time. Format,
+        # bitrate/VBV, keyframes and the two-second lag guard are unchanged.
+        video.options = {'preset': 'ultrafast' if frame_source is not None else 'superfast', 'tune': 'zerolatency',
                          'x264-params': ('bitrate=%d:vbv-maxrate=%d:vbv-bufsize=%d:'
                                          'nal-hrd=cbr:filler=1:keyint=40:min-keyint=40:'
                                          'scenecut=0:bframes=0') % (kbps, kbps, kbps * 2)}

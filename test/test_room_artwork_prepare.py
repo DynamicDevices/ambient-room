@@ -12,7 +12,7 @@ from unittest.mock import patch
 import numpy as np
 sys.path.insert(0, str(Path(__file__).parents[1] / 'scripts/guest'))
 from room_artwork_prepare import ArtworkPreparer
-from room_player_artwork import PreparedPlayerArtwork
+from room_player_artwork import PreparedPlayerArtwork, player_artwork_key
 
 
 PLAYBACK = dict(status='playing', playing=True, levels=None,
@@ -25,6 +25,50 @@ def texture(value=7):
 
 
 class ArtworkPreparationTests(unittest.TestCase):
+    def test_initial_crossfade_and_end_caption_use_only_exact_prepared_images(self):
+        calls=[]
+        def read(playback,**kwargs):
+            calls.append(threading.get_ident())
+            return texture(int(playback['elapsedSeconds'])+7)
+        worker=self.worker(read,prefetch=True)
+        actual={**copy.deepcopy(PLAYBACK),'samplePosition':0,'sampleRate':48000}
+        actual['mix']=[dict(tracks=copy.deepcopy(actual['tracks']),index=0,elapsedSeconds=0,gain=gain)
+                       for gain in (1,0)]
+        original=copy.deepcopy(actual)
+        worker.request(actual)
+        initial=worker.wait_current(2)
+        self.assertIsNotNone(worker.wait_prefetched(2))
+        self.assertIs(worker.selection(),initial)
+        self.assertLessEqual(len(worker._future_images),5)
+        with worker._condition:
+            # Freeze only the reader thread, not request()/selection(). All
+            # three actual caption changes must already be in memory.
+            with patch.object(worker.artwork,'texture',side_effect=AssertionError('writer IO')):
+                for second,caption,sample in ((.05,PLAYBACK['tracks'][0]['title'],2400),
+                                             (1,PLAYBACK['tracks'][0]['title'],48000),
+                                             (1.05,None,50400)):
+                    produced={**actual,'elapsedSeconds':second,'transitionTitle':caption,
+                              'samplePosition':sample}
+                    worker.request(produced)
+                    selected=worker.selection()
+                    self.assertIsNotNone(selected)
+                    self.assertEqual(selected.key[0],player_artwork_key(produced))
+                    self.assertEqual(produced['samplePosition'],sample)
+        self.assertEqual(actual,original)
+        self.assertTrue(all(thread!=threading.get_ident() for thread in calls))
+
+    def test_two_source_lookahead_is_bounded_and_contains_no_audio_clock(self):
+        actual=copy.deepcopy(PLAYBACK)
+        actual.update(samplePosition=0,sampleRate=48000)
+        other=[dict(id='second',title='Second source',durationSeconds=3)]
+        actual['mix']=[dict(tracks=actual['tracks'],index=0,elapsedSeconds=0),
+                       dict(tracks=other,index=0,elapsedSeconds=0)]
+        lookups=ArtworkPreparer._lookups(actual)
+        self.assertEqual(len(lookups),5)
+        self.assertEqual(len({player_artwork_key(row) for row in lookups}),5)
+        self.assertTrue(all('samplePosition' not in row and 'sampleRate' not in row for row in lookups))
+        self.assertTrue(all(row['tracks']==actual['tracks'] for row in lookups))
+
     def worker(self, read, **options):
         worker = ArtworkPreparer(SimpleNamespace(texture=read),**options).start()
         self.addCleanup(worker.close)
