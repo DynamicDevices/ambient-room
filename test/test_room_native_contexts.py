@@ -70,6 +70,25 @@ class ContextSelectionTests(unittest.TestCase):
         return graph, {}
 
     @patch('room_native_config.load_offline_runtime')
+    def test_playback_startup_delegates_to_owned_graph_and_remembers_frame(self, load):
+        load.side_effect = self.load
+        owner = self.runtime()
+        playback = {'samplePosition':0}
+        with owner:
+            # Startup must delegate playback priming, not just base lighting.
+            def load_player(*args,**kwargs):
+                graph,initial = self.load(*args,**kwargs)
+                graph.prime_with_playback.side_effect = lambda state,now,elapsed,audio,timeout:graph(state,now,elapsed)
+                return graph,initial
+            load.side_effect = load_player
+            image = owner.prime_with_playback(self.a,NOW,0,playback,timeout=1)
+            self.assertEqual(image.shape,(4,8,3))
+            graph = self.graphs[-1]
+            self.assertIs(graph.prime_with_playback.call_args.args[3],playback)
+            graph.prime.assert_not_called()
+            self.assertIsNotNone(owner._previous)
+
+    @patch('room_native_config.load_offline_runtime')
     def test_selects_reuses_parameters_and_closes_before_next_load(self, load):
         load.side_effect = self.load
         owner = self.runtime()

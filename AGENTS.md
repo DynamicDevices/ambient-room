@@ -1,5 +1,17 @@
 # Ambient Room project instructions
 
+## Qualification order and reuse
+
+Alex requested staged testing on15December2026 to catch integration faults before
+hours of capture. For the next qualification use `docs/qualification.md` and
+`scripts/qualify-room.py`: preflight → short actual native/player/audio video and
+full decode → representative motion/lighting/track cases → exhaustive proof →
+final candidate writer/media validation. Reuse only content-bound verified
+results within their actual dependency closure. Keep every final numerical,
+review/CI and authority gate; smoke is not final acceptance. Do not edit running
+pinned applications or restart capture to adopt this ordering. Private plans
+and assets stay outside public source.
+
 ## P0 — Carry forward the h/t to Hans
 
 Alex's explicit instruction in this chat on 9 December 2026: “there must always be a hat tip (h/t) to hans on any other project that uses this as a baseline”.

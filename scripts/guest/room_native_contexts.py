@@ -216,6 +216,12 @@ class NativeRoomContexts:
         finally:self._graph.release()
 
     def prime(self,snapshot,now,elapsed,*,timeout):
+        return self._prime(snapshot,now,elapsed,timeout=timeout)
+
+    def prime_with_playback(self,snapshot,now,elapsed,playback,*,timeout):
+        return self._prime(snapshot,now,elapsed,timeout=timeout,playback=playback)
+
+    def _prime(self,snapshot,now,elapsed,*,timeout,playback=None):
         # Only startup/tests wait. The normal frame path never waits for loading.
         if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<0:
             raise ValueError('finite nonnegative startup wait required')
@@ -229,7 +235,9 @@ class NativeRoomContexts:
                 raise ValueError('native context failed; no unchanged automatic retry')
         runtime=self._acquire(request,timeout=deadline-time.monotonic())
         try:
-            image=runtime.prime(snapshot,now,elapsed,timeout=max(0.,deadline-time.monotonic()))
+            remaining=max(0.,deadline-time.monotonic())
+            image=(runtime.prime(snapshot,now,elapsed,timeout=remaining) if playback is None else
+                   runtime.prime_with_playback(snapshot,now,elapsed,playback,timeout=remaining))
             self._remember(image,request,runtime.presentation_state)
             return image
         finally:self._graph.release()
