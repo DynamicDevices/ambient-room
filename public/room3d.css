@@ -17,3 +17,6 @@ body.panorama-capture .controls, body.panorama-capture .workspace>aside,
 body.panorama-capture .notes, body.panorama-capture .scene-caption,
 body.panorama-capture footer { visibility: hidden; }
 body.panorama-capture .viewport { position: static; border: 0; }
+.briar-account{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;min-width:44px;max-width:100%;margin:.5rem;padding:.65rem 1rem;border:1px solid #e0c599;border-radius:.5rem;background:#e0c599;color:#142321;font:inherit;font-weight:650;line-height:1.2;text-decoration:none}
+.briar-account:hover{background:#f0d7b0;color:#142321}
+.briar-account:focus-visible{outline:3px solid #e0c599;outline-offset:3px}
