@@ -5,7 +5,7 @@ import {logoutStep} from './site-logout.mjs';
 import {createRemoteJWKSet, jwtVerify, customFetch as joseFetch} from 'jose';
 import {ServerClient, CookieTransactionStore, StatelessStateStore} from '@auth0/auth0-server-js';
 
-export const ORIGIN = 'https://digitaltwins.briar.codes';
+export const ORIGIN = 'https://sandbox.briar.codes';
 export const SESSION = '__Host-dt_session';
 const TRANSACTION = '__Host-dt_transaction';
 const SESSION_SECONDS = 3600;
@@ -207,7 +207,7 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
           && (state.internal.createdAt + SESSION_SECONDS) * 1000 > now()
           && (state.sessionExpiresAt == null || state.sessionExpiresAt * 1000 > now());
         const message = signedIn
-          ? '<p>You are signed in to Briar. Private rooms require an invitation.</p><div class="briar-account-actions"><a href="https://briar.codes/auth/login?returnTo=%2F">Briar home</a><a href="/">Open ambient room</a><form method="post" action="/auth/logout"><button type="submit">Sign out</button></form></div>'
+          ? '<p>You are signed in to Briar. Private rooms require an invitation.</p><div class="briar-account-actions"><a href="https://briar.codes/auth/login?returnTo=%2F">Briar home</a><a href="/">Open Digital Sandbox</a><form method="post" action="/auth/logout"><button type="submit">Sign out</button></form></div>'
           : '<div class="briar-account-actions"><a href="/auth/login">Sign in</a></div>';
         const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your Briar account</title><style>'+ACCOUNT_CSS+'</style><body><main><h1>Your Briar account</h1>' + message + '</main></body></html>';
         const csp="default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src '"+ACCOUNT_STYLE_HASH+"'";

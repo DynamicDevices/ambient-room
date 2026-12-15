@@ -21,7 +21,7 @@ export function digitaltwinsSettings(settings,now=Date.now()) {
   return {
     name: 'digitaltwins-ambient',
     main: fileURLToPath(new URL('../cloudflare/digitaltwins-worker.mjs',import.meta.url)),
-    routes: [{pattern:'digitaltwins.briar.codes',custom_domain:true}],
+    routes: [{pattern:'sandbox.briar.codes',custom_domain:true}],
     vars: {AUTH0_DOMAIN:settings.AUTH0_DOMAIN, AUTH0_CLIENT_ID:settings.AUTH0_CLIENT_ID,
       DIGITALTWINS_ACCESS:JSON.stringify(policy), ...(ongoing?{DIGITALTWINS_LIFETIME:'ongoing'}:{DIGITALTWINS_STOP_AT:settings.DIGITALTWINS_STOP_AT})},
   };

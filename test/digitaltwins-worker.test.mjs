@@ -1,14 +1,47 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {makeHandler} from '../cloudflare/digitaltwins-worker.mjs';
+import {makeHandler as legacyHandler} from '../cloudflare/worker.mjs';
 import {makeAuth,cookies,SESSION} from '../cloudflare/digitaltwins-auth.mjs';
 import {env as authEnv} from './digitaltwins-fixtures.mjs';
-const origin='https://digitaltwins.briar.codes';
+const origin='https://sandbox.briar.codes';
 const now=Date.now();
 const env={...authEnv,DIGITALTWINS_STOP_AT:new Date(now+60000).toISOString(),
   ASSETS:{fetch:async()=>new Response('room')}};
 const identity={user:{sub:'google-oauth2|viewer',email_verified:true,email:'viewer@example.invalid'},expiresAt:now+30000,
   policy:{'ambient-room':{visibility:'private',subjects:[],emails:['viewer@example.invalid']}}};
+
+test('sandbox directory and dedicated room use distinct assets behind the same private gate',async()=>{
+ const calls=[];
+ const settings={...env,ASSETS:{fetch:async request=>{calls.push(new URL(request.url).pathname);return new Response('asset');}}};
+ const invited=makeHandler({authenticate:async()=>identity,now:()=>now});
+ const paths=new Map([['/','/sandbox.html'],['/index.html','/sandbox.html'],['/rooms/alex/','/room3d.html'],['/sandbox.css','/sandbox.css']]);
+ for(const [path,asset]of paths){
+  assert.equal((await invited(new Request(origin+path),settings)).status,200);
+  assert.equal(calls.at(-1),asset);
+  const head=await invited(new Request(origin+path,{method:'HEAD'}),settings);
+  assert.equal(head.status,200);assert.equal(await head.text(),'');
+ }
+ for(const [auth,status]of [[{policy:{}},401],[{...identity,policy:{}},403]]){
+  const denied=makeHandler({authenticate:async()=>auth,now:()=>now});
+  const before=calls.length;
+  for(const path of paths.keys())assert.equal((await denied(new Request(origin+path),settings)).status,status);
+  assert.equal(calls.length,before);
+ }
+ assert.equal((await invited(new Request('https://digitaltwins.briar.codes/'),settings)).status,404);
+ const legacy=legacyHandler({now:()=>now,stopAt:now+60000,viewerSession:async()=>({expiresAt:now+30000})});
+ assert.equal((await legacy(new Request('https://ambient.dynamicdevices.co.uk/'),settings)).status,200);
+ assert.equal(calls.at(-1),'/room3d.html');
+ assert.equal((await legacy(new Request('https://ambient.dynamicdevices.co.uk/rooms/alex/'),settings)).status,404);
+});
+
+test('directory links real experiments, separate avatar access and visible source/credit',async()=>{
+ const html=await readFile(new URL('../public/sandbox.html',import.meta.url),'utf8');
+ for(const target of ['/rooms/alex/','/polycam/alsoldroom/','/polycam/alsnewroom/','https://briar.codes/avatar/','https://briar.codes/avatar/gym/','/auth/account','/source.tar.gz','/LICENSE','/ATTRIBUTION.md','/THIRD_PARTY_NOTICES.txt'])assert.ok(html.includes('href="'+target+'"'));
+ for(const label of ['Digital Sandbox','Hans Scharler','CheerLights Live / Dial-Up Dusk','approximate model','Avatar access is separate'])assert.ok(html.includes(label));
+ assert.doesNotMatch(html,/<iframe|<script|https?:\/\/[^" ]*polycam/i);
+});
 
 test('new ambient entrypoint requires explicit stop time and room authorization',async()=>{
   const handler=makeHandler({authenticate:async()=>identity,now:()=>now});

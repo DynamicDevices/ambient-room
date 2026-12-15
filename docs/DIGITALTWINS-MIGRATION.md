@@ -1,6 +1,29 @@
-# Digital twins migration candidate
+# Digital Sandbox migration candidate
 
-This candidate moves the ambient experience to `digitaltwins.briar.codes` with
+## Directory and dedicated room
+
+The candidate hostname is `sandbox.briar.codes`. Its private root directory
+links to Alex's interactive room at `/rooms/alex/`, the existing old/new Polycam
+scans, and the main site's avatar lab and Godot browser playground. The avatar
+links do not grant avatar access. The directory retains the existing
+`ambient-room` invitation gate; no room, asset, source archive or live feed is
+made public by this change. Alex's room is an approximate photo-referenced model,
+not a measured scan. Missing observations remain unknown.
+
+Only the Auth0 sandbox wrapper maps the root to the directory. The legacy
+`ambient.dynamicdevices.co.uk` entrypoint and its original access/trial behavior
+are unchanged. `/explore/` and `/room3d.html` remain private room aliases on the
+new host. The generated room includes a return link to the directory. Both
+directory assets and corresponding source are included in the frozen build.
+
+The old `digitaltwins.briar.codes` origin is not accepted by this candidate's
+cookie, logout or live-feed checks. Activation requires exact new callback,
+allowed-origin/logout and Cloudflare/main release approval; changing these
+source files does not activate the hostname. Inventory old DNS/routing before
+any retirement, preserve active services and rollback needs, and remove only
+exact approved unused entries. Keep private credential bindings out of source.
+
+This candidate moves the ambient experience to `sandbox.briar.codes` with
 Auth0 login. It does not deploy or retire the existing site. The companion
 `DynamicDevices/polycam-rooms` candidate owns `/auth/*` and the two existing
 polycam room paths. Keep private scan assets in that private repository.
@@ -9,7 +32,7 @@ polycam room paths. Keep private scan assets in that private repository.
 
 Use a dedicated **Regular Web Application** in `briar.uk.auth0.com`, on Auth0
 Free, with Google, GitHub and email/password connections. Configure exactly
-`https://digitaltwins.briar.codes/auth/callback` as its callback and
+`https://sandbox.briar.codes/auth/callback` as its callback and
 `https://briar.codes/?signedout=1` as its logout return URL. Do not reuse the
 telemetry client, its secret or its client-specific Action. Shared-connection
 changes require coordination before activation. No paid Organizations or MFA
@@ -44,7 +67,7 @@ before activation. No live membership changes are implied by this source.
 The ambient builder accepts `--room --digitaltwins` and a private settings file.
 It outputs a separate allowlisted asset package, corresponding source, integrity
 manifest and configuration for `digitaltwins-ambient`. The legacy mode remains
-available. The new custom domain is `digitaltwins.briar.codes`; the companion
+available. The new custom domain is `sandbox.briar.codes`; the companion
 Worker's more-specific routes handle `/auth/*` and `/polycam/...`.
 
 Generate `AUTH0_SESSION_SECRET` as 32 cryptographically random bytes encoded as
@@ -60,7 +83,7 @@ ambiguous configuration fails closed. Sessions and observations still expire;
 the legacy host's trial cutoff is unchanged.
 
 Human login does not authenticate the publisher. Its new endpoint is
-`https://digitaltwins.briar.codes/state`, preserving the existing HMAC, bounded
+`https://sandbox.briar.codes/state`, preserving the existing HMAC, bounded
 body, freshness and replay checks. Changing the source publisher's endpoint and
 any credentials requires its own exact resource coverage in the cutover plan.
 The new Worker gets its own Durable Object namespace; a fresh namespace is not

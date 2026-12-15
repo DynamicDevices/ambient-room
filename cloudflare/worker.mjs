@@ -44,7 +44,7 @@ function protect(response,head=false){
 // alternate route, service binding or forged identity header cannot serve assets.
 export const TRIAL_END=Date.parse('2026-12-12T00:47:12Z');
 export function makeHandler({keys=remoteKeys,feed=cheerlights,now=Date.now,host=HOST,
-  publishHost=PUBLISH_HOST,stopAt=TRIAL_END,ongoing=false,viewerSession}={}){
+  publishHost=PUBLISH_HOST,stopAt=TRIAL_END,ongoing=false,viewerSession,assetOverrides=new Map()}={}){
   return async function(request,env){
     const url=new URL(request.url),head=request.method==='HEAD';
     const reject=(message,status)=>protect(new Response(message,{status}),head);
@@ -91,7 +91,7 @@ export function makeHandler({keys=remoteKeys,feed=cheerlights,now=Date.now,host=
     if(url.pathname==='/api/cheerlights'){
       return protect(Response.json(await feed()),head);
     }
-    const path=assets.get(url.pathname);
+    const path=assetOverrides.get(url.pathname)??assets.get(url.pathname);
     if(!path)return reject('Not found',404);
     const assetURL=new URL(path,url.origin);
     // Drop query parameters and inbound cookies/identity headers at the binding.

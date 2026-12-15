@@ -12,7 +12,7 @@ function fixture(origin,{ok=true,destination,error=false}={}) {
   const fetch=async(url,options)=>{
     requests.push({url,options:JSON.parse(JSON.stringify(options))});
     if(error)throw Error('Network failed');
-    return {ok,json:async()=>({location:destination??(origin==='https://briar.codes'?'https://digitaltwins.briar.codes':'https://briar.codes')+'/auth/logout/prepare?ticket=synthetic'})};
+    return {ok,json:async()=>({location:destination??(origin==='https://briar.codes'?'https://sandbox.briar.codes':'https://briar.codes')+'/auth/logout/prepare?ticket=synthetic'})};
   };
   vm.runInNewContext(LOGOUT_SCRIPT,{document,fetch,URL,location:{origin,replace:url=>destinations.push(url)}});
   let prevented=0;
@@ -21,7 +21,7 @@ function fixture(origin,{ok=true,destination,error=false}={}) {
 }
 
 test('logout uses a same-origin CORS POST, then a separate validated navigation',async()=>{
-  for(const origin of ['https://briar.codes','https://digitaltwins.briar.codes']){
+  for(const origin of ['https://briar.codes','https://sandbox.briar.codes']){
     const f=fixture(origin);await f.submit();
     assert.equal(f.prevented(),1);assert.equal(f.requests.length,1);
     assert.deepEqual(f.requests[0],{url:'/auth/logout',options:{method:'POST',mode:'cors',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'}}});
@@ -30,7 +30,7 @@ test('logout uses a same-origin CORS POST, then a separate validated navigation'
   }
 });
 test('failed logout stays on the page, reports failure and permits an explicit retry',async()=>{
-  for(const options of [{ok:false},{error:true},{destination:'https://evil.invalid/auth/logout/prepare'},{destination:'https://digitaltwins.briar.codes/auth/logout/finish'},{destination:'https://user@digitaltwins.briar.codes/auth/logout/prepare'}]){
+  for(const options of [{ok:false},{error:true},{destination:'https://evil.invalid/auth/logout/prepare'},{destination:'https://sandbox.briar.codes/auth/logout/finish'},{destination:'https://user@sandbox.briar.codes/auth/logout/prepare'}]){
     const f=fixture('https://briar.codes',options);await f.submit();
     assert.equal(f.destinations.length,0);assert.match(f.messages[0].textContent,/could not complete/);
     await f.submit();assert.equal(f.requests.length,2);assert.equal(f.messages.length,1);
