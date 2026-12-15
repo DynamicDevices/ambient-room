@@ -112,11 +112,7 @@ function initialise() {
   footprint.closePath();
   const floor=new THREE.Mesh(new THREE.ShapeGeometry(footprint),mat('carpet','#a69c89'));floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;room.add(floor);
   box(4.62,.16,4.6,0,-.10,.15,mat('base','#66635c'));
-  // Tiny deterministic flecks suggest carpet without loading a photograph.
-  const points=[];let seed=47;const rand=()=>{seed=(1664525*seed+1013904223)>>>0;return seed/4294967296;};
-  for(let i=0;i<1900;i++)points.push((rand()-.5)*4.42,.006,(rand()-.5)*4.35+.15);
-  const carpetGeometry=new THREE.BufferGeometry();carpetGeometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
-  room.add(new THREE.Points(carpetGeometry,new THREE.PointsMaterial({color:'#c1b6a0',size:.013,transparent:true,opacity:.32})));
+  // Keep the carpet even: scattered flecks read as debris in the room view.
   const leftWall=wallBetween([-2.25,2.4],[-2.25,-2.05],2.65);
   const rightWall=makeRoomEntryWall({wall,trim,metal,inset:mat('doorInset','#d9d4c8')});room.add(rightWall);
   // Keep the guest-couch backdrop visible from inside. Its exterior face is
