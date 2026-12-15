@@ -2,10 +2,13 @@
 # Assisted-by: Briar. h/t Hans Scharler — CheerLights Live / Dial-Up Dusk.
 """Event-controlled artwork ownership and latest-only worker tests."""
 import copy
+import hashlib
 from pathlib import Path
 import sys
 import threading
+import tempfile
 import unittest
+import wave
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -14,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).parents[1] / 'scripts/guest'))
 from room_artwork_prepare import ArtworkPreparer
 from room_player_artwork import PreparedPlayerArtwork, player_artwork_key
 from room_seasonal_audio import SeasonalAudioSource, RATE, FRAME_SAMPLES
+from room_playlist_audio import PlaylistAudioSource
 
 
 PLAYBACK = dict(status='playing', playing=True, levels=None,
@@ -144,6 +148,51 @@ class ArtworkPreparationTests(unittest.TestCase):
             self.assertEqual(calls.count(key),counts[key],'Retained key was decoded again')
             selected=next(row for row in (*worker._future_images,worker.selection()) if row.key[0]==key)
             self.assertIs(selected.texture,image)
+
+    def test_mix_only_track_changes_refresh_without_invalidating_current_image(self):
+        temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
+        path=Path(temporary.name)/'other-playlist.wav'
+        with wave.open(str(path),'wb') as out:
+            out.setparams((1,2,RATE,0,'NONE','not compressed'))
+            out.writeframes(np.full(3*RATE,3000,dtype='<i2').tobytes())
+        manifest=dict(schema=1,sampleRate=RATE,channels=1,frames=3*RATE,
+            wavSha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            tracks=[dict(id=str(index),title=f'Other track {index}',startFrame=index*RATE,frames=RATE)
+                    for index in range(3)])
+        playlist=PlaylistAudioSource(path,manifest);self.addCleanup(playlist.close)
+        source=SeasonalAudioSource(np.full(RATE,1000,dtype=np.int16),playlist,lambda:None)
+        worker=self.worker(lambda *args,**kwargs:texture(),prefetch=True)
+        with patch('room_seasonal_audio.christmas_enabled',return_value=False):
+            source.render();initial=source.playback(0)
+            version=worker.request(initial)
+            selected=worker.wait_current(2)
+            self.assertIsNotNone(worker.wait_prefetched(2))
+            while source.position<int(2.1*RATE):
+                position=source.position;source.render();actual=source.playback(position)
+                self.assertEqual(worker.request(actual),version)
+                self.assertIs(worker.selection(),selected)
+                self.assertIsNotNone(worker.wait_prefetched(2))
+        self.assertEqual(actual['mix'][1]['index'],2)
+        with patch('room_seasonal_audio.christmas_enabled',return_value=True):
+            source.render();position=source.position;source.render()
+            produced=source.playback(position)
+        self.assertEqual(produced['transitionTitle'],'Other track 2')
+        with worker._condition:
+            with patch.object(worker.artwork,'texture',side_effect=AssertionError('writer IO')):
+                worker.request(produced)
+                self.assertIsNotNone(worker.selection())
+                self.assertEqual(worker.selection().key[0],player_artwork_key(produced))
+
+    def test_mix_signature_ignores_gain_subsecond_progress_and_pcm_clock(self):
+        actual=copy.deepcopy(PLAYBACK)
+        actual['mix']=[dict(tracks=actual['tracks'],index=0,elapsedSeconds=.1,gain=gain)
+                       for gain in (1,0)]
+        changed=copy.deepcopy(actual)
+        changed.update(samplePosition=20000,sampleRate=RATE)
+        for row in changed['mix']:row.update(gain=.5,elapsedSeconds=.4,samplePosition=20000)
+        self.assertEqual(ArtworkPreparer._mix_key(actual),ArtworkPreparer._mix_key(changed))
+        changed['mix'][1]['elapsedSeconds']=1
+        self.assertNotEqual(ArtworkPreparer._mix_key(actual),ArtworkPreparer._mix_key(changed))
 
     def test_superseded_prefetch_stops_after_the_inflight_read(self):
         entered,release=threading.Event(),threading.Event()
