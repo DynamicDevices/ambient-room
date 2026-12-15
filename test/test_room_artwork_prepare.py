@@ -13,6 +13,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parents[1] / 'scripts/guest'))
 from room_artwork_prepare import ArtworkPreparer
 from room_player_artwork import PreparedPlayerArtwork, player_artwork_key
+from room_seasonal_audio import SeasonalAudioSource, RATE, FRAME_SAMPLES
 
 
 PLAYBACK = dict(status='playing', playing=True, levels=None,
@@ -64,10 +65,52 @@ class ArtworkPreparationTests(unittest.TestCase):
         actual['mix']=[dict(tracks=actual['tracks'],index=0,elapsedSeconds=0),
                        dict(tracks=other,index=0,elapsedSeconds=0)]
         lookups=ArtworkPreparer._lookups(actual)
-        self.assertEqual(len(lookups),5)
-        self.assertEqual(len({player_artwork_key(row) for row in lookups}),5)
+        self.assertEqual(len(lookups),11)
+        self.assertEqual(len({player_artwork_key(row) for row in lookups}),11)
         self.assertTrue(all('samplePosition' not in row and 'sampleRate' not in row for row in lookups))
-        self.assertTrue(all(row['tracks']==actual['tracks'] for row in lookups))
+        self.assertEqual({row['tracks'][0]['id'] for row in lookups},{'diagnostic','second'})
+
+    def test_distinct_produced_sources_cross_midpoint_and_end_without_writer_io(self):
+        source=SeasonalAudioSource(np.full(3*RATE,1000,dtype=np.int16),
+            np.full(4*RATE,3000,dtype=np.int16),lambda:None)
+        worker=self.worker(lambda *args,**kwargs:texture(),prefetch=True)
+        with patch('room_seasonal_audio.christmas_enabled',return_value=True):
+            source.render()
+            initial=source.playback(0)
+            self.assertNotEqual(initial['mix'][0]['tracks'],initial['mix'][1]['tracks'])
+            worker.request(initial)
+            self.assertIsNotNone(worker.wait_current(2))
+            self.assertIsNotNone(worker.wait_prefetched(2))
+            seen=[]
+            with worker._condition:
+                with patch.object(worker.artwork,'texture',side_effect=AssertionError('writer IO')):
+                    while source.position<=RATE+FRAME_SAMPLES:
+                        position=source.position
+                        source.render()
+                        actual=source.playback(position)
+                        worker.request(actual)
+                        selected=worker.selection()
+                        self.assertIsNotNone(selected,(position,actual))
+                        self.assertEqual(selected.key[0],player_artwork_key(actual))
+                        self.assertEqual(actual['samplePosition'],position)
+                        seen.append((actual['tracks'][0]['id'],actual['transitionTitle']))
+            self.assertIn(('everyday','Christmas PCM loop'),seen)
+            self.assertIn(('christmas','Everyday PCM loop'),seen)
+            self.assertIn(('christmas',None),seen)
+
+    def test_both_sources_prepare_wrapped_tracks_and_transition_titles(self):
+        actual=copy.deepcopy(PLAYBACK)
+        other=[dict(id='second',title='Second source',durationSeconds=3),
+               dict(id='third',title='Third source',durationSeconds=4)]
+        actual['mix']=[dict(tracks=actual['tracks'],index=0,elapsedSeconds=2.9),
+                       dict(tracks=other,index=0,elapsedSeconds=2.9)]
+        actual['elapsedSeconds']=2.9
+        keys={player_artwork_key(row) for row in ArtworkPreparer._lookups(actual)}
+        for tracks,index in ((actual['tracks'],0),(other,1)):
+            for caption in (None,actual['tracks'][0]['title'],'Third source'):
+                produced={**actual,'tracks':tracks,'index':index,'elapsedSeconds':0,
+                          'transitionTitle':caption}
+                self.assertIn(player_artwork_key(produced),keys)
 
     def worker(self, read, **options):
         worker = ArtworkPreparer(SimpleNamespace(texture=read),**options).start()

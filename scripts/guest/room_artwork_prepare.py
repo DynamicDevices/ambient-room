@@ -151,8 +151,9 @@ class ArtworkPreparer:
     def _lookups(cls, playback):
         """Image-only lookahead for the two-source seasonal mix.
 
-        Up to six distinct keys: this/next second, with no fade caption or
-        either source title. One is current, so at most five future images.
+        Each source contributes this/next second and both corresponding titles.
+        With no caption there are at most four bases and five captions: at most
+        nineteen future images when the current key belongs to a mix source.
         Never invent PCM positions or select a future display state.
         """
         current=player_artwork_key(playback)
@@ -161,19 +162,24 @@ class ArtworkPreparer:
         if type(mix) is not list or len(mix)!=2:
             return [] if next_second is None else [next_second]
         captions=[None]
+        bases=[]
         try:
             for source in mix:
                 # Validate each actual source's track metadata using the same
                 # key contract; speculative keys never enter playback().
                 value={**playback,**source}
                 player_artwork_key(value)
-                captions.append(source['tracks'][source['index']]['title'])
+                for base in (value,cls._next_lookup(value)):
+                    if base is None:continue
+                    bases.append(base)
+                    captions.append(base['tracks'][base['index']]['title'])
+            if not any(player_artwork_key(base)==current for base in bases):
+                return [] if next_second is None else [next_second]
         except (KeyError,IndexError,TypeError,ValueError):
             return [] if next_second is None else [next_second]
         found={current}
         result=[]
-        for base in (playback,next_second):
-            if base is None:continue
+        for base in bases:
             for caption in captions:
                 candidate=copy.deepcopy(base)
                 candidate['transitionTitle']=caption
