@@ -24,7 +24,10 @@ export function makeHandler({authenticate=makeAuth(),now=Date.now,feed}={}) {
       return request.method==='HEAD'?new Response(null,{status:response.status,headers:response.headers}):response;
     }
     const response=await ambientHandler({host:new URL(ORIGIN).hostname,publishHost:new URL(ORIGIN).hostname,
-      stopAt,ongoing,now,feed,viewerSession:async request=>{
+      stopAt,ongoing,now,feed,assetOverrides:new Map([
+        ['/','/sandbox.html'],['/index.html','/sandbox.html'],
+        ['/rooms/alex/','/room3d.html'],['/sandbox.css','/sandbox.css']
+      ]),viewerSession:async request=>{
         const auth=await authenticate(request,env);
         const response=requireResource(request,auth,'ambient-room');
         // Force a new policy-checked handshake at least once per minute.

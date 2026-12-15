@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Assisted-by: Briar. Browser-bound logout coordination, not identity federation.
-export const SITES = ['https://briar.codes', 'https://digitaltwins.briar.codes'];
+export const SITES = ['https://briar.codes', 'https://sandbox.briar.codes'];
 const INTENT = '__Host-briar_logout_intent', CHALLENGE = '__Host-briar_logout_challenge';
 const encoder = new TextEncoder();
 const encode = bytes => btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');

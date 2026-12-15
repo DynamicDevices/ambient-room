@@ -15,7 +15,7 @@ export const LOGOUT_SCRIPT = `(()=>{
       const response=await fetch('/auth/logout',{method:'POST',mode:'cors',credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'}});
       if(!response.ok)throw Error('Logout failed');
       const next=new URL((await response.json()).location);
-      const other=location.origin==='https://briar.codes'?'https://digitaltwins.briar.codes':'https://briar.codes';
+      const other=location.origin==='https://briar.codes'?'https://sandbox.briar.codes':'https://briar.codes';
       if(next.origin!==other||next.pathname!=='/auth/logout/prepare'||next.username||next.password)throw Error('Invalid logout destination');
       location.replace(next.href);
     }catch{

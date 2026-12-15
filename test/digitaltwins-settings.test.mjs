@@ -10,7 +10,7 @@ test('documented non-secret build settings produce the intended route and vars',
   const config=digitaltwinsSettings(settings);
   assert.equal(config.name,'digitaltwins-ambient');
   assert.ok(config.main.endsWith('/cloudflare/digitaltwins-worker.mjs'));
-  assert.deepEqual(config.routes,[{pattern:'digitaltwins.briar.codes',custom_domain:true}]);
+  assert.deepEqual(config.routes,[{pattern:'sandbox.briar.codes',custom_domain:true}]);
   assert.deepEqual(config.vars,{...settings,DIGITALTWINS_ACCESS:JSON.stringify(settings.DIGITALTWINS_ACCESS)});
   const supplied={...settings,AUTH0_CLIENT_SECRET:'fixture-secret',AUTH0_SESSION_SECRET:'ab'.repeat(32),LAMP_PUBLISH_KEY:'fixture-key'};
   const packaged=JSON.stringify(digitaltwinsSettings(supplied));

@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {createHash} from 'node:crypto';
 import {WATCH_SCRIPT,WATCH_TAG,WATCH_HASH,watchHTML,watchCSP,logoutTransition} from '../cloudflare/site-session-ui.mjs';
 test('an open room tab leaves its stream on logout and when focus finds an expired session',async()=>{
-  for(const origin of ['https://briar.codes','https://digitaltwins.briar.codes']){
+  for(const origin of ['https://briar.codes','https://sandbox.briar.codes']){
     const events={},destinations=[];let receive;
     const context={location:{origin,replace:url=>destinations.push(url)},
       BroadcastChannel:class{addEventListener(name,fn){receive=fn;}},
