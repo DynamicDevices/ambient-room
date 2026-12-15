@@ -34,6 +34,13 @@ document. Public responses have no scripts, embedded media, provider requests
 or authenticated session watchers. Both private applications retain their
 existing session/logout/stream checks. This source candidate is not deployed.
 
+The public footer links to the existing public repository for source, licence,
+credits and browser third-party notices, so those links do not force login.
+Exact generated source and notice downloads remain available to invited private
+experiment viewers; their protected endpoints are not made public. Public asset
+binding requests explicitly use manual redirects, and any already-redirected
+response is rejected, so a redirect cannot substitute a protected document.
+
 The old `digitaltwins.briar.codes` origin is not accepted by this candidate's
 cookie, logout or live-feed checks. Activation requires exact new callback,
 allowed-origin/logout and Cloudflare/main release approval; changing these

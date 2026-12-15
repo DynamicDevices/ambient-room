@@ -39,7 +39,7 @@ test('public directory and private room use distinct fixed assets',async()=>{
 
 test('directory links real experiments, separate avatar access and visible source/credit',async()=>{
  const html=await readFile(new URL('../public/sandbox.html',import.meta.url),'utf8');
- for(const target of ['/rooms/alex/','/polycam/alsoldroom/','/polycam/alsnewroom/','https://briar.codes/avatar/','https://briar.codes/avatar/gym/','/auth/account','/source.tar.gz','/LICENSE','/ATTRIBUTION.md','/THIRD_PARTY_NOTICES.txt'])assert.ok(html.includes('href="'+target+'"'));
+ for(const target of ['/rooms/alex/','/polycam/alsoldroom/','/polycam/alsnewroom/','https://briar.codes/avatar/','https://briar.codes/avatar/gym/','/auth/account','https://github.com/DynamicDevices/ambient-room','https://github.com/DynamicDevices/ambient-room/blob/main/LICENSE','https://github.com/DynamicDevices/ambient-room/blob/main/ATTRIBUTION.md','https://github.com/DynamicDevices/ambient-room/blob/main/public/THIRD_PARTY_NOTICES.txt'])assert.ok(html.includes('href="'+target+'"'));
  for(const label of ['Digital Sandbox','Hans Scharler','CheerLights Live / Dial-Up Dusk','approximate model','Avatar access is separate'])assert.ok(html.includes(label));
  assert.doesNotMatch(html,/<iframe|<script|https?:\/\/[^" ]*polycam/i);
 });

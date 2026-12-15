@@ -17,6 +17,7 @@ test('only the exact public assets bypass authentication; inbound identity never
    assert.match(r.headers.get('Content-Security-Policy'),/default-src 'none'/);
    for(const name of ['Set-Cookie','Location','Content-Encoding'])assert.equal(r.headers.get(name),null);
    const upstream=calls.at(-1);assert.equal(upstream.url,origin+fixed);
+   assert.equal(upstream.redirect,'manual');
    assert.equal([...upstream.headers].length,0);
   }
  }
@@ -55,6 +56,25 @@ test('public asset failures cannot redirect visitors or fall back to another doc
   const r=await handler(new Request(origin+'/'),{...settings,ASSETS:{fetch:async()=>new Response('private fallback',{status,headers:{Location:'/room3d.html'}})}});
   assert.equal(r.status,503);assert.equal(r.headers.get('Location'),null);assert.doesNotMatch(await r.text(),/private fallback/);
  }
+});
+
+test('a redirect-following asset adapter cannot return a private document to guests',async()=>{
+ const handler=makeHandler({now:()=>now,authenticate:async()=>{throw Error('Unexpected auth');}});
+ const response=await handler(new Request(origin+'/'),{...settings,ASSETS:{fetch:async r=>r.redirect==='manual'
+  ?new Response(null,{status:302,headers:{Location:'/room3d.html'}})
+  :new Response('private room document')}});
+ assert.equal(response.status,503);assert.doesNotMatch(await response.text(),/private room document/);
+ const redirected=new Response('already followed private document');
+ Object.defineProperty(redirected,'redirected',{value:true});
+ const rejected=await handler(new Request(origin+'/'),{...settings,ASSETS:{fetch:async()=>redirected}});
+ assert.equal(rejected.status,503);assert.doesNotMatch(await rejected.text(),/already followed/);
+});
+
+test('public footer uses public repository source and legal links, not gated downloads',async()=>{
+ const html=await readFile(new URL('../public/sandbox.html',import.meta.url),'utf8');
+ for(const path of ['/source.tar.gz','/LICENSE','/ATTRIBUTION.md','/THIRD_PARTY_NOTICES.txt'])assert.ok(!html.includes('href="'+path+'"'));
+ for(const path of ['LICENSE','ATTRIBUTION.md','public/THIRD_PARTY_NOTICES.txt'])assert.ok(html.includes('https://github.com/DynamicDevices/ambient-room/blob/main/'+path));
+ assert.ok(html.includes('href="https://github.com/DynamicDevices/ambient-room">Source (GPLv3+)</a>'));
 });
 
 test('welcome delivers useful text without private media, scripts, tracking or misleading admission',async()=>{
