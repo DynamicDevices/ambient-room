@@ -30,7 +30,7 @@ class ArtworkPreparer:
         self._prefetch=prefetch
         self._condition=threading.Condition()
         self._thread=self._desired=self._ready=None
-        self._prefetched=None
+        self._future_images=()
         self._prefetch_attempted=0
         self._prefetch_finished=0
         self._version=self._attempted=0
@@ -61,11 +61,11 @@ class ArtworkPreparer:
                 key=(player_artwork_key(copied),colour)
             except Exception:
                 self._desired=self._ready=None
-                self._prefetched=None
+                self._future_images=()
                 self._version+=1
                 self._condition.notify_all()
                 raise
-            cached=next((image for image in (self._prefetched,self._ready)
+            cached=next((image for image in (*self._future_images,self._ready)
                          if image is not None and image.key[0]==key[0]),None)
             if (self.failure is None and cached is not None and cached.key!=key
                     and type(self.artwork) is PreparedPlayerArtwork):
@@ -83,9 +83,10 @@ class ArtworkPreparer:
                 if self._ready is None or self._ready.version!=self._version or self._ready.key!=key:
                     self._ready=PreparedArtwork(self._version,key,cached.texture)
                     self._attempted=self._version
-                    self._prefetched=None
-            elif self._ready is None or self._ready.key!=key:
-                self._prefetched=None
+                    # Keep the other bounded variants for an imminent fade
+                    # boundary; only this actual request selects an image.
+            elif cached is None:
+                self._future_images=()
             self._condition.notify_all()
             return self._version
 
@@ -96,6 +97,11 @@ class ArtworkPreparer:
 
     def selection(self):
         with self._condition:return self._selection()
+
+    @property
+    def _prefetched(self):
+        # Preserve the existing single-preview inspection/wait interface.
+        return next(iter(self._future_images),None)
 
     def wait_current(self, timeout):
         if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<0:
@@ -120,7 +126,7 @@ class ArtworkPreparer:
         with self._condition:
             self._closed=True
             self._desired=self._ready=None
-            self._prefetched=None
+            self._future_images=()
             self._condition.notify_all()
         if self._thread is not None:
             self._thread.join(timeout)
@@ -140,6 +146,44 @@ class ArtworkPreparer:
         candidate.pop('samplePosition',None)
         candidate.pop('sampleRate',None)
         return candidate if player_artwork_key(candidate)!=player_artwork_key(playback) else None
+
+    @classmethod
+    def _lookups(cls, playback):
+        """Image-only lookahead for the two-source seasonal mix.
+
+        Up to six distinct keys: this/next second, with no fade caption or
+        either source title. One is current, so at most five future images.
+        Never invent PCM positions or select a future display state.
+        """
+        current=player_artwork_key(playback)
+        next_second=cls._next_lookup(playback)
+        mix=playback.get('mix')
+        if type(mix) is not list or len(mix)!=2:
+            return [] if next_second is None else [next_second]
+        captions=[None]
+        try:
+            for source in mix:
+                # Validate each actual source's track metadata using the same
+                # key contract; speculative keys never enter playback().
+                value={**playback,**source}
+                player_artwork_key(value)
+                captions.append(source['tracks'][source['index']]['title'])
+        except (KeyError,IndexError,TypeError,ValueError):
+            return [] if next_second is None else [next_second]
+        found={current}
+        result=[]
+        for base in (playback,next_second):
+            if base is None:continue
+            for caption in captions:
+                candidate=copy.deepcopy(base)
+                candidate['transitionTitle']=caption
+                candidate.pop('samplePosition',None)
+                candidate.pop('sampleRate',None)
+                key=player_artwork_key(candidate)
+                if key not in found:
+                    found.add(key)
+                    result.append(candidate)
+        return result
 
     def _read(self,playback,colour,version):
         texture=self.artwork.texture(playback,cheerlights_color=colour)
@@ -161,27 +205,29 @@ class ArtworkPreparer:
                 if future:self._prefetch_attempted=version
                 else:self._attempted=version
             try:
-                lookup=self._next_lookup(playback) if future else playback
-                if lookup is None:
-                    with self._condition:
-                        self._prefetch_finished=version
-                        self._condition.notify_all()
-                    continue
-                ready=self._read(lookup,colour,version)
+                if future:
+                    images=[]
+                    for lookup in self._lookups(playback):
+                        try:images.append(self._read(lookup,colour,version))
+                        except Exception:pass  # A speculative miss is not current failure.
+                    ready=tuple(images)
+                else:
+                    ready=self._read(playback,colour,version)
             except Exception:
                 ready=None
             with self._condition:
                 desired=self._desired
                 if future:self._prefetch_finished=version
                 if not self._closed and desired is not None:
-                    if future and desired[0]==version:
+                    if future:
                         # A missing future image cannot invalidate today's
                         # current image. An actual miss still fails normally.
-                        self._prefetched=ready
-                    elif future and ready is not None and desired[1]==ready.key:
-                        self._ready=PreparedArtwork(desired[0],ready.key,ready.texture)
-                        self._attempted=desired[0]
-                        self.failure=None
+                        self._future_images=ready or ()
+                        matching=next((image for image in self._future_images if image.key==desired[1]),None)
+                        if matching is not None and self._selection() is None:
+                            self._ready=PreparedArtwork(desired[0],matching.key,matching.texture)
+                            self._attempted=desired[0]
+                            self.failure=None
                     elif not future and desired[0]==version:
                         if ready is None:self.failure='artwork-preparation-failed'
                         else:self._ready=ready;self.failure=None
