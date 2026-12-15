@@ -120,8 +120,8 @@ test('unverified and uninvited navigation never render an intermediary or disclo
 });
 
 test('old account links redirect home without an intermediary for either session state',async()=>{
- for(const signedIn of [false,true]){
-  const result=await makeAuth()(new Request(ORIGIN+'/auth/account',signedIn?{headers:{Cookie:await sessionCookie()}}:{}),env);
+ for(const cookie of [undefined,await sessionCookie(),'__Host-dt_session=invalid-session']){
+  const result=await makeAuth()(new Request(ORIGIN+'/auth/account',cookie?{headers:{Cookie:cookie}}:{}),env);
   assert.equal(result.response.status,303);assert.equal(result.response.headers.get('Location'),'/');
   assert.equal(await result.response.text(),'');
  }

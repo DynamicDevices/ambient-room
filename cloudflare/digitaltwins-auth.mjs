@@ -190,10 +190,11 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
           } else response=redirect(step.location);
           for (const cookie of step.cookies) response.headers.append('Set-Cookie', cookie);
           return respond(response);
-        } catch { return respond(privateResponse('Sign-out could not complete. Return to your account and try again.', 403)); }
+        } catch { return respond(privateResponse('Sign-out could not complete. Return to the public welcome and try Sign out again.', 403)); }
       }
       if (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account' && url.pathname !== '/auth/session') return respond(privateResponse('Not found', 404));
       if (url.pathname === '/auth/account' && !['GET','HEAD'].includes(request.method)) return respond(privateResponse('Method not allowed', 405));
+      if (url.pathname === '/auth/account') return respond(redirect('/'));
       const state = await stateStore.get(SESSION, context);
       if (url.pathname === '/auth/session') {
         if(!['GET','HEAD'].includes(request.method))return respond(privateResponse('Method not allowed',405));
@@ -202,7 +203,6 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
           && (state.sessionExpiresAt==null || state.sessionExpiresAt*1000>now());
         return respond(privateResponse(JSON.stringify({authenticated:active}),200,{'Content-Type':'application/json'}));
       }
-      if (url.pathname === '/auth/account') return respond(redirect('/'));
       if (!state?.user) return {context, policy, user: undefined};
       const expiresAt = Math.min((state.internal.createdAt + SESSION_SECONDS) * 1000,
         state.sessionExpiresAt == null ? Infinity : state.sessionExpiresAt * 1000);

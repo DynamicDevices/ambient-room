@@ -1,10 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,dirname,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {digitaltwinsSettings} from '../scripts/digitaltwins-settings.mjs';
 
 const settings = {AUTH0_DOMAIN:'briar.uk.auth0.com',AUTH0_CLIENT_ID:'synthetic-client-0001',
   DIGITALTWINS_ACCESS:{'ambient-room':{visibility:'private',subjects:[],emails:Array.from({length:7},(_,i)=>'viewer'+i+'@example.invalid')}},
   DIGITALTWINS_STOP_AT:new Date(Date.now()+3600000).toISOString()};
+
+test('generated private room keeps sign-out outside the notices paragraph with a wrapping footer',async()=>{
+ const root=fileURLToPath(new URL('../',import.meta.url));
+ const temporary=await mkdtemp(join(tmpdir(),'briar-footer-test-'));let stage;
+ try{
+  const input=join(temporary,'settings.json');
+  await writeFile(input,JSON.stringify(settings),{mode:0o600});
+  const output=JSON.parse(execFileSync(process.execPath,['scripts/build-cloudflare-preview.mjs',input,'--room','--digitaltwins'],{cwd:root,encoding:'utf8'}));
+  stage=dirname(output.manifest);
+  assert.ok(resolve(stage).startsWith(resolve(root,'artifacts')+'/cloudflare-preview-'));
+  const html=await readFile(join(stage,'assets/room3d.html'),'utf8');
+  const footer=html.match(/<footer>([\s\S]*?)<\/footer>/)[1];
+  assert.match(footer,/<\/p><form class="briar-session-controls" method="post" action="\/auth\/logout">/);
+  assert.doesNotMatch(footer,/<p>[^]*?<form[^]*?<\/p>/);
+  assert.match(footer,/Hans Scharler/);assert.match(footer,/Source \(GPLv3\+\)/);
+  assert.match(await readFile(join(stage,'assets/room3d.css'),'utf8'),/footer\{flex-wrap:wrap;gap:1rem\}/);
+ }finally{
+  await rm(temporary,{recursive:true});
+  if(stage&&resolve(stage).startsWith(resolve(root,'artifacts')+'/cloudflare-preview-'))await rm(stage,{recursive:true});
+ }
+});
 
 test('documented non-secret build settings produce the intended route and vars',()=>{
   const config=digitaltwinsSettings(settings);

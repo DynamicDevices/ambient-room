@@ -13,8 +13,8 @@ test('an open room tab leaves its stream on logout and when focus finds an expir
       fetch:async()=>({ok:true,json:async()=>({authenticated:false})})};
     vm.runInNewContext(WATCH_SCRIPT,context);
     receive({data:{type:'signed-out'}});assert.equal(destinations.length,1);
-    assert.match(destinations[0],/signedout=1/);
-    await events.focus();assert.equal(destinations.length,2);
+    assert.equal(destinations[0],'/?signedout=1');
+    await events.focus();assert.equal(destinations.length,2);assert.equal(destinations[1],'/?signedout=1');
     context.document.visibilityState='hidden';await events.visibilitychange();assert.equal(destinations.length,2);
   }
 });
