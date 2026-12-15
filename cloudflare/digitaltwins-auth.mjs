@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright 2026 Alex J Lennon. Assisted-by: Briar.
+import {watchHTML,watchCSP,logoutTransition} from './site-session-ui.mjs';
+import {logoutStep} from './site-logout.mjs';
+import {createRemoteJWKSet, jwtVerify, customFetch as joseFetch} from 'jose';
+import {ServerClient, CookieTransactionStore, StatelessStateStore} from '@auth0/auth0-server-js';
+
+export const ORIGIN = 'https://digitaltwins.briar.codes';
+export const SESSION = '__Host-dt_session';
+const TRANSACTION = '__Host-dt_transaction';
+const SESSION_SECONDS = 3600;
+const cookieName = /^__Host-dt_(?:session|transaction)(?:[._][a-zA-Z0-9_-]+)*$/;
+
+export function privateResponse(body, status = 200, extra = {}) {
+  return new Response(body, {status, headers: {
+    'Cache-Control': 'private, no-store', 'Vary': 'Cookie',
+    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    ...extra,
+  }});
+}
+
+export function cookieContext(request) {
+  const cookies = Object.create(null);
+  const raw = request.headers.get('Cookie') || '';
+  if (raw.length > 32768) throw new Error('Invalid cookies');
+  for (const part of raw.split(';')) {
+    const equals = part.indexOf('=');
+    if (equals < 0) continue;
+    const name = part.slice(0, equals).trim();
+    if (!cookieName.test(name)) continue;
+    if (Object.hasOwn(cookies, name)) throw new Error('Duplicate cookie');
+    cookies[name] = part.slice(equals + 1).trim();
+  }
+  return {cookies, setCookies: []};
+}
+
+// Cloudflare's Web API has no framework cookie adapter. Enforce host-only,
+// HTTPS-only cookies here, including SDK transaction cookies and session chunks.
+export const cookies = {
+  getCookie: (name, context) => context.cookies[name],
+  getCookies: context => context.cookies,
+  setCookie(name, value, options = {}, context) {
+    if (!cookieName.test(name) || !/^[\x21-\x7e]*$/.test(value) || /[;,\\]/.test(value)) {
+      throw new Error('Invalid cookie');
+    }
+    const age = Math.max(0, Math.min(SESSION_SECONDS, Math.floor(options.maxAge ?? SESSION_SECONDS)));
+    if (!Number.isFinite(age)) throw new Error('Invalid lifetime');
+    context.setCookies.push(`${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`);
+  },
+  deleteCookie(name, context) { this.setCookie(name, '', {maxAge: 0}, context); },
+};
+
+export function finish(response, context) {
+  if (!context?.setCookies.length) return response;
+  const headers = new Headers(response.headers);
+  for (const cookie of context.setCookies) headers.append('Set-Cookie', cookie);
+  return new Response(response.body, {status: response.status, headers});
+}
+
+export function returnPath(value) {
+  const fallback = '/auth/account';
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\x00-\x20]/.test(value)) return fallback;
+  const url = new URL(value, ORIGIN);
+  if (url.origin !== ORIGIN || url.pathname.startsWith('//') || url.pathname.includes('\\')
+    || url.pathname === '/auth' || (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account')) return fallback;
+  return url.pathname + url.search;
+}
+
+const invitedRooms = ['alsoldroom','alsnewroom','ambient-room'];
+const validEmail = value => typeof value==='string' && value===value.toLowerCase()
+  && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+export function accessPolicy(raw) {
+  const policy = raw == null ? {} : typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (!policy || Array.isArray(policy) || typeof policy !== 'object') throw new Error('Invalid policy');
+  for (const [resource, rule] of Object.entries(policy)) {
+    if (!/^[a-z][a-z0-9-]*$/.test(resource) || !rule || !['private', 'registered'].includes(rule.visibility)
+      || !Array.isArray(rule.subjects) || rule.subjects.some(s => typeof s !== 'string' || !/^[^\s|]+\|[^\s]+$/.test(s))
+      || new Set(rule.subjects).size !== rule.subjects.length
+      || (rule.emails!==undefined && (!Array.isArray(rule.emails)||rule.emails.some(s=>!validEmail(s))
+        || new Set(rule.emails).size!==rule.emails.length))) throw new Error('Invalid policy');
+    if(invitedRooms.includes(resource) && (rule.visibility!=='private'||rule.subjects.length!==0||rule.emails?.length!==7))
+      throw new Error('Existing rooms require seven private email invitations');
+  }
+  const required = ['ambient-room'];
+  if(required.some(name=>!Object.hasOwn(policy,name)))throw new Error('Existing room policy is missing');
+  const rooms=invitedRooms.filter(name=>Object.hasOwn(policy,name));
+  if(rooms.some(name=>policy[name].emails.some(email=>!policy[rooms[0]].emails.includes(email))))
+    throw new Error('Existing rooms require the same seven email invitations');
+  return policy;
+}
+
+export function permits(policy, resource, user) {
+  const rule = Object.hasOwn(policy, resource) && policy[resource];
+  if (!rule || !user || typeof user.sub !== 'string' || user.email_verified !== true) return false;
+  const email=typeof user.email==='string'?user.email.toLowerCase():'';
+  if(invitedRooms.includes(resource))return validEmail(email)&&rule.emails?.includes(email)===true;
+  return rule.visibility === 'registered' || rule.subjects.includes(user.sub);
+}
+
+export function createClient(env, {fetchImpl = fetch} = {}) {
+  if (env.AUTH0_DOMAIN !== 'briar.uk.auth0.com' || !/^[a-zA-Z0-9_-]{16,128}$/.test(env.AUTH0_CLIENT_ID || '')
+    || typeof env.AUTH0_CLIENT_SECRET !== 'string' || env.AUTH0_CLIENT_SECRET.length < 16
+    || !/^[a-f0-9]{64}$/.test(env.AUTH0_SESSION_SECRET || '')) throw new Error('Missing Auth0 settings');
+  const stateStore = new StatelessStateStore({secret: env.AUTH0_SESSION_SECRET, rolling: false,
+    absoluteDuration: SESSION_SECONDS, inactivityDuration: SESSION_SECONDS,
+    cookie: {name: SESSION, secure: true, sameSite: 'lax', path: '/'}}, cookies);
+  const issuer='https://briar.uk.auth0.com/';
+  const providerFetch=(url,options={})=>{
+    const target=new URL(typeof url==='string'?url:url.url??url);
+    if(target.origin!==new URL(issuer).origin)throw new Error('Unexpected identity provider');
+    return fetchImpl(url,{...options,signal:AbortSignal.timeout(10000)});
+  };
+  const keys=createRemoteJWKSet(new URL('.well-known/jwks.json',issuer),{[joseFetch]:providerFetch});
+  // The SDK validates the authorization response and claims. Explicitly verify
+  // the ID-token signature before it can create an authenticated session.
+  const verifiedFetch=async(url,options)=>{
+    const response=await providerFetch(url,options);
+    if(new URL(typeof url==='string'?url:url.url??url).pathname==='/oauth/token'&&response.ok){
+      const token=await response.clone().json();
+      if(typeof token.id_token!=='string')throw new Error('Missing identity token');
+      await jwtVerify(token.id_token,keys,{issuer,audience:env.AUTH0_CLIENT_ID,
+        algorithms:['RS256'],requiredClaims:['sub','iss','aud','exp','iat']});
+    }
+    return response;
+  };
+  const client = new ServerClient({domain: env.AUTH0_DOMAIN, clientId: env.AUTH0_CLIENT_ID,
+    clientSecret: env.AUTH0_CLIENT_SECRET, transactionIdentifier: TRANSACTION, stateIdentifier: SESSION,
+    authorizationParams: {redirect_uri: ORIGIN + '/auth/callback', scope: 'openid profile email'},
+    transactionStore: new CookieTransactionStore({secret: env.AUTH0_SESSION_SECRET}, cookies), stateStore,
+    customFetch: verifiedFetch,
+  });
+  return {client, stateStore};
+}
+
+export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
+  let clientKey, bundle, activeAuth=0;
+  const authenticate=async function(request, env) {
+    const url = new URL(request.url);
+    if (url.origin !== ORIGIN) return {response: privateResponse('Not found', 404)};
+    let context, client, stateStore, policy;
+    try {
+      context = cookieContext(request);
+      policy = accessPolicy(env.DIGITALTWINS_ACCESS);
+      const key=JSON.stringify([env.AUTH0_DOMAIN,env.AUTH0_CLIENT_ID,env.AUTH0_CLIENT_SECRET,env.AUTH0_SESSION_SECRET]);
+      if(!bundle||key!==clientKey){bundle=clientFactory(env);clientKey=key;}
+      ({client,stateStore}=bundle);
+    } catch { return {response: privateResponse('Sign-in is not configured', 503)}; }
+    const respond = response => ({response: finish(response, context)});
+    // Bound provider work per isolate; caches persist across login requests.
+    const runAuth=async operation=>{
+      if(activeAuth>=4)return respond(privateResponse('Sign-in busy; please retry shortly.',429,{'Retry-After':'1'}));
+      activeAuth++;try{return await operation();}finally{activeAuth--;}
+    };
+    const redirect = location => privateResponse(null, 303, {Location: location});
+    try {
+      if (url.pathname === '/auth/login') {
+        if (request.method !== 'GET') return respond(privateResponse('Method not allowed', 405));
+        return await runAuth(async()=>{
+          const target=await client.startInteractiveLogin({appState:{returnTo:returnPath(url.searchParams.get('returnTo'))}},context);
+          return respond(redirect(target.href));
+        });
+      }
+      if (url.pathname === '/auth/callback') {
+        if (request.method !== 'GET') return respond(privateResponse('Method not allowed', 405));
+        return await runAuth(async()=>{
+          const result=await client.completeInteractiveLogin(url,context);
+          return respond(redirect(returnPath(result.appState?.returnTo)));
+        });
+      }
+      if (url.pathname === '/auth/logout' || url.pathname.startsWith('/auth/logout/')) {
+        if (url.pathname === '/auth/logout' && request.method !== 'POST') return respond(privateResponse('Method not allowed',405));
+        if (!/^[a-f0-9]{64}$/.test(env.BRIAR_LOGOUT_SECRET||'')) return respond(privateResponse('Shared sign-out is not configured', 503));
+        try {
+          const provider = new URL('https://briar.uk.auth0.com/v2/logout');
+          provider.searchParams.set('client_id', env.AUTH0_CLIENT_ID);
+          provider.searchParams.set('returnTo', 'https://briar.codes/?signedout=1');
+          const session=await stateStore.get(SESSION,context);
+          const sessionIdentity=session?JSON.stringify({sub:session.user?.sub,createdAt:session.internal?.createdAt,sid:session.internal?.sid,tokens:session.tokenSets}):'';
+          const step = await logoutStep(request, {origin:ORIGIN, secret:env.BRIAR_LOGOUT_SECRET,
+            sessionIdentity, providerLogoutURL:provider.href});
+          let response;
+          if (step.clearSession) {
+            await stateStore.delete(SESSION, context);
+            const transition=await logoutTransition(step.location);
+            response=privateResponse(transition.html,200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':transition.csp});
+          } else response=redirect(step.location);
+          for (const cookie of step.cookies) response.headers.append('Set-Cookie', cookie);
+          return respond(response);
+        } catch { return respond(privateResponse('Sign-out could not complete. Return to your account and try again.', 403)); }
+      }
+      if (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account' && url.pathname !== '/auth/session') return respond(privateResponse('Not found', 404));
+      if (url.pathname === '/auth/account' && !['GET','HEAD'].includes(request.method)) return respond(privateResponse('Method not allowed', 405));
+      const state = await stateStore.get(SESSION, context);
+      if (url.pathname === '/auth/session') {
+        if(!['GET','HEAD'].includes(request.method))return respond(privateResponse('Method not allowed',405));
+        const active=!!state?.user && Number.isFinite(state.internal?.createdAt)
+          && (state.internal.createdAt+SESSION_SECONDS)*1000>now()
+          && (state.sessionExpiresAt==null || state.sessionExpiresAt*1000>now());
+        return respond(privateResponse(JSON.stringify({authenticated:active}),200,{'Content-Type':'application/json'}));
+      }
+      if (url.pathname === '/auth/account') {
+        const signedIn = state?.user && Number.isFinite(state.internal?.createdAt)
+          && (state.internal.createdAt + SESSION_SECONDS) * 1000 > now()
+          && (state.sessionExpiresAt == null || state.sessionExpiresAt * 1000 > now());
+        const message = signedIn
+          ? '<p>You are signed in to Briar. Private rooms require an invitation.</p><p><a href="https://briar.codes/auth/login?returnTo=%2F">Briar home</a></p><p><a href="/">Open ambient room</a></p><form method="post" action="/auth/logout"><button>Sign out</button></form>'
+          : '<p><a href="/auth/login">Sign in</a></p>';
+        const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your Briar account</title><body><main><h1>Your Briar account</h1>' + message + '</main></body></html>';
+        return respond(privateResponse(signedIn?watchHTML(html):html,200,{'Content-Type':'text/html; charset=utf-8',...(signedIn?{'Content-Security-Policy':watchCSP("default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")}: {})}));
+      }
+      if (!state?.user) return {context, policy, user: undefined};
+      const expiresAt = Math.min((state.internal.createdAt + SESSION_SECONDS) * 1000,
+        state.sessionExpiresAt == null ? Infinity : state.sessionExpiresAt * 1000);
+      if (!Number.isFinite(expiresAt) || expiresAt <= now()) return {context, policy, user: undefined};
+      return {context, policy, user: state.user, expiresAt};
+    } catch { return respond(privateResponse('Sign-in failed or session expired. Please sign in again.', 401)); }
+  };
+  return async(request,env)=>{
+    const result=await authenticate(request,env);
+    if(request.method==='HEAD'&&result.response)result.response=new Response(null,{status:result.response.status,headers:result.response.headers});
+    return result;
+  };
+}
+
+export function requireResource(request, auth, resource) {
+  if (auth.response) return auth.response;
+  if (permits(auth.policy, resource, auth.user)) return null;
+  if (auth.user) {
+    if(request.method==='GET' && request.headers.get('Accept')?.includes('text/html'))
+      return privateResponse('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Access to this room</title><body><main><h1>This room needs an invitation</h1><p>You are signed in, but this account does not have access.</p><p><a href="/auth/account">Open your account to sign out or switch accounts</a></p></main></body></html>',403,{'Content-Type':'text/html; charset=utf-8'});
+    return privateResponse('This room is available only to invited viewers.', 403);
+  }
+  const url = new URL(request.url);
+  if (request.method === 'GET' && request.headers.get('Accept')?.includes('text/html')) {
+    return privateResponse(null, 303, {Location: '/auth/login?returnTo=' + encodeURIComponent(returnPath(url.pathname + url.search))});
+  }
+  return privateResponse('Sign in to view this room.', 401);
+}
