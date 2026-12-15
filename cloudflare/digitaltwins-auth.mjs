@@ -184,6 +184,9 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
             await stateStore.delete(SESSION, context);
             const transition=await logoutTransition(step.location);
             response=privateResponse(transition.html,200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':transition.csp});
+          } else if(request.method==='POST'&&request.headers.get('Accept')==='application/json') {
+            // End Fetch locally: do not follow a credentialed cross-host redirect.
+            response=privateResponse(JSON.stringify({location:step.location}),200,{'Content-Type':'application/json; charset=utf-8'});
           } else response=redirect(step.location);
           for (const cookie of step.cookies) response.headers.append('Set-Cookie', cookie);
           return respond(response);
