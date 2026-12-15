@@ -3,6 +3,7 @@
 import {watchHTML,watchCSP} from './site-session-ui.mjs';
 import {makeHandler as ambientHandler} from './worker.mjs';
 import {ORIGIN, makeAuth, requireResource, privateResponse} from './digitaltwins-auth.mjs';
+import {publicShowcase} from './sandbox-public.mjs';
 export {TallLamp} from './lamp-live.mjs';
 
 export function makeHandler({authenticate=makeAuth(),now=Date.now,feed}={}) {
@@ -22,6 +23,14 @@ export function makeHandler({authenticate=makeAuth(),now=Date.now,feed}={}) {
       if((!ongoing&&!Number.isFinite(stopAt))||now()>=stopAt)return privateResponse('Trial ended',503);
       const response=(await authenticate(request,env)).response;
       return request.method==='HEAD'?new Response(null,{status:response.status,headers:response.headers}):response;
+    }
+    // Public explanatory content is deliberately separate from private assets.
+    // Keep the same host/lifetime boundary; the machine publisher remains below.
+    if(url.origin!==ORIGIN)return privateResponse('Not found',404);
+    if((!ongoing&&!Number.isFinite(stopAt))||now()>=stopAt)return privateResponse('Trial ended',503);
+    if(['GET','HEAD'].includes(request.method)){
+      const showcase=await publicShowcase(request,env,authenticate);
+      if(showcase)return showcase;
     }
     const response=await ambientHandler({host:new URL(ORIGIN).hostname,publishHost:new URL(ORIGIN).hostname,
       stopAt,ongoing,now,feed,assetOverrides:new Map([

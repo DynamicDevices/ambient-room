@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Alex J Lennon. Assisted-by: Briar.
-import {watchHTML,watchCSP,logoutTransition,ACCOUNT_CSS,ACCOUNT_STYLE_HASH} from './site-session-ui.mjs';
+import {logoutTransition} from './site-session-ui.mjs';
 import {logoutStep} from './site-logout.mjs';
 import {createRemoteJWKSet, jwtVerify, customFetch as joseFetch} from 'jose';
 import {ServerClient, CookieTransactionStore, StatelessStateStore} from '@auth0/auth0-server-js';
@@ -59,11 +59,11 @@ export function finish(response, context) {
 }
 
 export function returnPath(value) {
-  const fallback = '/auth/account';
+  const fallback = '/';
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\x00-\x20]/.test(value)) return fallback;
   const url = new URL(value, ORIGIN);
   if (url.origin !== ORIGIN || url.pathname.startsWith('//') || url.pathname.includes('\\')
-    || url.pathname === '/auth' || (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account')) return fallback;
+    || url.pathname === '/auth' || url.pathname.startsWith('/auth/')) return fallback;
   return url.pathname + url.search;
 }
 
@@ -190,10 +190,11 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
           } else response=redirect(step.location);
           for (const cookie of step.cookies) response.headers.append('Set-Cookie', cookie);
           return respond(response);
-        } catch { return respond(privateResponse('Sign-out could not complete. Return to your account and try again.', 403)); }
+        } catch { return respond(privateResponse('Sign-out could not complete. Return to the public welcome and try Sign out again.', 403)); }
       }
       if (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account' && url.pathname !== '/auth/session') return respond(privateResponse('Not found', 404));
       if (url.pathname === '/auth/account' && !['GET','HEAD'].includes(request.method)) return respond(privateResponse('Method not allowed', 405));
+      if (url.pathname === '/auth/account') return respond(redirect('/'));
       const state = await stateStore.get(SESSION, context);
       if (url.pathname === '/auth/session') {
         if(!['GET','HEAD'].includes(request.method))return respond(privateResponse('Method not allowed',405));
@@ -201,17 +202,6 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
           && (state.internal.createdAt+SESSION_SECONDS)*1000>now()
           && (state.sessionExpiresAt==null || state.sessionExpiresAt*1000>now());
         return respond(privateResponse(JSON.stringify({authenticated:active}),200,{'Content-Type':'application/json'}));
-      }
-      if (url.pathname === '/auth/account') {
-        const signedIn = state?.user && Number.isFinite(state.internal?.createdAt)
-          && (state.internal.createdAt + SESSION_SECONDS) * 1000 > now()
-          && (state.sessionExpiresAt == null || state.sessionExpiresAt * 1000 > now());
-        const message = signedIn
-          ? '<p>You are signed in to Briar. Private rooms require an invitation.</p><div class="briar-account-actions"><a href="https://briar.codes/auth/login?returnTo=%2F">Briar home</a><a href="/">Open Digital Sandbox</a><form method="post" action="/auth/logout"><button type="submit">Sign out</button></form></div>'
-          : '<div class="briar-account-actions"><a href="/auth/login">Sign in</a></div>';
-        const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your Briar account</title><style>'+ACCOUNT_CSS+'</style><body><main><h1>Your Briar account</h1>' + message + '</main></body></html>';
-        const csp="default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src '"+ACCOUNT_STYLE_HASH+"'";
-        return respond(privateResponse(signedIn?watchHTML(html):html,200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':signedIn?watchCSP(csp+"; connect-src 'self'"):csp}));
       }
       if (!state?.user) return {context, policy, user: undefined};
       const expiresAt = Math.min((state.internal.createdAt + SESSION_SECONDS) * 1000,
@@ -232,7 +222,7 @@ export function requireResource(request, auth, resource) {
   if (permits(auth.policy, resource, auth.user)) return null;
   if (auth.user) {
     if(request.method==='GET' && request.headers.get('Accept')?.includes('text/html'))
-      return privateResponse('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Access to this room</title><body><main><h1>This room needs an invitation</h1><p>You are signed in, but this account does not have access.</p><p><a href="/auth/account">Open your account to sign out or switch accounts</a></p></main></body></html>',403,{'Content-Type':'text/html; charset=utf-8'});
+      return privateResponse(null,303,{Location:'/?experiment='+encodeURIComponent(resource)});
     return privateResponse('This room is available only to invited viewers.', 403);
   }
   const url = new URL(request.url);

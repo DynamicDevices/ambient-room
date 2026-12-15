@@ -73,21 +73,21 @@ test('registered visibility requires verified login and current policy governs e
 });
 
 test('return locations cannot leave this origin or loop into authentication',()=>{
-  for(const p of ['/auth','https://example.com','//example.com','/\\example.com','/auth/logout','/auth/login?returnTo=/','/..//example.com','/%2e%2e//example.com']) assert.equal(returnPath(p),'/auth/account');
+  for(const p of ['/auth','https://example.com','//example.com','/\\example.com','/auth/logout','/auth/login?returnTo=/','/..//example.com','/%2e%2e//example.com']) assert.equal(returnPath(p),'/');
   assert.equal(returnPath('/polycam/alsoldroom/?view=1'),'/polycam/alsoldroom/?view=1');
 });
 
 test('login callback routing delegates to SDK and logout requires same-origin POST',async()=>{
   let completed=false,logout=false;
   const auth=makeAuth({clientFactory:()=>({stateStore:{get:async()=>undefined},client:{
-    startInteractiveLogin:async(options)=>{assert.equal(options.appState.returnTo,'/auth/account');return new URL('https://briar.uk.auth0.com/authorize');},
+    startInteractiveLogin:async(options)=>{assert.equal(options.appState.returnTo,'/');return new URL('https://briar.uk.auth0.com/authorize');},
     completeInteractiveLogin:async()=>{completed=true;return {appState:{returnTo:'//example.com'}};},
     logout:async()=>{logout=true;return new URL('https://briar.uk.auth0.com/logout');},
   }})});
   const login=await auth(new Request(ORIGIN+'/auth/login?returnTo=//example.com'),env);
   assert.equal(login.response.headers.get('Location'),'https://briar.uk.auth0.com/authorize');
   const callback=await auth(new Request(ORIGIN+'/auth/callback?code=synthetic'),env);
-  assert.equal(completed,true);assert.equal(callback.response.headers.get('Location'),'/auth/account');
+  assert.equal(completed,true);assert.equal(callback.response.headers.get('Location'),'/');
   assert.equal((await auth(new Request(ORIGIN+'/auth/logout'),env)).response.status,405);
   assert.equal((await auth(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Origin:'https://example.com'}}),env)).response.status,403);
   assert.equal(logout,false);
@@ -101,35 +101,35 @@ test('policy accepts JSON objects from settings and JSON strings from Worker bin
  for(const value of [false,3,[],{room:{visibility:'private',subjects:['invalid']}}]) assert.throws(()=>accessPolicy(value));
 });
 
-test('denied signed-in navigation offers account recovery while assets remain plain denied',async()=>{
+test('denied signed-in navigation returns to inline public guidance while assets stay denied',async()=>{
  const auth={user:{sub:'auth0|not-invited',email_verified:true},policy:accessPolicy(env.DIGITALTWINS_ACCESS)};
  const page=requireResource(new Request(ORIGIN+'/polycam/alsoldroom/',{headers:{Accept:'text/html'}}),auth,'alsoldroom');
- assert.equal(page.status,403);assert.match(await page.text(),/href="\/auth\/account"/);
+ assert.equal(page.status,303);assert.equal(page.headers.get('Location'),'/?experiment=alsoldroom');assert.equal(await page.text(),'');
  const asset=requireResource(new Request(ORIGIN+'/polycam/alsoldroom/room.glb'),auth,'alsoldroom');
  assert.equal(asset.status,403);assert.doesNotMatch(await asset.text(),/<a /);
 });
 
-test('account controls are styled with an exact CSS hash and retain native link/form semantics',async()=>{
- const {ACCOUNT_CSS,ACCOUNT_STYLE_HASH}=await import('../cloudflare/site-session-ui.mjs');
- for(const signedIn of [false,true]){
-  const result=await makeAuth()(new Request(ORIGIN+'/auth/account',signedIn?{headers:{Cookie:await sessionCookie()}}:{}),env);
-  const html=await result.response.text(),csp=result.response.headers.get('Content-Security-Policy');
-  assert.equal(result.response.status,200);
-  assert.ok(html.includes('<style>'+ACCOUNT_CSS+'</style>'));
-  assert.ok(csp.includes("style-src '"+ACCOUNT_STYLE_HASH+"'"));
-  assert.ok(csp.includes("default-src 'none'"));assert.doesNotMatch(csp,/unsafe-inline|unsafe-eval/);
-  assert.match(html,/class="briar-account-actions"/);
-  if(signedIn)assert.match(html,/<form method="post" action="\/auth\/logout"><button type="submit">Sign out<\/button>/);
-  else assert.match(html,/<a href="\/auth\/login">Sign in<\/a>/);
-  assert.doesNotMatch(html,/role="button"|onclick=/);
+test('unverified and uninvited navigation never render an intermediary or disclose an identity',async()=>{
+ for(const email_verified of [false,undefined,true]){
+  const auth={user:{sub:'synthetic|denied',email:'private-identity@example.invalid',email_verified},policy:accessPolicy(env.DIGITALTWINS_ACCESS)};
+  const response=requireResource(new Request(ORIGIN+'/polycam/alsoldroom/',{headers:{Accept:'text/html'}}),auth,'alsoldroom');
+  assert.equal(response.status,303);assert.equal(response.headers.get('Location'),'/?experiment=alsoldroom');
+  assert.equal(await response.text(),'');assert.match(response.headers.get('Cache-Control'),/no-store/);
+  assert.equal(permits(auth.policy,'alsoldroom',auth.user),false);
  }
- for(const style of ['min-height:44px','border-radius:.5rem',':focus-visible',':hover'])assert.ok(ACCOUNT_CSS.includes(style));
 });
 
-test('signed-in account permits its same-origin session check',async()=>{
- const result=await makeAuth()(new Request(ORIGIN+'/auth/account',{headers:{Cookie:await sessionCookie()}}),env);
- assert.equal(result.response.status,200);
- assert.match(result.response.headers.get('Content-Security-Policy'),/connect-src 'self'/);
+test('old account links redirect home without an intermediary for either session state',async()=>{
+ for(const cookie of [undefined,await sessionCookie(),'__Host-dt_session=invalid-session']){
+  const result=await makeAuth()(new Request(ORIGIN+'/auth/account',cookie?{headers:{Cookie:cookie}}:{}),env);
+  assert.equal(result.response.status,303);assert.equal(result.response.headers.get('Location'),'/');
+  assert.equal(await result.response.text(),'');
+ }
+});
+
+test('signed-in state is available through the existing same-origin boolean endpoint',async()=>{
+ const result=await makeAuth()(new Request(ORIGIN+'/auth/session',{headers:{Cookie:await sessionCookie()}}),env);
+ assert.equal(result.response.status,200);assert.deepEqual(await result.response.json(),{authenticated:true});
 });
 
 test('private invitation configuration rejects missing, extra, duplicate or mismatched viewers',()=>{

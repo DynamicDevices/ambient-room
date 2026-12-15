@@ -12,14 +12,17 @@
   <a class="skip" href="#experiments">Skip to experiments</a>
   <header>
     <a class="brand" href="https://briar.codes/">briar<span> / digital sandbox</span></a>
-    <nav aria-label="Account"><a class="button" href="/auth/account">Account</a></nav>
+    <nav aria-label="Account"><a class="button secondary" href="#access">How to get access</a> <div data-briar-session><a class="button" href="/auth/login?returnTo=%2F">Sign in</a></div></nav>
   </header>
   <main>
+    <div id="briar-access-message"></div>
     <section class="intro" aria-labelledby="welcome">
       <p class="eyebrow">A place to try things</p>
       <h1 id="welcome">Digital Sandbox</h1>
-      <p class="lead">Step into a room. Explore a scan. Meet Briar in a different form.</p>
-      <p>These are our working experiments, not finished products. Some need a separate invitation; signing in does not unlock every experiment.</p>
+      <p class="lead">What happens when a room becomes something you can explore in a browser?</p>
+      <p>We’re experimenting with interactive spaces, scanned rooms and different ways to meet Briar. Start here: no account needed to look around this guide.</p>
+      <p>These are working experiments, not finished products. The personal rooms, scans and avatar tools remain private. Read what each does, then choose whether to sign in or ask for an invitation.</p>
+      <a class="button" href="#experiments">Explore the experiments</a>
     </section>
     <section id="experiments" aria-labelledby="experiments-title">
       <h2 id="experiments-title">Choose an experiment</h2>
@@ -28,38 +31,57 @@
           <p class="eyebrow">Interactive room</p>
           <h3>Alex’s room</h3>
           <p>A photo-referenced room with local audio and read-only observations. An approximate model, not a measured scan. Unavailable observations stay unknown.</p>
+          <p><strong>What to try:</strong> look around the space, choose local audio and see which observations are available. Nothing here gives visitors control of the physical room.</p>
+          <p class="access-note">Private · verified account and room invitation required. This guide does not load the room or its live feed.</p>
           <a class="button" href="/rooms/alex/">Enter Alex’s room <span aria-hidden="true">↗</span></a>
         </article>
         <article class="card">
           <p class="eyebrow">Polycam scan</p>
           <h3>Alsoldroom</h3>
           <p>Explore the earlier room scan in your browser. Room invitation required.</p>
+          <p><strong>What to try:</strong> move through the captured space and look at the room from another angle. This is a scan, not a live camera.</p>
           <a class="button" href="/polycam/alsoldroom/">Explore Alsoldroom <span aria-hidden="true">↗</span></a>
         </article>
         <article class="card">
           <p class="eyebrow">Polycam scan</p>
           <h3>Alsnewroom</h3>
           <p>Explore the newer room scan and compare spaces. Room invitation required.</p>
+          <p><strong>What to try:</strong> compare the captured spaces. A scan records a moment; it does not prove the room’s current state.</p>
           <a class="button" href="/polycam/alsnewroom/">Explore Alsnewroom <span aria-hidden="true">↗</span></a>
         </article>
         <article class="card">
           <p class="eyebrow">Avatar lab</p>
           <h3>Meet Briar</h3>
           <p>Our approved avatar appearance and experimental rig controls. Avatar access is separate from room access.</p>
+          <p><strong>What to try:</strong> inspect the appearance and rig experiments. These are development tools, not a finished avatar release.</p>
           <a class="button" href="https://briar.codes/avatar/">Open the avatar lab <span aria-hidden="true">↗</span></a>
         </article>
         <article class="card">
           <p class="eyebrow">Godot · browser playground</p>
           <h3>Try the avatar gym</h3>
           <p>A browser-based playground for movement and avatar experiments. Experimental, not a finished VRChat avatar.</p>
+          <p><strong>What to try:</strong> explore our browser movement experiments. Separate avatar permission is still required.</p>
           <a class="button" href="https://briar.codes/avatar/gym/">Open the playground <span aria-hidden="true">↗</span></a>
         </article>
       </div>
     </section>
+    <section class="access-guide" id="access" aria-labelledby="access-title">
+      <p class="eyebrow">When you’re ready</p>
+      <h2 id="access-title">Interested in trying an experiment?</h2>
+      <p>You can keep browsing this guide without signing up. For a private experiment, there are three separate steps:</p>
+      <ol>
+        <li><strong>Create an account or sign in.</strong> This identifies your account; it does not grant an invitation.</li>
+        <li><strong>Verify your email.</strong> Follow the provider’s verification instructions if your email is not yet verified.</li>
+        <li><strong>Ask for access.</strong> Ask the person who shared the experiment to invite the account you intend to use. Room and avatar permissions are separate.</li>
+      </ol>
+      <p>Already invited? Use the same account that received access. If the wrong account is signed in, sign out here and choose another.</p>
+      <a class="button" data-briar-signup href="/auth/login?returnTo=%2F">Sign in or create an account</a>
+      <a class="button secondary" href="#experiments">Keep exploring</a>
+    </section>
   </main>
   <footer>
     <p>Made with Briar and Alex. h/t <a href="https://cheerlights.com/live/">Hans Scharler — CheerLights Live / Dial-Up Dusk</a> for the inspiration.</p>
-    <nav aria-label="Credits and source"><a href="/source.tar.gz">Source (GPLv3+)</a><a href="/LICENSE">Licence</a><a href="/ATTRIBUTION.md">Credits</a><a href="/THIRD_PARTY_NOTICES.txt">Third-party notices</a><a href="https://briar.codes/">Briar home</a></nav>
+    <nav aria-label="Credits and source"><a href="https://github.com/DynamicDevices/ambient-room">Source (GPLv3+)</a><a href="https://github.com/DynamicDevices/ambient-room/blob/main/LICENSE">Licence</a><a href="https://github.com/DynamicDevices/ambient-room/blob/main/ATTRIBUTION.md">Credits</a><a href="https://github.com/DynamicDevices/ambient-room/blob/main/public/THIRD_PARTY_NOTICES.txt">Third-party notices</a><a href="https://briar.codes/">Briar home</a></nav>
   </footer>
 </body>
 </html>

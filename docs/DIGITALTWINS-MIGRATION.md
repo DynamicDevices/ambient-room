@@ -2,12 +2,14 @@
 
 ## Directory and dedicated room
 
-The candidate hostname is `sandbox.briar.codes`. Its private root directory
+The candidate hostname is `sandbox.briar.codes`. Its public welcome directory
 links to Alex's interactive room at `/rooms/alex/`, the existing old/new Polycam
 scans, and the main site's avatar lab and Godot browser playground. The avatar
-links do not grant avatar access. The directory retains the existing
-`ambient-room` invitation gate; no room, asset, source archive or live feed is
-made public by this change. Alex's room is an approximate photo-referenced model,
+links do not grant avatar access. Only exact GET/HEAD requests for `/`,
+`/index.html` and `/sandbox.css` use dedicated public showcase assets. The
+welcome explains the existing experiments without loading personal media,
+room scripts or feeds. Private room assets, source archives and live feeds
+retain the existing invitation gate. Alex's room is an approximate photo-referenced model,
 not a measured scan. Missing observations remain unknown.
 
 Only the Auth0 sandbox wrapper maps the root to the directory. The legacy
@@ -15,6 +17,49 @@ Only the Auth0 sandbox wrapper maps the root to the directory. The legacy
 are unchanged. `/explore/` and `/room3d.html` remain private room aliases on the
 new host. The generated room includes a return link to the directory. Both
 directory assets and corresponding source are included in the frozen build.
+
+Visitors can explore the guide before choosing authentication. Creating an
+account, verifying email and receiving an invitation are separate steps; none
+silently adds a viewer. There are no standalone account or rejection pages:
+sign-in returns directly to the chosen experiment. The public welcome shows
+Sign in or Signed in / Sign out in place. If a signed-in visitor cannot enter a
+private experiment, the welcome explains missing email verification or invitation
+inline. Signed-out guidance retains the chosen experiment in its sign-in link;
+switching accounts currently completes secure logout at Briar home, after which
+visitors choose their experiment again. Direct private
+asset and API requests still fail closed; this does not grant access.
+Legacy `/auth/account` links redirect home. Secure cross-host/provider logout
+and private-tab/stream closure remain required, not cosmetic intermediate pages.
+Ambient and projects derived from its baseline retain the P0 Hans credit in
+README/credits and visibly in the experience. The separate Polycam project is
+an explicit Alex-authorised exception: its `AGENTS.md` records Alex's exclusion
+of Hans/CheerLights attribution on 13 December 2026. This is not a licence-header
+inference or an agent-created exemption. Release acceptance must check Ambient's
+visible h/t and preserve that specific Polycam exception. No new invitation-sending workflow, personal
+media publication, marketing subscription or analytics is introduced.
+
+The public allowlist has no prefix matching or arbitrary ASSETS fallback.
+Host, lifetime and method checks still apply; query/identity headers do not
+reach the asset binding. An upstream asset failure cannot redirect to a private
+document. Guest public responses have no scripts, embedded media, provider requests
+or session watchers. Signed-in welcome responses include the existing exact-hash
+session/logout watcher and same-origin `/auth/session` checks, not private media.
+Both private applications retain their
+existing session/logout/stream checks. This source candidate is not deployed.
+
+The private room's Sign out uses the existing exact-hash JavaScript handler.
+Its native form submission remains blocked by the existing `form-action 'none'`
+when that script cannot run; the interactive room itself also requires JavaScript.
+No no-script sign-out fallback is claimed. Enabling native submission would
+change this security control and needs separately approved posture coverage;
+this candidate retains the control rather than silently relaxing it.
+
+The public footer links to the existing public repository for source, licence,
+credits and browser third-party notices, so those links do not force login.
+Exact generated source and notice downloads remain available to invited private
+experiment viewers; their protected endpoints are not made public. Public asset
+binding requests explicitly use manual redirects, and any already-redirected
+response is rejected, so a redirect cannot substitute a protected document.
 
 The old `digitaltwins.briar.codes` origin is not accepted by this candidate's
 cookie, logout or live-feed checks. Activation requires exact new callback,
@@ -130,7 +175,7 @@ https://cheerlights.com/live/. Assisted-by: Briar.
 
 ### Authentication route ownership
 
-The polycam Worker is the production owner of /auth/* through the explicit more-specific route. The ambient handler implements the same protocol only for isolated tests and candidate previews; it is not an additional production auth owner. The cutover check must verify actual route precedence and identical Auth0 client, host-only cookie names, session key and callback URL across the two Workers. Do not cut over if those settings differ. The shared auth implementation differs only in its repository-specific licence header.
+The polycam Worker is the production owner of /auth/* through the explicit more-specific route. The ambient handler implements the same protocol only for isolated tests and candidate previews; it is not an additional production auth owner. The cutover check must verify actual route precedence and identical Auth0 client, host-only cookie names, session key and callback URL across the two Workers. Do not cut over if those settings differ. The authentication and authorization protocol must stay aligned; Ambient derivatives retain the P0 Hans attribution; the separate Polycam project's AGENTS.md records Alex's explicit 13 December 2026 attribution exception, which remains binding.
 
 The builder validates non-secret settings only. Omit runtime secrets from the settings file and install them separately as Worker secrets. DIGITALTWINS_ACCESS must be explicitly present and nonempty. Existing room rules must remain private with exactly seven unique approved email invitations and empty subjects arrays; missing required rules fail closed.
 
