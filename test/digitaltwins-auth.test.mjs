@@ -4,6 +4,24 @@ import {ORIGIN, SESSION, cookies, cookieContext, createClient, makeAuth, permits
 
 import {env, sessionCookie} from './digitaltwins-fixtures.mjs';
 
+test('JSON logout initiation stays local and never accepts null or foreign origins',async()=>{
+  let cleared=false;
+  const auth=makeAuth({clientFactory:()=>({stateStore:{get:async()=>undefined,delete:async()=>{cleared=true;}},client:{}})});
+  for(const origin of [undefined,'null','https://evil.invalid']){
+    const {response}=await auth(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Accept:'application/json',...(origin?{Origin:origin}:{})}}),env);
+    assert.equal(response.status,403);assert.equal(response.headers.get('Set-Cookie'),null);
+  }
+  const {response}=await auth(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Accept:'application/json',Origin:ORIGIN}}),env);
+  assert.equal(response.status,200);assert.equal(response.headers.get('Location'),null);
+  assert.match(response.headers.get('Content-Type'),/application\/json/);
+  assert.match(response.headers.get('Cache-Control'),/no-store/);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'),null);
+  assert.match(response.headers.getSetCookie()[0],/^__Host-briar_logout_intent=.*Secure; HttpOnly; SameSite=Lax/);
+  const next=new URL((await response.json()).location);
+  assert.equal(next.origin,'https://briar.codes');assert.equal(next.pathname,'/auth/logout/prepare');
+  assert.equal(cleared,false);
+});
+
 test('real SDK encrypted session is readable, host-only and bounded',async()=>{
   const cookie=await sessionCookie();
   assert.ok(!cookie.includes('google-oauth2'));
