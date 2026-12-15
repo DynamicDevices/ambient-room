@@ -1,5 +1,9 @@
 # Ambient Room — After Hours
 
+For offline qualification follow [the staged test sequence](docs/qualification.md):
+make and decode a short real video before expensive numerical sweeps, then reuse
+only verified results whose dependencies have not changed.
+
 An original pixel-art workshop rendered live on the server as H.264 video, plus a photo-referenced interactive 3D room. Change the fairy lights, switch the weather, wake the cat, or explore the 3D model.
 
 The web services are **loopback-only prototypes**. A separate lightweight-container sender has been used for an unlisted YouTube 360° trial with original music. Home Assistant state discovery has been tested read-only, but the room does not yet follow physical devices. There is no viewer-to-home control, chat integration or CheerLights connection. Briar helped build this.
