@@ -69,17 +69,22 @@ export function makePanorama(renderer, scene, { width = 2560, height = 1440, fac
     readCubeWeights(face,{x,y,width:w,height:h}){
       if(!linearTarget||![face,x,y,w,h].every(Number.isInteger)||face<0||face>5||x<0||y<0||w<1||h<1||x+w>width||y+h>height)throw new TypeError('Initialized bounded sampling region required');
       const previousMaterial=quad.material,previousTarget=renderer.getRenderTarget();
+      const previousOpaque=linearMaterial.uniforms.opaqueBackground.value;
       const pattern=new THREE.ShaderMaterial({toneMapped:false,depthTest:false,depthWrite:false,
         vertexShader:material.vertexShader,
         fragmentShader:'void main(){float x=mod(floor(gl_FragCoord.x),2.0);float y=mod(floor(gl_FragCoord.y),2.0);gl_FragColor=vec4((1.0-x)*(1.0-y),x*(1.0-y),(1.0-x)*y,x*y);}'});
       try{
         quad.material=pattern;renderer.setRenderTarget(cube,face);renderer.render(screen,camera);
+        // This is a four-channel interpolation probe, not room coverage.
+        // Preserve the fourth one-hot weight instead of forcing alpha to one.
+        linearMaterial.uniforms.opaqueBackground.value=false;
         quad.material=linearMaterial;renderer.setRenderTarget(linearTarget);renderer.render(screen,camera);
         const pixels=new Float32Array(w*h*4),upright=new Float32Array(pixels.length);
         renderer.readRenderTargetPixels(linearTarget,x,height-y-h,w,h,pixels);
         for(let row=0;row<h;row++)upright.set(pixels.subarray((h-1-row)*w*4,(h-row)*w*4),row*w*4);
         return upright;
-      }finally{quad.material=previousMaterial;renderer.setRenderTarget(previousTarget);pattern.dispose();}
+      }finally{linearMaterial.uniforms.opaqueBackground.value=previousOpaque;
+        quad.material=previousMaterial;renderer.setRenderTarget(previousTarget);pattern.dispose();}
     },
     readCubeRegion(face,x,y,w,h){
       if(![face,x,y,w,h].every(Number.isInteger)||face<0||face>5||x<0||y<0||w<1||h<1||x+w>faceSize||y+h>faceSize)throw new TypeError('Bounded cube region required');

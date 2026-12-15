@@ -3,12 +3,9 @@
 # Assisted-by: Briar. h/t Hans Scharler — CheerLights Live / Dial-Up Dusk.
 """Finite source-bound monitor lighting comparison, not live admission."""
 from contextlib import ExitStack
-import hashlib
 import json
 import math
-import os
 from pathlib import Path
-import stat
 import sys
 
 import numpy as np
@@ -49,10 +46,37 @@ def file_bytes(root,row,size):
     return raw
 
 
-def source_digest(path):
-    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):raise ValueError('regular source file required')
-        return hashlib.file_digest(stream,'sha256').hexdigest()
+def reference_passed(row):
+    return (row.get('native_equals_python') is True
+        and all(type(row.get(key)) is int and 0<=row[key]<=1
+                for key in ('max_display_error','cube_max_display_error'))
+        and all(type(row.get(key)) is int and row[key]==0
+                for key in ('channels_over_1','cube_channels_over_1')))
+
+
+def projection_derivation(root,manifest):
+    """Verify the bound sidecar and independently derive its corrected bytes."""
+    record=manifest['projection_origin']
+    if (type(record) is not dict or record.get('file')!='projection-origin.json'
+            or type(record.get('bytes')) is not int or not 0<record['bytes']<=2048):
+        raise ValueError('bounded projection derivation record required')
+    origin=_json(file_bytes(root,record,record['bytes']))
+    _fields(origin,'method original corrected_sha256 scene_sha256 capture_sha256 seconds')
+    if (not _digest(origin['scene_sha256']) or not _digest(origin['capture_sha256'])
+            or type(origin['seconds']) not in (int,float) or not np.isfinite(origin['seconds'])
+            or any(origin[key]!=manifest[key] for key in ('scene_sha256','capture_sha256','seconds'))):
+        raise ValueError('projection derivation source or phase changed')
+    if (type(origin['original']) is not dict or origin['original'].get('file')!='projection-original.weights32'
+            or type(manifest['projection']) is not dict or manifest['projection'].get('file')!='projection.weights32'):
+        raise ValueError('exact original and corrected projection files required')
+    from room_monitor_projection_proof import verify_projection_derivation
+    corrected=verify_projection_derivation(root,origin['original'],manifest['projection'],origin['method'])
+    if origin['corrected_sha256']!=_sha(corrected):raise ValueError('corrected projection derivation changed')
+    return corrected
+
+
+def source_digest(path,limit=16*1024*1024):
+    return _sha(_read(path,limit))
 
 
 def cube(root,row):
@@ -83,7 +107,7 @@ def check(root,executable,*,collect_assets=False,expected_phase_index=0):
         raise ValueError('explicit exact20Hz phase within the16second room cycle required')
     root=Path(root);raw=_read(root/'capture.json',64*1024);manifest=_json(raw)
     _fields(manifest,'schema kind synthetic_fixture complete scene_sha256 capture_sha256 graphics seconds values '
-        'source_owned_rgba player_source_sha256 uv lod projection transfer rows artwork_scope '
+        'source_owned_rgba player_source_sha256 uv lod projection projection_origin transfer rows artwork_scope '
         'continuous_cycle_qualified native_qualified live_acceptance credit recovered_partial_capture rechecked_shared_probes')
     if (type(manifest['recovered_partial_capture']) is not bool
             or type(manifest['rechecked_shared_probes']) is not bool
@@ -95,7 +119,7 @@ def check(root,executable,*,collect_assets=False,expected_phase_index=0):
             or type(manifest['seconds']) not in (int,float) or manifest['seconds']!=expected_phase_index/20
             or not _digest(manifest['scene_sha256'])
             or source_digest(root/'room3d.bundle.js')!=manifest['scene_sha256']
-            or source_digest(root/'room-player-display.js')!=manifest['player_source_sha256']):
+            or source_digest(root/'room-player-display.js',1024*1024)!=manifest['player_source_sha256']):
         raise ValueError('exact source-owned baseline monitor response required')
     contract=sample_contract()
     if type(manifest['rows']) is not list or len(manifest['rows'])!=len(contract):
@@ -118,7 +142,7 @@ def check(root,executable,*,collect_assets=False,expected_phase_index=0):
     transfer_data=_json(file_bytes(root,manifest['transfer'],manifest['transfer']['bytes']))
     if transfer_data.get('kind')!='monitor-srgb-transfer':raise ValueError('measured upload transfer required')
     transfer=np.array(transfer_data['values'],np.float64)
-    projection=np.frombuffer(file_bytes(root,manifest['projection'],48*74*4*4),'<f4').reshape(48,74,4)
+    projection=np.frombuffer(projection_derivation(root,manifest),'<f4').reshape(48,74,4)
     rgba=file_bytes(root,manifest['source_owned_rgba'],640*360*4)
     pixels=np.frombuffer(rgba,np.uint8).reshape(360,640,4)
     if not np.all(pixels[:,:,3]==255):raise ValueError('opaque original prepared pixels required')
@@ -189,8 +213,9 @@ def check(root,executable,*,collect_assets=False,expected_phase_index=0):
             cube_error=np.abs(display_rgb(response).astype(np.int16)-display_rgb(cube_truth).astype(np.int16))
             reports.append(dict(id=row['id'],mask=row['mask'],color=row['color'],
                 max_display_error=int(error.max()),channels_over_1=int(np.count_nonzero(error>1)),
-                cube_max_display_error=int(cube_error.max()),native_equals_python=True))
-        passed=all(row['max_display_error']<=1 for row in reports)
+                cube_max_display_error=int(cube_error.max()),
+                cube_channels_over_1=int(np.count_nonzero(cube_error>1)),native_equals_python=True))
+        passed=all(reference_passed(row) for row in reports)
         result=dict(schema=1,kind='ambient-room-monitor-light-response-check',
             capture_sha256=_sha(raw),scene_sha256=binding['scene_sha256'],basis_planes=28,
             phase_index=expected_phase_index,

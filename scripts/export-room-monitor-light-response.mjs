@@ -2,7 +2,7 @@
 // Assisted-by: Briar. h/t Hans Scharler — CheerLights Live / Dial-Up Dusk.
 // Finite synthetic coefficient/held-out capture, never runtime admission.
 import assert from 'node:assert/strict';
-import {open,mkdtemp,writeFile,readFile,lstat,realpath} from 'node:fs/promises';
+import {mkdtemp,writeFile,lstat,realpath} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {join,dirname,basename,isAbsolute} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -10,6 +10,8 @@ import {withOfflineRoomCapture} from './offline-room-capture.mjs';
 import {lightInteractionCases,FIXTURE_LIGHTS} from './room-light-fixtures.mjs';
 import {ROOM_LOOP_SECONDS,ROOM_LOOP_FPS} from '../public/room-animation.js';
 import {captureStopControl} from './capture-stop.mjs';
+import {monitorProjectionPartition} from './monitor-projection-partition.mjs';
+import {boundedRegularBytes as bound} from './monitor-sampling-source.mjs';
 
 const args=process.argv.slice(2);
 let phaseIndex=0;
@@ -23,14 +25,6 @@ assert.ok(Number.isSafeInteger(phaseIndex)&&phaseIndex<ROOM_LOOP_SECONDS*ROOM_LO
 assert.ok(args.length===2||args.length===3,'Usage: export-room-monitor-light-response.mjs PREPARED_SAMPLING_ROOT PRIVATE_OUTPUT_PARENT [EXACT_INCOMPLETE_CAPTURE_ROOT] [--phase-index N]');
 const seconds=phaseIndex/ROOM_LOOP_FPS;
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-async function bound(path,limit){
-  const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
-  try{
-    const stat=await file.stat();assert.ok(stat.isFile()&&stat.size<=limit);
-    const bytes=Buffer.alloc(stat.size+1),{bytesRead}=await file.read(bytes,0,bytes.length,0);
-    assert.equal(bytesRead,stat.size);return bytes.subarray(0,bytesRead);
-  }finally{await file.close();}
-}
 const original=JSON.parse(await bound(join(args[0],'sampling.json'),16384));
 assert.equal(original.kind,'ambient-room-monitor-sampling-experiment');
 assert.equal(original.synthetic_fixture,true);assert.equal(original.complete,true);
@@ -39,9 +33,9 @@ const record=original.records.find(row=>row.kind==='player');
 assert.equal(record.original_rgba_file,'player-original.rgba8');
 const rgba=await bound(join(args[0],record.original_rgba_file),640*360*4);
 assert.equal(rgba.length,640*360*4);assert.equal(sha(rgba),record.original_rgba_sha256);
-const bundle=await readFile(join(args[0],'room3d.bundle.js'));
+const bundle=await bound(join(args[0],'room3d.bundle.js'),16*1024*1024);
 assert.equal(sha(bundle),original.scene_sha256);
-const source=await readFile(join(args[0],'room-player-display.js'));
+const source=await bound(join(args[0],'room-player-display.js'),1024*1024);
 assert.equal(sha(source),original.player_source_sha256);
 const resume=args.length===3;
 const verifiedNames=new Set();
@@ -51,7 +45,7 @@ if(resume){
   const stat=await lstat(root);assert.ok(stat.isDirectory()&&!stat.isSymbolicLink());
   assert.equal(dirname(await realpath(root)),await realpath(args[1]));
   assert.match(basename(root),/^monitor-light-response-[A-Za-z0-9]+$/);
-  assert.equal(sha(await readFile(join(root,'room3d.bundle.js'))),sha(bundle));
+  assert.equal(sha(await bound(join(root,'room3d.bundle.js'),16*1024*1024)),sha(bundle));
   assert.equal(sha(await bound(join(root,'player-original.rgba8'),rgba.length)),sha(rgba));
   assert.equal(sha(await bound(join(root,'room-player-display.js'),source.length)),sha(source));
   let completed=false;
@@ -65,19 +59,28 @@ if(resume){
     assert.equal(JSON.stringify(partial.values),JSON.stringify(original.values));
     assert.ok(Array.isArray(partial.rows)&&partial.rows.length>0&&partial.rows.length<=40,'Committed capture prefix required');
     const contract=lightInteractionCases('pets',seconds).rows;
-    const references=[partial.uv,partial.lod,partial.projection,partial.transfer];
+    const references=[partial.uv,partial.lod,partial.projection,partial.projection_origin,partial.transfer];
     for(const [index,row] of partial.rows.entries()){
       for(const field of ['id','mask','color','basis'])assert.equal(row[field],contract[index][field],'Resumed capture case plan changed');
       references.push(row.black,row.white,...(row.basis?[]:[row.player,row.spherical]));
     }
-    for(const row of references){
+    const verifyReference=async row=>{
       assert.ok(row&&typeof row.file==='string'&&basename(row.file)===row.file&&!['.','..'].includes(row.file));
       assert.ok(Number.isSafeInteger(row.bytes)&&row.bytes>0&&row.bytes<=1920*1080*8);
       assert.match(row.sha256,/^[a-f0-9]{64}$/);
       const bytes=await bound(join(root,row.file),row.bytes);
       assert.equal(bytes.length,row.bytes);assert.equal(sha(bytes),row.sha256,'Committed capture payload changed');
       verifiedNames.add(row.file);
+      return bytes;
+    };
+    let origin;
+    for(const row of references){
+      const bytes=await verifyReference(row);
+      if(row===partial.projection_origin)origin=JSON.parse(bytes);
     }
+    assert.equal(origin.original?.file,'projection-original.weights32','Exact original projection descriptor required');
+    assert.equal(origin.original.bytes,48*74*4*4,'Exact original projection size required');
+    await verifyReference(origin.original);
   }
 }else{
   root=await mkdtemp(join(args[1],'monitor-light-response-'));
@@ -114,11 +117,11 @@ try{
       const bytes=await produce();if(exact)assert.equal(bytes.length,size);
       return save(name,bytes);
     };
-    let uv,lod,projection,transfer;
+    let uv,lod,projection,projectionOrigin,transfer;
     const manifest=complete=>({schema:1,kind:'ambient-room-monitor-light-response-capture',synthetic_fixture:true,complete,
       scene_sha256:sceneSha256,capture_sha256:captureSha256,graphics,seconds,values:original.values,
       source_owned_rgba:{file:'player-original.rgba8',bytes:rgba.length,sha256:sha(rgba)},
-      player_source_sha256:sha(source),uv,lod,projection,transfer,rows,
+      player_source_sha256:sha(source),uv,lod,projection,projection_origin:projectionOrigin,transfer,rows,
       recovered_partial_capture:resume,rechecked_shared_probes:resume,
       artwork_scope:'Fixed original source-owned diagnostic texture; not a live colour-clock player',
       continuous_cycle_qualified:false,native_qualified:false,live_acceptance:false,
@@ -142,7 +145,18 @@ try{
       if(rows.length===0){
         uv=await take('uv.rgba16',1024*1024*4*2,async()=>(await captureMonitorCube(values,seconds,'uv',null)).bytes,true);
         lod=await take('lod.rgba16',1024*1024*4*2,async()=>(await captureMonitorCube(values,seconds,'lod',null)).bytes,true);
-        projection=await take('projection.weights32',48*74*4*4,()=>captureMonitorWeights(values,seconds),true);
+        projection=await take('projection.weights32',48*74*4*4,async()=>{
+          const rawRecord=await take('projection-original.weights32',48*74*4*4,
+            ()=>captureMonitorWeights(values,seconds),true);
+          const raw=await bound(join(root,rawRecord.file),rawRecord.bytes);
+          const {bytes,method}=monitorProjectionPartition(raw);
+          // Both partial and final manifests bind this original/corrected
+          // provenance chain, including source, generation and exact phase.
+          projectionOrigin=await take('projection-origin.json',2048,async()=>Buffer.from(JSON.stringify({
+            method,original:rawRecord,corrected_sha256:sha(bytes),scene_sha256:sceneSha256,
+            capture_sha256:captureSha256,seconds})),true,false);
+          return bytes;
+        },true);
         transfer=await take('transfer.json',16384,async()=>Buffer.from(JSON.stringify(await captureMonitorTransfer())),true,false);
       }
       const captured={id,mask,color,basis,black,white};

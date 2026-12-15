@@ -6,6 +6,7 @@ No production admission or context loading. Each supplied monitor is
 valid only at its exact captured room/phase context. Caller owns the validated
 full renderer; RoomFrameSource retains observation/expiry/holding decisions.
 """
+import copy
 import hashlib
 import json
 import math
@@ -14,7 +15,7 @@ import numpy as np
 from room_compositor import render_plan
 from room_native_compositor import DisplayTransform
 from room_monitor_screen import MonitorScreenRenderer
-from room_player_artwork import PreparedPlayerArtwork
+from room_player_artwork import PreparedPlayerArtwork, player_artwork_key
 from room_state import VALUES
 from room_monitor_light import MonitorLightRegion
 from room_monitor_prepare import MonitorLightingPreparer
@@ -94,9 +95,12 @@ class LightingPlayerRoomRenderer:
         self._full, self._region, self._artwork = full_render, region, artwork
         self._display = DisplayTransform(backend='rust', native_executable=native_executable)
         self._started = self._closed = False
+        self._clock = time.monotonic if clock is None else clock
+        self._retained = None
+        self.presentation_state = 'room'
         try:
             self._preparer = MonitorLightingPreparer(region, **({} if clock is None else {'clock': clock}))
-            self._artwork_preparer = ArtworkPreparer(artwork)
+            self._artwork_preparer = ArtworkPreparer(artwork,prefetch=True)
         except Exception:
             self._display.close()
             raise
@@ -124,17 +128,47 @@ class LightingPlayerRoomRenderer:
         return version
 
     def __call__(self, snapshot, observed_now, elapsed, playback):
-        # Request validation is cheap; coefficient accumulation belongs solely
-        # to the worker. Unsupported/missing preparation goes to caller holding.
+        try:
+            return self._frame(snapshot, observed_now, elapsed, playback)
+        except Exception:
+            # Invalid contexts, failed workers and missing artwork cannot keep
+            # a retained patch available to a later request.
+            self._retained = None
+            raise
+
+    def _frame(self, snapshot, observed_now, elapsed, playback):
+        # Validate the NEW source/context/phase before considering retention.
+        # No worker waits or provider disk reads occur on the paced writer.
         self.prepare(snapshot, observed_now, elapsed, playback)
+        if self._preparer.failure is not None or self._artwork_preparer.failure is not None:
+            raise ValueError('monitor preparation failed')
         prepared = self._preparer.selection()
-        if prepared is None:
-            raise ValueError('monitor lighting preparation unavailable')
         artwork = self._artwork_preparer.selection()
-        if artwork is None:
-            raise ValueError('no prepared artwork for the produced audio')
-        region = self._display.display(self._region.render(artwork.texture, snapshot, observed_now, elapsed,
-                                                          prepared=prepared))
+        current = prepared is not None and artwork is not None
+        playback_key = player_artwork_key(playback)
+        if current:
+            region = self._display.display(self._region.render(artwork.texture, snapshot, observed_now, elapsed,
+                                                              prepared=prepared))
+            plan = render_plan(snapshot, observed_now)
+            deadlines = [row['expires_at'] for row in plan['observations'].values() if 'expires_at' in row]
+            valid_until = self._clock() + (min(deadlines)-observed_now)/1000
+        else:
+            retained = self._retained
+            if (retained is None or artwork is None and retained[2] != playback_key
+                    or retained is not None and self._clock() >= retained[3]):
+                if artwork is None:
+                    raise ValueError('no prepared artwork for the produced audio')
+                raise ValueError('no still-valid monitor lighting for the produced audio')
+            region, previous_snapshot, _, valid_until, previous_lighting = retained
+            # The old observations must ALSO remain supported and unexpired.
+            # This does not change the region's current-generation render gate.
+            self._region._weights(previous_snapshot, observed_now, elapsed)
+            if artwork is not None:
+                # New audio-clock text can use old STILL-VALID lighting. The
+                # region checks the old observations against its owned response;
+                # neither metadata nor a current-generation claim is substituted.
+                region = self._display.display(self._region.render(artwork.texture,
+                    previous_snapshot,observed_now,elapsed,prepared=previous_lighting))
         if region.shape != (48, 74, 3):
             raise ValueError('qualified spherical monitor dimensions required')
         image = self._full(snapshot, observed_now, elapsed)
@@ -143,8 +177,17 @@ class LightingPlayerRoomRenderer:
         output = image.copy()
         output[530:578, 468:542] = region
         output = np.frombuffer(output.tobytes(), np.uint8).reshape(1080, 1920, 3)
-        if (self._preparer.selection() is not prepared or self._artwork_preparer.selection() is not artwork):
+        if self._preparer.failure is not None or self._artwork_preparer.failure is not None:
+            raise ValueError('monitor preparation failed during composition')
+        if self._clock() >= valid_until:
             raise ValueError('monitor preparation expired or superseded during composition')
+        if current and (self._preparer.selection() is not prepared or self._artwork_preparer.selection() is not artwork):
+            raise ValueError('monitor preparation expired or superseded during composition')
+        if artwork is not None:
+            patch = np.frombuffer(region.tobytes(), np.uint8).reshape(48,74,3)
+            self._retained = (patch, copy.deepcopy(snapshot) if current else previous_snapshot,
+                playback_key, valid_until, prepared if current else previous_lighting)
+        self.presentation_state = 'room' if current else 'room-updating'
         return output
 
     def stop_workers(self, *, timeout=2.):
@@ -164,6 +207,7 @@ class LightingPlayerRoomRenderer:
         if self._closed:return
         self.stop_workers()
         self._display.close()
+        self._retained = None
         self._closed = True
 
     def __enter__(self):return self

@@ -150,7 +150,7 @@ class NativeRoomRenderer:
                 # aggregate RSS/cgroup acceptance or a sum of disk asset sizes.
                 linear_bytes = arrays['planes'][0].size * 8
                 self.payload_peak_bytes += (sum(array.nbytes for array in arrays.values())
-                    + 6*linear_bytes + 8*640*360*4 + 3*1920*1080*3)
+                    + 7*linear_bytes + 8*640*360*4 + 3*1920*1080*3 + 48*74*3)
             if self.payload_peak_bytes > max_asset_bytes:
                 raise ValueError('combined motion/region payload exceeds runtime allowance')
         except BaseException:
@@ -185,7 +185,10 @@ class NativeRoomRenderer:
 
     @property
     def presentation_state(self):
-        return self.base.presentation_state
+        state = self.base.presentation_state
+        if state == 'room' and self._lighting_player is not None:
+            return self._lighting_player.presentation_state
+        return state
 
     def render_with_playback(self, snapshot, observed_now, elapsed, playback):
         self._active()
@@ -205,7 +208,7 @@ class NativeRoomRenderer:
         deadline = time.monotonic() + timeout
         try:
             image = self(snapshot, observed_now, elapsed)
-            if self.presentation_state == 'room':
+            if self.base.presentation_state == 'room':
                 return image
         except ValueError:
             pass
@@ -213,7 +216,7 @@ class NativeRoomRenderer:
             if worker.selection().requested is not None:
                 worker.wait_current(max(0., deadline - time.monotonic()))
         image = self(snapshot, observed_now, elapsed)
-        if self.presentation_state != 'room':
+        if self.base.presentation_state != 'room':
             raise ValueError('current lighting was not ready before startup deadline')
         return image
 
@@ -228,7 +231,13 @@ class NativeRoomRenderer:
             self._lighting_player.prepare(snapshot, observed_now, elapsed, playback)
             for worker in (self._lighting_player._preparer, self._lighting_player._artwork_preparer):
                 worker.wait_current(max(0., deadline-time.monotonic()))
-        return self.render_with_playback(snapshot, observed_now, elapsed, playback)
+            artwork = self._lighting_player._artwork_preparer
+            if artwork.selection() is not None:
+                artwork.wait_prefetched(max(0., deadline-time.monotonic()))
+        image = self.render_with_playback(snapshot, observed_now, elapsed, playback)
+        if self.presentation_state != 'room':
+            raise ValueError('current monitor lighting was not ready before startup deadline')
+        return image
 
     def close(self):
         if self._closed:return

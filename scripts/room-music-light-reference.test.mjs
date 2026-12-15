@@ -37,6 +37,25 @@ test('one pose changes only monitor content and resumes an exact prefix',async t
   assert.deepEqual(lightInteractionCases('pets',0),original,'Original shared fixtures must not change');
 });
 
+test('closed wardrobe changes only its context and refuses open-context resume',async t=>{
+  const options=await fixture(t);let now=0,calls=0;
+  const original=lightInteractionCases('pets',0);
+  const session={sceneSha256:expectedScene,graphics,capture:async(values)=>{
+    const expected=original.rows[calls].values.map(row=>row.channel==='monitors.soldering'?{...row,value:'music'}:
+      row.channel==='wardrobe.door'?{...row,value:'closed'}:row);
+    assert.deepEqual(values,expected);calls++;now=2;return Buffer.alloc(1920*1080*8,calls);
+  }};
+  const first=await exportMusicLightReference({...options,wardrobePose:'closed',session,clock:()=>now,deadline:1});
+  assert.equal(first.completed,1);const resume=basename(first.directory);
+  const manifest=JSON.parse(await readFile(join(first.directory,'capture.json')));
+  assert.equal(manifest.active.find(row=>row.channel==='wardrobe.door').value,'closed');
+  await assert.rejects(exportMusicLightReference({...options,wardrobePose:'open',session,resume}),/plan changed/);
+  assert.equal(calls,1,'Wrong-context resume must not capture');
+  now=0;
+  const second=await exportMusicLightReference({...options,wardrobePose:'closed',session,resume,clock:()=>now,deadline:1});
+  assert.equal(second.completed,2);assert.equal(calls,2);
+});
+
 test('changed saved bytes, context and backend cannot be resumed',async t=>{
   const options=await fixture(t);let now=0;
   const session={sceneSha256:expectedScene,graphics,capture:async()=>{now=2;return Buffer.alloc(1920*1080*8);}};

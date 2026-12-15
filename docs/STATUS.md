@@ -307,7 +307,21 @@
   This verifies saved evidence and lifecycle, not new pixel comparisons,
   full-cycle monitor admission, pacing, container resources or live playback.
   Existing phase/context/fixture guards remain unchanged.
-- Items1–2/8: the monitor-cycle report packager now passes all7 affected tests.
+- 13 December 2026 — this branch supersedes the earlier metadata-only step
+  below: the lighting-player configuration optionally admits a pinned complete
+  320-phase monitor cycle. Finalisation and runtime share one phase-report
+  validator. Every phase requires unchanged coefficients/sampling geometry,
+  exact source/backend/baseline bindings and passing spherical AND cube
+  references (maximum display error1, zero channels beyond1). Missing cube
+  metrics refuse admission; old receipts must be revalidated from saved evidence,
+  not filled with assumed zeros. Exporters use shared bounded, no-follow,
+  nonblocking regular-file reads and bind the independently checked original
+  projection derivation. This is source support, not proof that the complete
+  actual cycle, writer/audio clocks, guest performance or live stream passes.
+  Configuration and remaining acceptance limits are documented in
+  `full-room-streaming-renderer.md` under "Optional full-cycle monitor admission".
+- Earlier metadata-only step, retained as historical evidence: Items1–2/8:
+  the monitor-cycle report packager then passed all7 affected tests.
   Missing files and symlinks retain the shared loader's ValueError refusal;
   only incorrect test expectations changed. The actual saved phase120 report
   validates against its pinned baseline and12 predictions (max display error1).

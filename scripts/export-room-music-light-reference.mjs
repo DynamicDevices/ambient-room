@@ -8,6 +8,7 @@ import {join,isAbsolute} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {withOfflineRoomCapture} from './offline-room-capture.mjs';
 import {lightInteractionCases} from './room-light-fixtures.mjs';
+import {withWardrobeFixture} from './room-wardrobe-fixture.mjs';
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const size=1920*1080*4*2,stripBytes=32*1920*4*2;
@@ -22,7 +23,7 @@ async function bound(path,limit){
 }
 
 export async function exportMusicLightReference({source,expectedScene,expectedGraphics,parent,resume,
-    session,seconds=0,clock=Date.now,deadline=clock()+150000,onCheckpoint=async()=>{}}){
+    session,seconds=0,wardrobePose=null,clock=Date.now,deadline=clock()+150000,onCheckpoint=async()=>{}}){
   assert.ok(Buffer.isBuffer(source)&&source.length>0&&source.length<=16*1024*1024);
   assert.match(expectedScene,/^[0-9a-f]{64}$/);assert.equal(sha(source),expectedScene);
   assert.ok(expectedGraphics&&typeof expectedGraphics==='object'&&!Array.isArray(expectedGraphics));
@@ -31,7 +32,7 @@ export async function exportMusicLightReference({source,expectedScene,expectedGr
   assert.ok(typeof clock==='function'&&Number.isFinite(deadline)&&typeof onCheckpoint==='function');
   const bytes=Buffer.from(source),graphics=structuredClone(expectedGraphics);
   const original=lightInteractionCases('pets',seconds);
-  const music=values=>values.map(row=>row.channel==='monitors.soldering'?{...row,value:'music'}:{...row});
+  const music=values=>withWardrobeFixture(values.map(row=>row.channel==='monitors.soldering'?{...row,value:'music'}:{...row}),wardrobePose);
   const design={...original,active:music(original.active),rows:original.rows.map(row=>({...row,values:music(row.values)}))};
   const directory=resume?join(parent,resume):await mkdtemp(join(parent,'joint-light-music-'));
   assert.ok(!(await lstat(directory)).isSymbolicLink());

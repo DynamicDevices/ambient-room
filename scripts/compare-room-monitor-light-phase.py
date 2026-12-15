@@ -73,6 +73,8 @@ def compare(package,capture_root,phase_index,manifest_sha256,executable,max_asse
         baseline_manifest_sha256=manifest_sha256,capture_sha256=report['capture_sha256'],
         scene_sha256=report['scene_sha256'],new_phase_references_passed=report['all_references_passed'],
         new_phase_max_display_error=max(row['max_display_error'] for row in report['held_out']),
+        new_phase_cube_max_display_error=max(row['cube_max_display_error'] for row in report['held_out']),
+        new_phase_cube_channels_over_1=sum(row['cube_channels_over_1'] for row in report['held_out']),
         identical_sampling_geometry=geometry,coefficient_layout_equal=same_layout,
         changed_coefficient_planes=changed,phase0_predictions=predictions,
         phase0_prediction_passed=all(row['max_display_error']<=1 for row in predictions),
