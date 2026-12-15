@@ -47,6 +47,13 @@ session/logout watcher and same-origin `/auth/session` checks, not private media
 Both private applications retain their
 existing session/logout/stream checks. This source candidate is not deployed.
 
+The private room's Sign out uses the existing exact-hash JavaScript handler.
+Its native form submission remains blocked by the existing `form-action 'none'`
+when that script cannot run; the interactive room itself also requires JavaScript.
+No no-script sign-out fallback is claimed. Enabling native submission would
+change this security control and needs separately approved posture coverage;
+this candidate retains the control rather than silently relaxing it.
+
 The public footer links to the existing public repository for source, licence,
 credits and browser third-party notices, so those links do not force login.
 Exact generated source and notice downloads remain available to invited private
@@ -168,7 +175,7 @@ https://cheerlights.com/live/. Assisted-by: Briar.
 
 ### Authentication route ownership
 
-The polycam Worker is the production owner of /auth/* through the explicit more-specific route. The ambient handler implements the same protocol only for isolated tests and candidate previews; it is not an additional production auth owner. The cutover check must verify actual route precedence and identical Auth0 client, host-only cookie names, session key and callback URL across the two Workers. Do not cut over if those settings differ. The authentication and authorization protocol must stay aligned; Ambient derivatives retain the P0 Hans attribution; the separate Polycam project's AGENTS.md records Alex's explicit13December2026 attribution exception, which remains binding.
+The polycam Worker is the production owner of /auth/* through the explicit more-specific route. The ambient handler implements the same protocol only for isolated tests and candidate previews; it is not an additional production auth owner. The cutover check must verify actual route precedence and identical Auth0 client, host-only cookie names, session key and callback URL across the two Workers. Do not cut over if those settings differ. The authentication and authorization protocol must stay aligned; Ambient derivatives retain the P0 Hans attribution; the separate Polycam project's AGENTS.md records Alex's explicit 13 December 2026 attribution exception, which remains binding.
 
 The builder validates non-secret settings only. Omit runtime secrets from the settings file and install them separately as Worker secrets. DIGITALTWINS_ACCESS must be explicitly present and nonempty. Existing room rules must remain private with exactly seven unique approved email invitations and empty subjects arrays; missing required rules fail closed.
 

@@ -25,7 +25,9 @@ test('generated private room keeps sign-out outside the notices paragraph with a
   assert.match(footer,/<\/p><form class="briar-session-controls" method="post" action="\/auth\/logout">/);
   assert.doesNotMatch(footer,/<p>[^]*?<form[^]*?<\/p>/);
   assert.match(footer,/Hans Scharler/);assert.match(footer,/Source \(GPLv3\+\)/);
-  assert.match(await readFile(join(stage,'assets/room3d.css'),'utf8'),/footer\{flex-wrap:wrap;gap:1rem\}/);
+  const css=await readFile(join(stage,'assets/room3d.css'),'utf8');
+  assert.match(css,/footer\{flex-wrap:wrap;gap:1rem\}/);
+  assert.match(css,/\.briar-session-controls button:hover\{background:#f2d3ab;color:#181c22\}/);
  }finally{
   await rm(temporary,{recursive:true});
   if(stage&&resolve(stage).startsWith(resolve(root,'artifacts')+'/cloudflare-preview-'))await rm(stage,{recursive:true});
