@@ -109,6 +109,23 @@ test('denied signed-in navigation offers account recovery while assets remain pl
  assert.equal(asset.status,403);assert.doesNotMatch(await asset.text(),/<a /);
 });
 
+test('account controls are styled with an exact CSS hash and retain native link/form semantics',async()=>{
+ const {ACCOUNT_CSS,ACCOUNT_STYLE_HASH}=await import('../cloudflare/site-session-ui.mjs');
+ for(const signedIn of [false,true]){
+  const result=await makeAuth()(new Request(ORIGIN+'/auth/account',signedIn?{headers:{Cookie:await sessionCookie()}}:{}),env);
+  const html=await result.response.text(),csp=result.response.headers.get('Content-Security-Policy');
+  assert.equal(result.response.status,200);
+  assert.ok(html.includes('<style>'+ACCOUNT_CSS+'</style>'));
+  assert.ok(csp.includes("style-src '"+ACCOUNT_STYLE_HASH+"'"));
+  assert.ok(csp.includes("default-src 'none'"));assert.doesNotMatch(csp,/unsafe-inline|unsafe-eval/);
+  assert.match(html,/class="briar-account-actions"/);
+  if(signedIn)assert.match(html,/<form method="post" action="\/auth\/logout"><button type="submit">Sign out<\/button>/);
+  else assert.match(html,/<a href="\/auth\/login">Sign in<\/a>/);
+  assert.doesNotMatch(html,/role="button"|onclick=/);
+ }
+ for(const style of ['min-height:44px','border-radius:.5rem',':focus-visible',':hover'])assert.ok(ACCOUNT_CSS.includes(style));
+});
+
 test('signed-in account permits its same-origin session check',async()=>{
  const result=await makeAuth()(new Request(ORIGIN+'/auth/account',{headers:{Cookie:await sessionCookie()}}),env);
  assert.equal(result.response.status,200);

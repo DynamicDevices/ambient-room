@@ -30,6 +30,8 @@ export const WATCH_SCRIPT = LOGOUT_SCRIPT + "(()=>{const leave=()=>location.repl
 const hash = async text => 'sha256-'+btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text)))));
 export const WATCH_HASH = await hash(WATCH_SCRIPT);
 export const WATCH_TAG = '<script>'+WATCH_SCRIPT+'</script>';
+export const ACCOUNT_CSS = ".briar-account-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem;margin:1.25rem 0}.briar-account-actions a,.briar-account-actions button{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;min-width:44px;max-width:100%;padding:.65rem 1rem;border:1px solid #294c48;border-radius:.5rem;background:#294c48;color:#fff;font:inherit;font-weight:650;line-height:1.4;text-align:center;text-decoration:none;cursor:pointer}.briar-account-actions form{margin:0}.briar-account-actions button{background:#fff;color:#294c48}.briar-account-actions a:hover,.briar-account-actions button:hover{filter:brightness(.9)}.briar-account-actions a:focus-visible,.briar-account-actions button:focus-visible{outline:3px solid #294c48;outline-offset:3px}";
+export const ACCOUNT_STYLE_HASH = await hash(ACCOUNT_CSS);
 export function watchHTML(html) {
   return html.includes(WATCH_TAG)?html:html.includes('</body>')?html.replace('</body>',WATCH_TAG+'</body>'):html+WATCH_TAG;
 }

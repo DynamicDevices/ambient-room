@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Alex J Lennon. Assisted-by: Briar.
-import {watchHTML,watchCSP,logoutTransition} from './site-session-ui.mjs';
+import {watchHTML,watchCSP,logoutTransition,ACCOUNT_CSS,ACCOUNT_STYLE_HASH} from './site-session-ui.mjs';
 import {logoutStep} from './site-logout.mjs';
 import {createRemoteJWKSet, jwtVerify, customFetch as joseFetch} from 'jose';
 import {ServerClient, CookieTransactionStore, StatelessStateStore} from '@auth0/auth0-server-js';
@@ -207,10 +207,11 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
           && (state.internal.createdAt + SESSION_SECONDS) * 1000 > now()
           && (state.sessionExpiresAt == null || state.sessionExpiresAt * 1000 > now());
         const message = signedIn
-          ? '<p>You are signed in to Briar. Private rooms require an invitation.</p><p><a href="https://briar.codes/auth/login?returnTo=%2F">Briar home</a></p><p><a href="/">Open ambient room</a></p><form method="post" action="/auth/logout"><button>Sign out</button></form>'
-          : '<p><a href="/auth/login">Sign in</a></p>';
-        const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your Briar account</title><body><main><h1>Your Briar account</h1>' + message + '</main></body></html>';
-        return respond(privateResponse(signedIn?watchHTML(html):html,200,{'Content-Type':'text/html; charset=utf-8',...(signedIn?{'Content-Security-Policy':watchCSP("default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")}: {})}));
+          ? '<p>You are signed in to Briar. Private rooms require an invitation.</p><div class="briar-account-actions"><a href="https://briar.codes/auth/login?returnTo=%2F">Briar home</a><a href="/">Open ambient room</a><form method="post" action="/auth/logout"><button type="submit">Sign out</button></form></div>'
+          : '<div class="briar-account-actions"><a href="/auth/login">Sign in</a></div>';
+        const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your Briar account</title><style>'+ACCOUNT_CSS+'</style><body><main><h1>Your Briar account</h1>' + message + '</main></body></html>';
+        const csp="default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src '"+ACCOUNT_STYLE_HASH+"'";
+        return respond(privateResponse(signedIn?watchHTML(html):html,200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':signedIn?watchCSP(csp+"; connect-src 'self'"):csp}));
       }
       if (!state?.user) return {context, policy, user: undefined};
       const expiresAt = Math.min((state.internal.createdAt + SESSION_SECONDS) * 1000,
