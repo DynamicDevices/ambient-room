@@ -33,6 +33,8 @@ class ArtworkPreparer:
         self._future_images=()
         self._prefetch_attempted=0
         self._prefetch_finished=0
+        self._lookahead_version=0
+        self._mix_signature=None
         self._version=self._attempted=0
         self._closed=False
         self.failure=None
@@ -63,6 +65,8 @@ class ArtworkPreparer:
                 self._desired=self._ready=None
                 self._future_images=()
                 self._version+=1
+                self._lookahead_version+=1
+                self._mix_signature=None
                 self._condition.notify_all()
                 raise
             cached=next((image for image in (*self._future_images,self._ready)
@@ -74,7 +78,12 @@ class ArtworkPreparer:
                 cached=PreparedArtwork(self._version,key,self.artwork.recolour(cached.texture,colour))
             elif cached is not None and cached.key!=key:
                 cached=None
-            if self._desired is None or self._desired[1]!=key:
+            changed=self._desired is None or self._desired[1]!=key
+            signature=self._mix_key(copied) if self._prefetch else None
+            if changed or signature!=self._mix_signature:
+                self._lookahead_version+=1
+                self._mix_signature=signature
+            if changed:
                 self._version+=1
                 self.failure=None
             self._desired=(self._version,key,copied,colour)
@@ -117,7 +126,7 @@ class ArtworkPreparer:
         with self._condition:
             if not self._prefetch:return None
             self._condition.wait_for(lambda:self._closed or self._desired is None
-                or self.failure is not None or self._prefetch_finished==self._desired[0],timeout)
+                or self.failure is not None or self._prefetch_finished==self._lookahead_version,timeout)
             return self._prefetched
 
     def close(self, *, timeout=2.):
@@ -146,6 +155,15 @@ class ArtworkPreparer:
         candidate.pop('samplePosition',None)
         candidate.pop('sampleRate',None)
         return candidate if player_artwork_key(candidate)!=player_artwork_key(playback) else None
+
+    @classmethod
+    def _mix_key(cls, playback):
+        """Image lookahead identity, independent of gain and the PCM clock."""
+        mix=playback.get('mix')
+        if type(mix) is not list or len(mix)!=2:return None
+        try:
+            return tuple(player_artwork_key({**playback,**source,'transitionTitle':None}) for source in mix)
+        except (KeyError,IndexError,TypeError,ValueError):return None
 
     @classmethod
     def _lookups(cls, playback):
@@ -202,11 +220,12 @@ class ArtworkPreparer:
             with self._condition:
                 self._condition.wait_for(lambda:self._closed or self._desired is not None
                     and (self._desired[0]!=self._attempted or self._prefetch
-                         and self._selection() is not None and self._prefetch_attempted!=self._desired[0]))
+                         and self._selection() is not None and self._prefetch_attempted!=self._lookahead_version))
                 if self._closed:return
                 version,key,playback,colour=self._desired
+                lookahead_version=self._lookahead_version
                 future=version==self._attempted
-                if future:self._prefetch_attempted=version
+                if future:self._prefetch_attempted=lookahead_version
                 else:self._attempted=version
                 cached={image.key:image for image in (*self._future_images,self._ready) if image is not None}
             try:
@@ -214,7 +233,8 @@ class ArtworkPreparer:
                     images=[]
                     for lookup in self._lookups(playback):
                         with self._condition:
-                            if self._closed or self._desired is None or self._desired[0]!=version:break
+                            if (self._closed or self._desired is None or self._desired[0]!=version
+                                    or self._lookahead_version!=lookahead_version):break
                         lookup_key=(player_artwork_key(lookup),colour)
                         image=cached.get(lookup_key)
                         try:
@@ -228,9 +248,9 @@ class ArtworkPreparer:
                 ready=None
             with self._condition:
                 desired=self._desired
-                if future:self._prefetch_finished=version
+                if future:self._prefetch_finished=lookahead_version
                 if not self._closed and desired is not None:
-                    if future and desired[0]==version:
+                    if future and desired[0]==version and self._lookahead_version==lookahead_version:
                         # A missing future image cannot invalidate today's
                         # current image. An actual miss still fails normally.
                         self._future_images=ready or ()
