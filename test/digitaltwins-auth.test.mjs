@@ -109,6 +109,23 @@ test('denied signed-in navigation offers account recovery while assets remain pl
  assert.equal(asset.status,403);assert.doesNotMatch(await asset.text(),/<a /);
 });
 
+test('access recovery distinguishes verification from invitation without exposing identities',async()=>{
+ const policy=accessPolicy(env.DIGITALTWINS_ACCESS);
+ for(const [email_verified,heading]of [[false,'Verify your email first'],[undefined,'Verify your email first'],[true,'This experiment needs an invitation']]){
+  const auth={user:{sub:'synthetic|denied',email:'private-identity@example.invalid',email_verified},policy};
+  const request=new Request(ORIGIN+'/rooms/alex/',{headers:{Accept:'text/html'}});
+  const response=requireResource(request,auth,'ambient-room');
+  assert.equal(response.status,403);
+  const html=await response.text();assert.ok(html.includes('<h1>'+heading+'</h1>'));
+  assert.match(html,/href="\/sandbox.css"/);assert.match(html,/Explore the public sandbox/);
+  assert.match(html,/sign out/);assert.match(html,/Hans Scharler/);
+  assert.doesNotMatch(html,/private-identity|viewer@example|synthetic\|denied|<script/);
+  assert.match(response.headers.get('Content-Security-Policy'),/style-src 'self'/);
+  assert.match(response.headers.get('Cache-Control'),/no-store/);
+  assert.equal(permits(policy,'ambient-room',auth.user),false);
+ }
+});
+
 test('account controls are styled with an exact CSS hash and retain native link/form semantics',async()=>{
  const {ACCOUNT_CSS,ACCOUNT_STYLE_HASH}=await import('../cloudflare/site-session-ui.mjs');
  for(const signedIn of [false,true]){

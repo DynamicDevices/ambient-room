@@ -231,8 +231,15 @@ export function requireResource(request, auth, resource) {
   if (auth.response) return auth.response;
   if (permits(auth.policy, resource, auth.user)) return null;
   if (auth.user) {
-    if(request.method==='GET' && request.headers.get('Accept')?.includes('text/html'))
-      return privateResponse('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Access to this room</title><body><main><h1>This room needs an invitation</h1><p>You are signed in, but this account does not have access.</p><p><a href="/auth/account">Open your account to sign out or switch accounts</a></p></main></body></html>',403,{'Content-Type':'text/html; charset=utf-8'});
+    if(request.method==='GET' && request.headers.get('Accept')?.includes('text/html')){
+      const verified=auth.user.email_verified===true;
+      const title=verified?'This experiment needs an invitation':'Verify your email first';
+      const guidance=verified
+        ? 'You are signed in, but this account does not have permission for this experiment. Creating an account does not grant an invitation. Ask the person who shared it to invite the account you intend to use. Room and avatar permissions are separate.'
+        : 'You are signed in, but your provider has not confirmed a verified email for this account. Follow your provider’s email-verification instructions, then sign out and sign in again to refresh your account. Verification alone does not grant an invitation.';
+      const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Digital Sandbox</title><link rel="stylesheet" href="/sandbox.css"></head><body><a class="skip" href="#access-help">Skip to access help</a><header><a class="brand" href="/">briar<span> / digital sandbox</span></a><nav aria-label="Account"><a class="button" href="/auth/account">Account / switch account</a></nav></header><main id="access-help"><section class="intro"><p class="eyebrow">Your private experiment is still protected</p><h1>${title}</h1><p class="lead">${guidance}</p><p>Already invited? You may be using a different account. Open Account to sign out and choose the invited account. We have not changed your permissions.</p><a class="button" href="/auth/account">Open account</a> <a class="button secondary" href="/">Explore the public sandbox</a></section></main><footer><p>h/t <a href="https://cheerlights.com/live/">Hans Scharler — CheerLights Live / Dial-Up Dusk</a>.</p><a href="https://briar.codes/">Briar home</a></footer></body></html>`;
+      return privateResponse(html,403,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
+    }
     return privateResponse('This room is available only to invited viewers.', 403);
   }
   const url = new URL(request.url);

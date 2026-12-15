@@ -12,7 +12,7 @@ const env={...authEnv,DIGITALTWINS_STOP_AT:new Date(now+60000).toISOString(),
 const identity={user:{sub:'google-oauth2|viewer',email_verified:true,email:'viewer@example.invalid'},expiresAt:now+30000,
   policy:{'ambient-room':{visibility:'private',subjects:[],emails:['viewer@example.invalid']}}};
 
-test('sandbox directory and dedicated room use distinct assets behind the same private gate',async()=>{
+test('public directory and private room use distinct fixed assets',async()=>{
  const calls=[];
  const settings={...env,ASSETS:{fetch:async request=>{calls.push(new URL(request.url).pathname);return new Response('asset');}}};
  const invited=makeHandler({authenticate:async()=>identity,now:()=>now});
@@ -26,8 +26,9 @@ test('sandbox directory and dedicated room use distinct assets behind the same p
  for(const [auth,status]of [[{policy:{}},401],[{...identity,policy:{}},403]]){
   const denied=makeHandler({authenticate:async()=>auth,now:()=>now});
   const before=calls.length;
-  for(const path of paths.keys())assert.equal((await denied(new Request(origin+path),settings)).status,status);
+  assert.equal((await denied(new Request(origin+'/rooms/alex/'),settings)).status,status);
   assert.equal(calls.length,before);
+  for(const path of ['/','/index.html','/sandbox.css'])assert.equal((await denied(new Request(origin+path),settings)).status,200);
  }
  assert.equal((await invited(new Request('https://digitaltwins.briar.codes/'),settings)).status,404);
  const legacy=legacyHandler({now:()=>now,stopAt:now+60000,viewerSession:async()=>({expiresAt:now+30000})});
@@ -49,11 +50,11 @@ test('new ambient entrypoint requires explicit stop time and room authorization'
   assert.equal((await handler(new Request(origin+'/'),{...env,DIGITALTWINS_STOP_AT:''})).status,503);
   assert.equal((await handler(new Request(origin+'/'),{...env,DIGITALTWINS_STOP_AT:new Date(now-1).toISOString()})).status,503);
   const anonymous=makeHandler({authenticate:async()=>({policy:{}}),now:()=>now});
-  for(const path of ['/','/source.tar.gz','/room3d.bundle.js','/api/cheerlights','/api/live/room']) {
+  for(const path of ['/rooms/alex/','/source.tar.gz','/room3d.bundle.js','/api/cheerlights','/api/live/room']) {
     assert.equal((await anonymous(new Request(origin+path),env)).status,401);
   }
   const uninvited=makeHandler({authenticate:async()=>({...identity,policy:{}}),now:()=>now});
-  assert.equal((await uninvited(new Request(origin+'/'),env)).status,403);
+  assert.equal((await uninvited(new Request(origin+'/rooms/alex/'),env)).status,403);
 });
 
 test('publisher stays machine-authenticated and cannot use human session as authority',async()=>{
@@ -68,7 +69,7 @@ test('live viewer requires the new origin and an unexpired session',async()=>{
   const response=await handler(new Request(origin+'/api/live/room',{headers:{Upgrade:'websocket',Origin:'https://ambient.dynamicdevices.co.uk'}}),env);
   assert.equal(response.status,403);
   const expired=makeHandler({authenticate:async()=>({...identity,expiresAt:now-1}),now:()=>now});
-  assert.equal((await expired(new Request(origin+'/'),env)).status,401);
+  assert.equal((await expired(new Request(origin+'/rooms/alex/'),env)).status,401);
 });
 
 test('ambient entrypoint dispatches same-origin logout before its read-only asset gate',async()=>{
@@ -90,9 +91,9 @@ test('explicit ongoing private service retains session expiry and publisher auth
  const handler=makeHandler({authenticate:async()=>identity,now:()=>now});
  assert.equal((await handler(new Request(origin+'/'),settings)).status,200);
  const expired=makeHandler({authenticate:async()=>({...identity,expiresAt:now-1}),now:()=>now});
- assert.equal((await expired(new Request(origin+'/'),settings)).status,401);
+ assert.equal((await expired(new Request(origin+'/rooms/alex/'),settings)).status,401);
  const anonymous=makeHandler({authenticate:async()=>({policy:{}}),now:()=>now});
- assert.equal((await anonymous(new Request(origin+'/'),settings)).status,401);
+ assert.equal((await anonymous(new Request(origin+'/rooms/alex/'),settings)).status,401);
  assert.equal((await handler(new Request(origin+'/'),{...settings,DIGITALTWINS_STOP_AT:env.DIGITALTWINS_STOP_AT})).status,503);
  assert.equal((await handler(new Request(origin+'/'),{...settings,DIGITALTWINS_LIFETIME:'unknown'})).status,503);
  assert.equal((await handler(new Request(origin+'/state',{method:'POST',body:'{}'}),{...settings,LAMP_PUBLISH_KEY:'ab'.repeat(32)})).status,401);
@@ -100,12 +101,12 @@ test('explicit ongoing private service retains session expiry and publisher auth
 
 test('HEAD denials and authentication responses never include response bodies',async()=>{
  const anonymous=makeHandler({now:()=>now});
- for(const path of ['/','/source.tar.gz','/auth/account','/auth/session']) {
+ for(const path of ['/rooms/alex/','/source.tar.gz','/auth/account','/auth/session']) {
   const response=await anonymous(new Request(origin+path,{method:'HEAD'}),env);
   assert.equal(response.status,path.startsWith('/auth/')?200:401);assert.equal(await response.text(),'');
  }
  const denied=makeHandler({authenticate:async()=>({...identity,policy:{}}),now:()=>now});
- const response=await denied(new Request(origin+'/',{method:'HEAD'}),env);
+ const response=await denied(new Request(origin+'/rooms/alex/',{method:'HEAD'}),env);
  assert.ok(response.status>=400);assert.equal(await response.text(),'');
 });
 
@@ -121,8 +122,8 @@ test('new-host sockets expire within a minute and reconnect checks updated invit
 test('authenticated HEAD matches transformed HTML security headers without stale entity metadata',async()=>{
  const handler=makeHandler({authenticate:async()=>identity,now:()=>now});
  const settings={...env,ASSETS:{fetch:async()=>new Response('<html><body>Room</body></html>',{headers:{'Content-Type':'text/html','Content-Length':'36',ETag:'original','Content-Encoding':'identity'}})}};
- const get=await handler(new Request(origin+'/'),settings);
- const head=await handler(new Request(origin+'/',{method:'HEAD'}),settings);
+ const get=await handler(new Request(origin+'/rooms/alex/'),settings);
+ const head=await handler(new Request(origin+'/rooms/alex/',{method:'HEAD'}),settings);
  assert.equal(head.status,200);assert.equal(await head.text(),'');
  assert.equal(head.headers.get('Content-Security-Policy'),get.headers.get('Content-Security-Policy'));
  for(const name of ['Content-Length','ETag','Content-Encoding'])assert.equal(head.headers.get(name),null);

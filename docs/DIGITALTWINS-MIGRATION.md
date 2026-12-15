@@ -2,12 +2,14 @@
 
 ## Directory and dedicated room
 
-The candidate hostname is `sandbox.briar.codes`. Its private root directory
+The candidate hostname is `sandbox.briar.codes`. Its public welcome directory
 links to Alex's interactive room at `/rooms/alex/`, the existing old/new Polycam
 scans, and the main site's avatar lab and Godot browser playground. The avatar
-links do not grant avatar access. The directory retains the existing
-`ambient-room` invitation gate; no room, asset, source archive or live feed is
-made public by this change. Alex's room is an approximate photo-referenced model,
+links do not grant avatar access. Only exact GET/HEAD requests for `/`,
+`/index.html` and `/sandbox.css` use dedicated public showcase assets. The
+welcome explains the existing experiments without loading personal media,
+room scripts or feeds. Private room assets, source archives and live feeds
+retain the existing invitation gate. Alex's room is an approximate photo-referenced model,
 not a measured scan. Missing observations remain unknown.
 
 Only the Auth0 sandbox wrapper maps the root to the directory. The legacy
@@ -15,6 +17,22 @@ Only the Auth0 sandbox wrapper maps the root to the directory. The legacy
 are unchanged. `/explore/` and `/room3d.html` remain private room aliases on the
 new host. The generated room includes a return link to the directory. Both
 directory assets and corresponding source are included in the frozen build.
+
+Visitors can explore the guide before choosing authentication. Creating an
+account, verifying email and receiving an invitation are separate steps; none
+silently adds a viewer. Signed-in rejection pages distinguish missing email
+verification from missing permission and offer account switching or a return
+to the public welcome. The scan companion's pages load the same public CSS.
+Only Ambient's page carries its required Hans credit; the separate scan project
+retains its own attribution policy. No new invitation-sending workflow, personal
+media publication, marketing subscription or analytics is introduced.
+
+The public allowlist has no prefix matching or arbitrary ASSETS fallback.
+Host, lifetime and method checks still apply; query/identity headers do not
+reach the asset binding. An upstream asset failure cannot redirect to a private
+document. Public responses have no scripts, embedded media, provider requests
+or authenticated session watchers. Both private applications retain their
+existing session/logout/stream checks. This source candidate is not deployed.
 
 The old `digitaltwins.briar.codes` origin is not accepted by this candidate's
 cookie, logout or live-feed checks. Activation requires exact new callback,
@@ -130,7 +148,7 @@ https://cheerlights.com/live/. Assisted-by: Briar.
 
 ### Authentication route ownership
 
-The polycam Worker is the production owner of /auth/* through the explicit more-specific route. The ambient handler implements the same protocol only for isolated tests and candidate previews; it is not an additional production auth owner. The cutover check must verify actual route precedence and identical Auth0 client, host-only cookie names, session key and callback URL across the two Workers. Do not cut over if those settings differ. The shared auth implementation differs only in its repository-specific licence header.
+The polycam Worker is the production owner of /auth/* through the explicit more-specific route. The ambient handler implements the same protocol only for isolated tests and candidate previews; it is not an additional production auth owner. The cutover check must verify actual route precedence and identical Auth0 client, host-only cookie names, session key and callback URL across the two Workers. Do not cut over if those settings differ. The authentication and authorization protocol must stay aligned; recovery-page attribution follows each repository's own policy.
 
 The builder validates non-secret settings only. Omit runtime secrets from the settings file and install them separately as Worker secrets. DIGITALTWINS_ACCESS must be explicitly present and nonempty. Existing room rules must remain private with exactly seven unique approved email invitations and empty subjects arrays; missing required rules fail closed.
 
