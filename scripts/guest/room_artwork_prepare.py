@@ -151,9 +151,9 @@ class ArtworkPreparer:
     def _lookups(cls, playback):
         """Image-only lookahead for the two-source seasonal mix.
 
-        Each source contributes this/next second and both corresponding titles.
-        With no caption there are at most four bases and five captions: at most
-        nineteen future images when the current key belongs to a mix source.
+        Each source contributes this/next second with no caption or the other
+        source's current/next title. At most four bases by three captions,
+        excluding the current key: at most eleven future images.
         Never invent PCM positions or select a future display state.
         """
         current=player_artwork_key(playback)
@@ -161,34 +161,32 @@ class ArtworkPreparer:
         mix=playback.get('mix')
         if type(mix) is not list or len(mix)!=2:
             return [] if next_second is None else [next_second]
-        captions=[None]
-        bases=[]
+        sources=[]
         try:
             for source in mix:
                 # Validate each actual source's track metadata using the same
                 # key contract; speculative keys never enter playback().
                 value={**playback,**source}
                 player_artwork_key(value)
-                for base in (value,cls._next_lookup(value)):
-                    if base is None:continue
-                    bases.append(base)
-                    captions.append(base['tracks'][base['index']]['title'])
-            if not any(player_artwork_key(base)==current for base in bases):
+                sources.append([base for base in (value,cls._next_lookup(value)) if base is not None])
+            if not any(player_artwork_key(base)==current for bases in sources for base in bases):
                 return [] if next_second is None else [next_second]
         except (KeyError,IndexError,TypeError,ValueError):
             return [] if next_second is None else [next_second]
         found={current}
         result=[]
-        for base in bases:
-            for caption in captions:
-                candidate=copy.deepcopy(base)
-                candidate['transitionTitle']=caption
-                candidate.pop('samplePosition',None)
-                candidate.pop('sampleRate',None)
-                key=player_artwork_key(candidate)
-                if key not in found:
-                    found.add(key)
-                    result.append(candidate)
+        for index,bases in enumerate(sources):
+            captions=[None]+[base['tracks'][base['index']]['title'] for base in sources[1-index]]
+            for base in bases:
+                for caption in captions:
+                    candidate=copy.deepcopy(base)
+                    candidate['transitionTitle']=caption
+                    candidate.pop('samplePosition',None)
+                    candidate.pop('sampleRate',None)
+                    key=player_artwork_key(candidate)
+                    if key not in found:
+                        found.add(key)
+                        result.append(candidate)
         return result
 
     def _read(self,playback,colour,version):
@@ -210,11 +208,18 @@ class ArtworkPreparer:
                 future=version==self._attempted
                 if future:self._prefetch_attempted=version
                 else:self._attempted=version
+                cached={image.key:image for image in (*self._future_images,self._ready) if image is not None}
             try:
                 if future:
                     images=[]
                     for lookup in self._lookups(playback):
-                        try:images.append(self._read(lookup,colour,version))
+                        with self._condition:
+                            if self._closed or self._desired is None or self._desired[0]!=version:break
+                        lookup_key=(player_artwork_key(lookup),colour)
+                        image=cached.get(lookup_key)
+                        try:
+                            if image is None:image=self._read(lookup,colour,version)
+                            images.append(PreparedArtwork(version,lookup_key,image.texture))
                         except Exception:pass  # A speculative miss is not current failure.
                     ready=tuple(images)
                 else:
@@ -225,7 +230,7 @@ class ArtworkPreparer:
                 desired=self._desired
                 if future:self._prefetch_finished=version
                 if not self._closed and desired is not None:
-                    if future:
+                    if future and desired[0]==version:
                         # A missing future image cannot invalidate today's
                         # current image. An actual miss still fails normally.
                         self._future_images=ready or ()

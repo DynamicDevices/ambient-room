@@ -65,10 +65,13 @@ class ArtworkPreparationTests(unittest.TestCase):
         actual['mix']=[dict(tracks=actual['tracks'],index=0,elapsedSeconds=0),
                        dict(tracks=other,index=0,elapsedSeconds=0)]
         lookups=ArtworkPreparer._lookups(actual)
-        self.assertEqual(len(lookups),11)
-        self.assertEqual(len({player_artwork_key(row) for row in lookups}),11)
+        self.assertEqual(len(lookups),7)
+        self.assertEqual(len({player_artwork_key(row) for row in lookups}),7)
         self.assertTrue(all('samplePosition' not in row and 'sampleRate' not in row for row in lookups))
         self.assertEqual({row['tracks'][0]['id'] for row in lookups},{'diagnostic','second'})
+        for row in lookups:
+            other_title='Second source' if row['tracks']==actual['tracks'] else actual['tracks'][0]['title']
+            self.assertIn(row['transitionTitle'],(None,other_title))
 
     def test_distinct_produced_sources_cross_midpoint_and_end_without_writer_io(self):
         source=SeasonalAudioSource(np.full(3*RATE,1000,dtype=np.int16),
@@ -106,8 +109,9 @@ class ArtworkPreparationTests(unittest.TestCase):
                        dict(tracks=other,index=0,elapsedSeconds=2.9)]
         actual['elapsedSeconds']=2.9
         keys={player_artwork_key(row) for row in ArtworkPreparer._lookups(actual)}
-        for tracks,index in ((actual['tracks'],0),(other,1)):
-            for caption in (None,actual['tracks'][0]['title'],'Third source'):
+        for tracks,index,captions in ((actual['tracks'],0,(None,'Second source','Third source')),
+                                     (other,1,(None,actual['tracks'][0]['title']))):
+            for caption in captions:
                 produced={**actual,'tracks':tracks,'index':index,'elapsedSeconds':0,
                           'transitionTitle':caption}
                 self.assertIn(player_artwork_key(produced),keys)
@@ -116,6 +120,86 @@ class ArtworkPreparationTests(unittest.TestCase):
         worker = ArtworkPreparer(SimpleNamespace(texture=read),**options).start()
         self.addCleanup(worker.close)
         return worker
+
+    def test_prefetch_reuses_retained_exact_key_textures(self):
+        calls=[]
+        def read(playback,**kwargs):
+            calls.append(player_artwork_key(playback))
+            return texture()
+        actual=copy.deepcopy(PLAYBACK)
+        other=[dict(id='second',title='Second source',durationSeconds=3)]
+        actual['mix']=[dict(tracks=actual['tracks'],index=0,elapsedSeconds=0),
+                       dict(tracks=other,index=0,elapsedSeconds=0)]
+        worker=self.worker(read,prefetch=True)
+        worker.request(actual)
+        self.assertIsNotNone(worker.wait_current(2))
+        self.assertIsNotNone(worker.wait_prefetched(2))
+        retained={image.key[0]:image.texture for image in worker._future_images}
+        counts={key:calls.count(key) for key in retained}
+        actual['transitionTitle']='Second source'
+        worker.request(actual)
+        self.assertIsNotNone(worker.selection())
+        self.assertIsNotNone(worker.wait_prefetched(2))
+        for key,image in retained.items():
+            self.assertEqual(calls.count(key),counts[key],'Retained key was decoded again')
+            selected=next(row for row in (*worker._future_images,worker.selection()) if row.key[0]==key)
+            self.assertIs(selected.texture,image)
+
+    def test_superseded_prefetch_stops_after_the_inflight_read(self):
+        entered,release=threading.Event(),threading.Event()
+        calls=[]
+        def read(playback,**kwargs):
+            calls.append(player_artwork_key(playback))
+            if len(calls)==2:
+                entered.set()
+                if not release.wait(2):raise RuntimeError('missing test release')
+            return texture()
+        worker=self.worker(read,prefetch=True)
+        self.addCleanup(release.set)
+        actual=copy.deepcopy(PLAYBACK)
+        actual['mix']=[dict(tracks=actual['tracks'],index=0,elapsedSeconds=0),
+                       dict(tracks=[dict(id='second',title='Second source',durationSeconds=3)],
+                            index=0,elapsedSeconds=0)]
+        worker.request(actual)
+        self.assertIsNotNone(worker.wait_current(2))
+        self.assertTrue(entered.wait(2))
+        changed={**PLAYBACK,'tracks':[dict(id='new',title='New actual track',durationSeconds=3)]}
+        worker.request(changed)
+        release.set()
+        selected=worker.wait_current(2)
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected.key[0],player_artwork_key(changed))
+        self.assertIsNotNone(worker.wait_prefetched(2))
+        self.assertEqual(calls[2],player_artwork_key(changed))
+        new_keys={player_artwork_key(changed),player_artwork_key(ArtworkPreparer._next_lookup(changed))}
+        self.assertTrue(all(key in new_keys for key in calls[2:]))
+        self.assertTrue(all(image.key[0] in new_keys for image in worker._future_images))
+
+    def test_close_cancels_the_remaining_prefetch_fanout(self):
+        entered,release=threading.Event(),threading.Event()
+        calls=[]
+        def read(playback,**kwargs):
+            calls.append(player_artwork_key(playback))
+            if len(calls)==2:
+                entered.set()
+                if not release.wait(2):raise RuntimeError('missing test release')
+            return texture()
+        worker=self.worker(read,prefetch=True)
+        self.addCleanup(release.set)
+        actual=copy.deepcopy(PLAYBACK)
+        actual['mix']=[dict(tracks=actual['tracks'],index=0,elapsedSeconds=0),
+                       dict(tracks=[dict(id='second',title='Second source',durationSeconds=3)],
+                            index=0,elapsedSeconds=0)]
+        worker.request(actual)
+        self.assertIsNotNone(worker.wait_current(2))
+        self.assertTrue(entered.wait(2))
+        # A provider call already in progress cannot be interrupted. Mark
+        # shutdown now, release that one call, then join normally.
+        with self.assertRaises(RuntimeError):worker.close(timeout=0)
+        release.set()
+        worker.close(timeout=2)
+        self.assertEqual(len(calls),2)
+        self.assertIsNone(worker.selection())
 
     def test_failed_thread_launch_can_be_closed_without_joining_unstarted_thread(self):
         worker = ArtworkPreparer(SimpleNamespace(texture=lambda *args, **kwargs: texture()))
