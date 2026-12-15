@@ -10,6 +10,7 @@ Smoke/targeted successes do not replace exhaustive or final acceptance.
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -95,9 +96,16 @@ def job_key(job, completed):
     inputs = {path: digest(path) for path in job['inputs']}
     executable = Path(job['argv'][0]).resolve(strict=True)
     inputs[job['argv'][0]] = dict(resolved=str(executable),sha256=digest(executable))
+    needs = {}
+    for name in job['needs']:
+        producer = completed[name]
+        actual = {output:digest(Path(producer['directory'])/output)
+                  for output in producer['outputs']}
+        if actual != producer['outputs']:
+            raise ValueError('dependency outputs changed during qualification')
+        needs[name] = dict(key=producer['key'], outputs=actual)
     return identity(dict(runner=digest(__file__), contract=job, inputs=inputs,
-                         needs={name: dict(key=completed[name]['key'], outputs=completed[name]['outputs'])
-                                for name in job['needs']}))
+                         needs=needs))
 
 
 def cached(path, key, outputs):
@@ -105,7 +113,11 @@ def cached(path, key, outputs):
         if path.is_symlink() or not path.is_dir():
             return None
         receipt = json.loads((path/'receipt.json').read_text())
-        if (receipt['key'] != key or receipt['complete'] is not True
+        if (not isinstance(receipt, dict) or not isinstance(receipt.get('outputs'), dict)
+                or not all(isinstance(name, str) and isinstance(value, str)
+                           and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
+                           for name, value in receipt['outputs'].items())
+                or receipt['key'] != key or receipt['complete'] is not True
                 or receipt['directory'] != str(path)
                 or set(receipt['outputs']) != set(outputs)
                 or any(digest(path/name) != value for name, value in receipt['outputs'].items())):
@@ -145,6 +157,8 @@ def execute(job, directory, seconds):
 
 
 def run(plan, root, deadline, *, executor=execute):
+    if type(deadline) not in (int, float) or not math.isfinite(deadline):
+        raise ValueError('finite authorised deadline required')
     jobs = validate(plan)
     if not root.is_absolute() or root.is_symlink():
         raise ValueError('absolute owned evidence/cache directory required')

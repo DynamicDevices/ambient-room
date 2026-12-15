@@ -29,13 +29,17 @@ Inside the authorised finite supervisor, with pinned Python/PyAV, invoke:
 ```text
 python scripts/smoke-room-video.py --output /absolute/new-job-directory --seconds 12 --
   --room-config /private/runtime.json --native-executable /absolute/native-binary
+  --width 1920 --height 1080
   --media /private/accepted.wav
   --holding-frame /private/holding.png --unavailable-frame /private/unavailable.png
   --everyday-playlist /private/everyday --christmas-playlist /private/christmas
 ```
 
-The output directory must already exist and have no smoke outputs. Success
-produces `smoke.flv` and `smoke.json`. Inspect/listen to the actual clip when
+The output directory must already exist and have no smoke outputs. Passing
+requires the music monitor to be selected and actual prepared-player region
+rendering on every frame, including frame zero after PCM-backed startup.
+The helper supplies1080p dimensions when omitted and rejects other dimensions.
+Success produces `smoke.flv` and `smoke.json`. Inspect/listen to the actual clip when
 changing visuals/audio. No network target or runtime admission/lag/expiry guard
 is changed. A failure retains evidence and cannot produce a success receipt.
 

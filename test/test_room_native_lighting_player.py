@@ -5,7 +5,13 @@
 Ownership/admission tests only, not a qualified moving full-room workload.
 """
 import os
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
 import threading
+import wave
 from datetime import datetime, timezone
 from types import SimpleNamespace
 import unittest
@@ -128,6 +134,30 @@ class NativeLightingPlayerTests(unittest.TestCase):
             runtime.render_with_playback(self.fixture.snapshot,fixtures.NOW,0.,{**PLAYBACK,'elapsedSeconds':1})
         self.assertEqual(runtime.presentation_state,'room')
         self.assertIs(runtime.player._artwork_preparer.selection().texture,cached.texture)
+
+    def test_smoke_pcm_startup_primes_actual_async_monitor_before_frame_zero(self):
+        # Actual monitor workers/native region, stub base graph as above. This
+        # startup regression is not full-room scene or encoded-clip acceptance.
+        path = Path(__file__).parents[1]/'scripts/smoke-room-video.py'
+        spec = importlib.util.spec_from_file_location('smoke_startup_regression',path)
+        smoke = importlib.util.module_from_spec(spec);spec.loader.exec_module(smoke)
+        runtime = self.runtime().start()
+        with tempfile.TemporaryDirectory() as value:
+            directory = Path(value)
+            wav = directory/'playlist.wav'
+            with wave.open(str(wav),'wb') as audio:
+                audio.setparams((2,2,48000,0,'NONE','not compressed'))
+                audio.writeframes(b'\x01\x00\x02\x00'*96000)
+            manifest = dict(schema=1,sampleRate=48000,channels=2,frames=96000,
+                            wavSha256=hashlib.sha256(wav.read_bytes()).hexdigest(),
+                            tracks=[dict(id='track',title='Test',startFrame=0,frames=96000)])
+            (directory/'playlist.json').write_text(json.dumps(manifest))
+            output = smoke.prime_player(runtime,self.fixture.snapshot,fixtures.NOW,0.,
+                                        (directory,directory),2)
+        self.assertEqual(runtime.presentation_state,'room')
+        self.assertTrue(np.any(output[530:578,468:542] != 7))
+        self.assertIsNotNone(runtime.player._artwork_preparer.selection())
+        self.assertIsNotNone(runtime.player._artwork_preparer._prefetched)
 
     def test_valid_monitor_lighting_change_keeps_moving_room_without_holding(self):
         playback={**PLAYBACK,'samplePosition':0,'sampleRate':48000}

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).parent
 
@@ -122,6 +123,37 @@ class QualificationTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):runner.run(self.plan,self.root/'cache',time.time()-1,executor=self.execute)
         self.assertEqual(self.calls,[])
 
+    def test_nonfinite_deadline_does_not_launch(self):
+        for deadline in (float('nan'),float('inf'),float('-inf')):
+            with self.subTest(deadline=deadline), self.assertRaises(ValueError):
+                runner.run(self.plan,self.root/'cache',deadline,executor=self.execute)
+        self.assertEqual(self.calls,[])
+        self.assertFalse((self.root/'cache').exists())
+
+    def test_consumer_cannot_mutate_dependency_and_publish_success(self):
+        first = self.run_plan()
+        # Invalidate just the consumer so its producer comes from cache.
+        self.plan['jobs'][-1]['argv'].append('changed consumer')
+        def mutate(job,directory,seconds):
+            self.execute(job,directory,seconds)
+            if job['id'] == 'final':
+                (Path(first['exhaustive']['directory'])/'result.json').write_text('mutated')
+        with self.assertRaisesRegex(ValueError,'dependency outputs changed'):
+            self.run_plan(executor=mutate)
+        failures = list((self.root/'cache').glob('*/failure.json'))
+        self.assertEqual(len(failures),1)
+        self.assertFalse((failures[0].parent/'receipt.json').exists())
+
+    def test_malformed_cache_receipts_are_preserved_misses(self):
+        first = self.run_plan()
+        original = Path(first['preflight']['directory'])/'receipt.json'
+        good = json.loads(original.read_text())
+        for malformed in ([],dict(good,outputs=['result.json']),dict(good,outputs={'result.json': []})):
+            with self.subTest(malformed=malformed):
+                original.write_text(json.dumps(malformed))
+                self.assertIsNone(runner.cached(original.parent,good['key'],['result.json']))
+                self.assertEqual(json.loads(original.read_text()),malformed)
+
     def test_dependency_changes_are_transitive_but_ordering_is_not(self):
         self.plan['jobs'][3]['needs'] = ['targeted']
         self.run_plan();self.calls.clear()
@@ -149,6 +181,72 @@ class QualificationTests(unittest.TestCase):
 
 
 class SmokeDecodeTests(unittest.TestCase):
+    def test_native_dimensions_default_and_explicit_contract(self):
+        args = ['--room-config','/config','--native-executable','/native',
+                '--everyday-playlist','/everyday','--christmas-playlist','/christmas']
+        options = smoke.native_options(args)
+        self.assertEqual((options.width,options.height),(1920,1080))
+        options = smoke.native_options(args+['--width=1920','--height','1080'])
+        self.assertEqual((options.width,options.height),(1920,1080))
+        with self.assertRaises(ValueError):smoke.native_options(args+['--width','2560'])
+
+    def test_existing_media_receipt_and_dangling_symlinks_refused_before_loading(self):
+        for name in ('smoke.flv','smoke.json'):
+            for symlink in (False,True):
+                with self.subTest(name=name,symlink=symlink),tempfile.TemporaryDirectory() as value:
+                    root = Path(value)
+                    if symlink:(root/name).symlink_to(root/'absent')
+                    else:(root/name).write_text('preserve')
+                    with patch.object(smoke.importlib.util,'spec_from_file_location') as loader:
+                        with self.assertRaisesRegex(ValueError,'outputs already exist'):
+                            smoke.run(root,4,[])
+                        loader.assert_not_called()
+
+    def test_no_holding_or_missing_player_render_including_frame_zero(self):
+        rows = [dict(index=i,state='room',artwork_second=i//20,player_region_renders=1)
+                for i in range(80)]
+        smoke.validate_frames(rows,4)
+        for index in (0,1,79):
+            bad = copy.deepcopy(rows);bad[index]['state']='holding'
+            with self.assertRaisesRegex(ValueError,'holding'):smoke.validate_frames(bad,4)
+            bad = copy.deepcopy(rows);bad[index]['player_region_renders']=0
+            with self.assertRaisesRegex(ValueError,'actual prepared player'):smoke.validate_frames(bad,4)
+
+    def test_player_startup_uses_produced_pcm_without_consuming_writer_sources(self):
+        import hashlib
+        import wave
+        sys.path.insert(0,str(smoke.GUEST))
+        from room_playlist_audio import PlaylistAudioSource
+        from room_seasonal_audio import SeasonalAudioSource
+        with tempfile.TemporaryDirectory() as value:
+            directory = Path(value)
+            path = directory/'playlist.wav'
+            with wave.open(str(path),'wb') as audio:
+                audio.setparams((2,2,48000,0,'NONE','not compressed'))
+                audio.writeframes(b'\x01\x00\x02\x00'*96000)
+            manifest = dict(schema=1,sampleRate=48000,channels=2,frames=96000,
+                            wavSha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                            tracks=[dict(id='track',title='Test',startFrame=0,frames=96000)])
+            (directory/'playlist.json').write_text(json.dumps(manifest))
+            runtime = Mock()
+            opened = []
+            def source(*args):
+                result = PlaylistAudioSource(*args);opened.append(result);return result
+            writer_source = PlaylistAudioSource(path,manifest)
+            try:
+                with patch('room_playlist_audio.PlaylistAudioSource',side_effect=source):
+                    # Preserve isinstance checks in the audio source module.
+                    smoke.prime_player(runtime,{'schema':1,'records':[]},time.time()*1000,0,
+                                       (directory,directory),10)
+                self.assertEqual(writer_source.position,0)
+            finally:writer_source.close()
+            self.assertEqual(len(opened),2)
+            self.assertTrue(all(source.closed and source.position == 1024 for source in opened))
+            playback = runtime.prime_with_playback.call_args.args[3]
+            self.assertEqual(playback['samplePosition'],0)
+            self.assertEqual(playback['elapsedSeconds'],0)
+            self.assertEqual(playback['tracks'][playback['index']]['title'],'Test')
+
     def test_live_and_clock_overrides_are_refused_before_importing_runtime(self):
         with tempfile.TemporaryDirectory() as root:
             for flag in ('--mqtt-config','--test-output','--unpaced','--assets'):
