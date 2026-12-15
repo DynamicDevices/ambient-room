@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright 2026 Alex J Lennon. Assisted-by: Briar.
-import {watchHTML,watchCSP,logoutTransition,ACCOUNT_CSS,ACCOUNT_STYLE_HASH} from './site-session-ui.mjs';
+import {logoutTransition} from './site-session-ui.mjs';
 import {logoutStep} from './site-logout.mjs';
 import {createRemoteJWKSet, jwtVerify, customFetch as joseFetch} from 'jose';
 import {ServerClient, CookieTransactionStore, StatelessStateStore} from '@auth0/auth0-server-js';
@@ -59,11 +59,11 @@ export function finish(response, context) {
 }
 
 export function returnPath(value) {
-  const fallback = '/auth/account';
+  const fallback = '/';
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\x00-\x20]/.test(value)) return fallback;
   const url = new URL(value, ORIGIN);
   if (url.origin !== ORIGIN || url.pathname.startsWith('//') || url.pathname.includes('\\')
-    || url.pathname === '/auth' || (url.pathname.startsWith('/auth/') && url.pathname !== '/auth/account')) return fallback;
+    || url.pathname === '/auth' || url.pathname.startsWith('/auth/')) return fallback;
   return url.pathname + url.search;
 }
 
@@ -202,17 +202,7 @@ export function makeAuth({clientFactory = createClient, now = Date.now} = {}) {
           && (state.sessionExpiresAt==null || state.sessionExpiresAt*1000>now());
         return respond(privateResponse(JSON.stringify({authenticated:active}),200,{'Content-Type':'application/json'}));
       }
-      if (url.pathname === '/auth/account') {
-        const signedIn = state?.user && Number.isFinite(state.internal?.createdAt)
-          && (state.internal.createdAt + SESSION_SECONDS) * 1000 > now()
-          && (state.sessionExpiresAt == null || state.sessionExpiresAt * 1000 > now());
-        const message = signedIn
-          ? '<p>You are signed in to Briar. Private rooms require an invitation.</p><div class="briar-account-actions"><a href="https://briar.codes/auth/login?returnTo=%2F">Briar home</a><a href="/">Open Digital Sandbox</a><form method="post" action="/auth/logout"><button type="submit">Sign out</button></form></div>'
-          : '<div class="briar-account-actions"><a href="/auth/login">Sign in</a></div>';
-        const html='<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Your Briar account</title><style>'+ACCOUNT_CSS+'</style><body><main><h1>Your Briar account</h1>' + message + '</main></body></html>';
-        const csp="default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src '"+ACCOUNT_STYLE_HASH+"'";
-        return respond(privateResponse(signedIn?watchHTML(html):html,200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':signedIn?watchCSP(csp+"; connect-src 'self'"):csp}));
-      }
+      if (url.pathname === '/auth/account') return respond(redirect('/'));
       if (!state?.user) return {context, policy, user: undefined};
       const expiresAt = Math.min((state.internal.createdAt + SESSION_SECONDS) * 1000,
         state.sessionExpiresAt == null ? Infinity : state.sessionExpiresAt * 1000);
@@ -231,15 +221,8 @@ export function requireResource(request, auth, resource) {
   if (auth.response) return auth.response;
   if (permits(auth.policy, resource, auth.user)) return null;
   if (auth.user) {
-    if(request.method==='GET' && request.headers.get('Accept')?.includes('text/html')){
-      const verified=auth.user.email_verified===true;
-      const title=verified?'This experiment needs an invitation':'Verify your email first';
-      const guidance=verified
-        ? 'You are signed in, but this account does not have permission for this experiment. Creating an account does not grant an invitation. Ask the person who shared it to invite the account you intend to use. Room and avatar permissions are separate.'
-        : 'You are signed in, but your provider has not confirmed a verified email for this account. Follow your provider’s email-verification instructions, then sign out and sign in again to refresh your account. Verification alone does not grant an invitation.';
-      const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Digital Sandbox</title><link rel="stylesheet" href="/sandbox.css"></head><body><a class="skip" href="#access-help">Skip to access help</a><header><a class="brand" href="/">briar<span> / digital sandbox</span></a><nav aria-label="Account"><a class="button" href="/auth/account">Account / switch account</a></nav></header><main id="access-help"><section class="intro"><p class="eyebrow">Your private experiment is still protected</p><h1>${title}</h1><p class="lead">${guidance}</p><p>Already invited? You may be using a different account. Open Account to sign out and choose the invited account. We have not changed your permissions.</p><a class="button" href="/auth/account">Open account</a> <a class="button secondary" href="/">Explore the public sandbox</a></section></main><footer><p>h/t <a href="https://cheerlights.com/live/">Hans Scharler — CheerLights Live / Dial-Up Dusk</a>.</p><a href="https://briar.codes/">Briar home</a></footer></body></html>`;
-      return privateResponse(html,403,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
-    }
+    if(request.method==='GET' && request.headers.get('Accept')?.includes('text/html'))
+      return privateResponse(null,303,{Location:'/?experiment='+encodeURIComponent(resource)});
     return privateResponse('This room is available only to invited viewers.', 403);
   }
   const url = new URL(request.url);

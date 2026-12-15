@@ -39,7 +39,7 @@ test('public directory and private room use distinct fixed assets',async()=>{
 
 test('directory links real experiments, separate avatar access and visible source/credit',async()=>{
  const html=await readFile(new URL('../public/sandbox.html',import.meta.url),'utf8');
- for(const target of ['/rooms/alex/','/polycam/alsoldroom/','/polycam/alsnewroom/','https://briar.codes/avatar/','https://briar.codes/avatar/gym/','/auth/account','https://github.com/DynamicDevices/ambient-room','https://github.com/DynamicDevices/ambient-room/blob/main/LICENSE','https://github.com/DynamicDevices/ambient-room/blob/main/ATTRIBUTION.md','https://github.com/DynamicDevices/ambient-room/blob/main/public/THIRD_PARTY_NOTICES.txt'])assert.ok(html.includes('href="'+target+'"'));
+ for(const target of ['/rooms/alex/','/polycam/alsoldroom/','/polycam/alsnewroom/','https://briar.codes/avatar/','https://briar.codes/avatar/gym/','/auth/login?returnTo=%2F','https://github.com/DynamicDevices/ambient-room','https://github.com/DynamicDevices/ambient-room/blob/main/LICENSE','https://github.com/DynamicDevices/ambient-room/blob/main/ATTRIBUTION.md','https://github.com/DynamicDevices/ambient-room/blob/main/public/THIRD_PARTY_NOTICES.txt'])assert.ok(html.includes('href="'+target+'"'));
  for(const label of ['Digital Sandbox','Hans Scharler','CheerLights Live / Dial-Up Dusk','approximate model','Avatar access is separate'])assert.ok(html.includes(label));
  assert.doesNotMatch(html,/<iframe|<script|https?:\/\/[^" ]*polycam/i);
 });
@@ -103,7 +103,7 @@ test('HEAD denials and authentication responses never include response bodies',a
  const anonymous=makeHandler({now:()=>now});
  for(const path of ['/rooms/alex/','/source.tar.gz','/auth/account','/auth/session']) {
   const response=await anonymous(new Request(origin+path,{method:'HEAD'}),env);
-  assert.equal(response.status,path.startsWith('/auth/')?200:401);assert.equal(await response.text(),'');
+  assert.equal(response.status,path==='/auth/account'?303:path==='/auth/session'?200:401);assert.equal(await response.text(),'');
  }
  const denied=makeHandler({authenticate:async()=>({...identity,policy:{}}),now:()=>now});
  const response=await denied(new Request(origin+'/rooms/alex/',{method:'HEAD'}),env);

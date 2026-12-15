@@ -85,3 +85,34 @@ test('welcome delivers useful text without private media, scripts, tracking or m
  assert.doesNotMatch(html,/<(?:script|iframe|img|video|audio|canvas)\b/i);
  assert.match(html,/Hans Scharler/);assert.match(html,/Source \(GPLv3\+\)/);
 });
+
+test('welcome renders current session controls inline without an account-page detour',async()=>{
+ const html=await readFile(new URL('../public/sandbox.html',import.meta.url),'utf8');
+ const env={...settings,ASSETS:{fetch:async r=>new Response(r.method==='HEAD'?null:html)}};
+ const user={sub:'synthetic|viewer',email:'private@example.invalid',email_verified:true};
+ const auth={user,expiresAt:now+60000,policy:{}};
+ let calls=0;
+ const handler=makeHandler({now:()=>now,authenticate:async()=>{calls++;return auth;}});
+ const guest=await handler(new Request(origin+'/'),env);const guestHTML=await guest.text();
+ assert.equal(calls,0);assert.match(guestHTML,/>Sign in</);assert.doesNotMatch(guestHTML,/>Sign out</);assert.doesNotMatch(guestHTML,/<script/);
+ const signedIn=await handler(new Request(origin+'/',{headers:{Cookie:'__Host-dt_session=synthetic'}}),env);
+ const signedInHTML=await signedIn.text();assert.equal(calls,1);
+ assert.match(signedInHTML,/role="status">Signed in/);assert.match(signedInHTML,/method="post" action="\/auth\/logout"/);assert.match(signedInHTML,/>Sign out</);
+ assert.doesNotMatch(signedInHTML,/href="\/auth\/account|>Sign in</);assert.doesNotMatch(signedInHTML,/private@example|synthetic\|viewer/);
+ assert.match(signedIn.headers.get('Content-Security-Policy'),/script-src 'sha256-/);
+ assert.match(signedIn.headers.get('Content-Security-Policy'),/connect-src 'self'/);
+ assert.match(signedIn.headers.get('Cache-Control'),/no-store/);assert.equal(signedIn.headers.get('Vary'),'Cookie');
+});
+
+test('private access guidance stays on the welcome and sign-in retains the chosen experiment',async()=>{
+ const html=await readFile(new URL('../public/sandbox.html',import.meta.url),'utf8');
+ const env={...settings,ASSETS:{fetch:async()=>new Response(html)}};
+ for(const [user,message]of [[undefined,'Sign in to enter this private experiment'],[{sub:'synthetic',email_verified:false},'email is not verified'],[{sub:'synthetic',email_verified:true},'not invited']]){
+  const handler=makeHandler({now:()=>now,authenticate:async()=>({user,policy:{}})});
+  const response=await handler(new Request(origin+'/?experiment=ambient-room',user?{headers:{Cookie:'__Host-dt_session=synthetic'}}:{}),env);
+  assert.equal(response.status,200);assert.equal(response.headers.get('Location'),null);
+  const body=await response.text();assert.ok(body.includes(message));assert.match(body,/<h1 id="welcome">Digital Sandbox<\/h1>/);
+  assert.doesNotMatch(body,/href="\/auth\/account/);
+  if(!user)assert.ok(body.includes('/auth/login?returnTo=%2Frooms%2Falex%2F'));
+ }
+});

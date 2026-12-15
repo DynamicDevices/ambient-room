@@ -12,9 +12,10 @@
   <a class="skip" href="#experiments">Skip to experiments</a>
   <header>
     <a class="brand" href="https://briar.codes/">briar<span> / digital sandbox</span></a>
-    <nav aria-label="Account"><a class="button secondary" href="#access">How to get access</a> <a class="button" href="/auth/account">Account / sign in</a></nav>
+    <nav aria-label="Account"><a class="button secondary" href="#access">How to get access</a> <div data-briar-session><a class="button" href="/auth/login?returnTo=%2F">Sign in</a></div></nav>
   </header>
   <main>
+    <div id="briar-access-message"></div>
     <section class="intro" aria-labelledby="welcome">
       <p class="eyebrow">A place to try things</p>
       <h1 id="welcome">Digital Sandbox</h1>
@@ -73,8 +74,8 @@
         <li><strong>Verify your email.</strong> Follow the provider’s verification instructions if your email is not yet verified.</li>
         <li><strong>Ask for access.</strong> Ask the person who shared the experiment to invite the account you intend to use. Room and avatar permissions are separate.</li>
       </ol>
-      <p>Already invited? Use the same account that received access. If the wrong account is signed in, open Account to sign out and choose another.</p>
-      <a class="button" href="/auth/login?returnTo=%2F">Sign in or create an account</a>
+      <p>Already invited? Use the same account that received access. If the wrong account is signed in, sign out here and choose another.</p>
+      <a class="button" data-briar-signup href="/auth/login?returnTo=%2F">Sign in or create an account</a>
       <a class="button secondary" href="#experiments">Keep exploring</a>
     </section>
   </main>

@@ -29,7 +29,7 @@ export function makeHandler({authenticate=makeAuth(),now=Date.now,feed}={}) {
     if(url.origin!==ORIGIN)return privateResponse('Not found',404);
     if((!ongoing&&!Number.isFinite(stopAt))||now()>=stopAt)return privateResponse('Trial ended',503);
     if(['GET','HEAD'].includes(request.method)){
-      const showcase=await publicShowcase(request,env);
+      const showcase=await publicShowcase(request,env,authenticate);
       if(showcase)return showcase;
     }
     const response=await ambientHandler({host:new URL(ORIGIN).hostname,publishHost:new URL(ORIGIN).hostname,

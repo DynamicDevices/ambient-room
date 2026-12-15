@@ -61,7 +61,7 @@ test('real SDK login, callback and logout use protected cookies and PKCE with a 
   const request=new Request(ORIGIN+'/polycam/alsoldroom/',{headers:{Cookie:cookieHeader(sessions)}});
   assert.equal((await auth(request,env)).user.sub,'google-oauth2|viewer');
   const account=await auth(new Request(ORIGIN+'/auth/account',{headers:{Cookie:cookieHeader(sessions)}}),env);
-  assert.match(await account.response.text(),/form method="post" action="\/auth\/logout"/);
+  assert.equal(account.response.status,303);assert.equal(account.response.headers.get('Location'),'/');
   const logout=await auth(new Request(ORIGIN+'/auth/logout',{method:'POST',headers:{Origin:ORIGIN,Cookie:cookieHeader(sessions)}}),env);
   assert.equal(logout.response.status,303);
   const startCookies=logout.response.headers.getSetCookie();

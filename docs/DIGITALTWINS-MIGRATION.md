@@ -20,9 +20,14 @@ directory assets and corresponding source are included in the frozen build.
 
 Visitors can explore the guide before choosing authentication. Creating an
 account, verifying email and receiving an invitation are separate steps; none
-silently adds a viewer. Signed-in rejection pages distinguish missing email
-verification from missing permission and offer account switching or a return
-to the public welcome. The scan companion's pages load the same public CSS.
+silently adds a viewer. There are no standalone account or rejection pages:
+sign-in returns directly to the chosen experiment. The public welcome shows
+Sign in or Signed in / Sign out in place. If a signed-in visitor cannot enter a
+private experiment, the welcome explains missing email verification or invitation
+inline, preserving the chosen experiment for the next sign-in. Direct private
+asset and API requests still fail closed; this does not grant access.
+Legacy `/auth/account` links redirect home. Secure cross-host/provider logout
+and private-tab/stream closure remain required, not cosmetic intermediate pages.
 Only Ambient's page carries its required Hans credit; the separate scan project
 retains its own attribution policy. No new invitation-sending workflow, personal
 media publication, marketing subscription or analytics is introduced.

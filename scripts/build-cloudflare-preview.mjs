@@ -29,7 +29,7 @@ let html=(await readFile(join(root,'public/room3d.html'),'utf8'))
   .replace('LOCAL ONLY · NO BROADCAST','PRIVATE PREVIEW · NO HOME CONTROL')
   .replace('href="/">← 2D stream',digitaltwins?'href="/">← Digital Sandbox':'href="/explore/">Room preview')
   .replace('Third-party notices</a>','Third-party notices</a> · <a href="/source.tar.gz">Source (GPLv3+)</a>');
-if(digitaltwins)html=html.replace('Third-party notices</a>','Third-party notices</a> · <a class="briar-account" href="/auth/account">Account</a>');
+if(digitaltwins)html=html.replace('Third-party notices</a>','Third-party notices</a> · <form class="briar-session-controls" method="post" action="/auth/logout"><span>Signed in</span> <button type="submit">Sign out</button></form>');
 await writeFile(join(assets,'room3d.html'),html,{mode:0o600});
 const musicModules=['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js',
   'room-everyday-pcm-worker.js','room-everyday-pcm.js','after-the-workbench.wav'];
