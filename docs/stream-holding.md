@@ -144,8 +144,10 @@ copied them; this is a trusted-module ownership contract, not thread isolation.
 The existing `encode_twin` Python API has an explicit `frame_source=` mode. Pass
 `assets=None` and `snapshot=None`; mixing legacy selection or holding-file options
 is rejected. The adapter owns its holding images; the writer still owns exactly
-one output, original AAC packets, frame timestamps and the unchanged codec/TLS
-settings. It validates resulting dimensions, and rechecks the deadline, explicit
+one output, original AAC packets and frame timestamps. The legacy path uses
+x264 `superfast`; whole-room `frame_source` uses `ultrafast`. Format, bitrate/VBV,
+keyframes and TLS settings are unchanged. It validates resulting dimensions,
+and rechecks the deadline, explicit
 halt and two-second lag guard after composition before encoding a frame.
 
 Twelve adapter tests and eleven actual-writer-loop tests pass. They include the

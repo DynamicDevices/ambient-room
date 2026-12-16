@@ -93,6 +93,7 @@ class WriterHoldingTests(unittest.TestCase):
         self.output.add_stream_from_template = modern
         result = self.encode()
         self.assertEqual(templates, [Reader.streams.audio[0]])
+        self.assertEqual(self.output.video.options['preset'], 'superfast')
         self.assertEqual(result['video_frames'], 5)
         self.assertTrue(self.output.closed)
 
@@ -399,6 +400,7 @@ class WriterHoldingTests(unittest.TestCase):
         self.twin.load_frames = no_legacy_assets
         result = self.twin.encode_twin(Path('media'), None, Path('output'), time.time()+30,
             None, seconds=.25, paced=False, frame_source=provider)
+        self.assertEqual(self.output.video.options['preset'], 'ultrafast')
         video = [row for row in self.output.written if row[0] == 'video']
         audio = [row for row in self.output.written if row[0] == 'audio']
         self.assertEqual([row[1] for row in video], ['room', 'unavailable', 'holding', 'room', 'room'])
