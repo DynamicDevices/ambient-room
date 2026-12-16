@@ -176,7 +176,10 @@ class LightingPlayerRoomRenderer:
             raise ValueError('matching complete RGB room frame required')
         output = image.copy()
         output[530:578, 468:542] = region
-        output = np.frombuffer(output.tobytes(), np.uint8).reshape(1080, 1920, 3)
+        # Freeze the separately owned frame before exporting a read-only view,
+        # as MotionLightResponse already does. Do not copy all RGB pixels again.
+        output.setflags(write=False)
+        output = np.frombuffer(memoryview(output).toreadonly(), np.uint8).reshape(1080, 1920, 3)
         if self._preparer.failure is not None or self._artwork_preparer.failure is not None:
             raise ValueError('monitor preparation failed during composition')
         if self._clock() >= valid_until:

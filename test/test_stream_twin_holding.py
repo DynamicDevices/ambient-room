@@ -94,6 +94,7 @@ class WriterHoldingTests(unittest.TestCase):
         result = self.encode()
         self.assertEqual(templates, [Reader.streams.audio[0]])
         self.assertEqual(self.output.video.options['preset'], 'superfast')
+        self.assertEqual(self.output.video.codec_context.thread_count, 2)
         self.assertEqual(result['video_frames'], 5)
         self.assertTrue(self.output.closed)
 
@@ -401,6 +402,7 @@ class WriterHoldingTests(unittest.TestCase):
         result = self.twin.encode_twin(Path('media'), None, Path('output'), time.time()+30,
             None, seconds=.25, paced=False, frame_source=provider)
         self.assertEqual(self.output.video.options['preset'], 'ultrafast')
+        self.assertEqual(self.output.video.codec_context.thread_count, 1)
         video = [row for row in self.output.written if row[0] == 'video']
         audio = [row for row in self.output.written if row[0] == 'audio']
         self.assertEqual([row[1] for row in video], ['room', 'unavailable', 'holding', 'room', 'room'])

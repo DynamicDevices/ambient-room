@@ -74,6 +74,9 @@ class NativeLightingPlayerTests(unittest.TestCase):
         runtime.start()
         output = runtime.prime_with_playback(self.fixture.snapshot, fixtures.NOW, 0., PLAYBACK, timeout=2)
         self.assertFalse(output.flags.writeable)
+        with self.assertRaises(ValueError):
+            output.setflags(write=True)
+        self.assertFalse(np.shares_memory(output, self.base_image))
         self.assertTrue(np.any(output[530:578, 468:542] != 7))
         outside = output.copy();outside[530:578, 468:542] = 7
         np.testing.assert_array_equal(outside, self.base_image)

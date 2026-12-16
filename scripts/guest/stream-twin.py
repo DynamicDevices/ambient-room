@@ -171,7 +171,10 @@ def encode_twin(media, assets, target, deadline, snapshot, *, network=False,
         video = output.add_stream('libx264', rate=FPS)
         video.width, video.height, video.pix_fmt = width, height, 'yuv420p'
         video.bit_rate, video.time_base = bitrate, Fraction(1, FPS)
-        video.codec_context.thread_count = 2
+        # The full-room renderer and encoder share one CPU. Avoid overlapping
+        # x264 workers competing with the native composition workers for quota.
+        # Legacy encoding keeps its existing two-thread selection.
+        video.codec_context.thread_count = 1 if frame_source is not None else 2
         video.codec_context.time_base = Fraction(1, FPS)
         kbps = bitrate // 1000
         # Full-room native composition shares the existing one-CPU budget with
