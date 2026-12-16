@@ -3,6 +3,7 @@
 // These are the entire public surface, not a prefix or an ASSETS fallback.
 import {permits} from './digitaltwins-auth.mjs';
 import {watchHTML,watchCSP} from './site-session-ui.mjs';
+import {ROOM_VISIBILITY, roomVisibility, roomAccessLabel} from './room-visibility.mjs';
 const experiments=new Map([['ambient-room','/rooms/alex/'],['alsoldroom','/polycam/alsoldroom/'],['alsnewroom','/polycam/alsnewroom/']]);
 const assets=new Map([
   ['/',{path:'/sandbox.html',type:'text/html; charset=utf-8'}],
@@ -10,7 +11,7 @@ const assets=new Map([
   ['/sandbox.css',{path:'/sandbox.css',type:'text/css; charset=utf-8'}],
 ]);
 
-export async function publicShowcase(request,env,authenticate){
+export async function publicShowcase(request,env,authenticate,visibility=ROOM_VISIBILITY){
   const url=new URL(request.url),asset=assets.get(url.pathname);
   if(!asset)return null;
   // Origin, lifetime and method are checked by the caller before this dispatch.
@@ -34,12 +35,13 @@ export async function publicShowcase(request,env,authenticate){
       ? '<span role="status">Signed in</span><form method="post" action="/auth/logout"><button class="button" type="submit">Sign out</button></form>'
       : '<a class="button" href="'+login+'">'+(unknown?'Sign in again':'Sign in')+'</a>';
     let message=unknown?'We could not check your session. You can still explore this guide, or sign in again.':'';
-    if(experiments.has(resource)&&!unknown){
+    if(experiments.has(resource)&&roomVisibility(resource,visibility)!=='public'&&!unknown){
       if(!signedIn)message='Sign in to enter this private experiment. Creating an account does not grant an invitation.';
       else if(auth.user.email_verified!==true)message='Your account is signed in, but your email is not verified. Follow your provider’s verification instructions, then sign out and sign in again. An invitation is still required.';
       else if(!permits(auth.policy||{},resource,auth.user))message='You are signed in, but this account is not invited to that experiment. Ask the person who shared it for access, or sign out and use your invited account.';
     }
     let html=await upstream.text();
+    html=html.replace(/<p class="access-note" data-room-access="([a-z-]+)">[^<]*<\/p>/g,(_,name)=>'<p class="access-note" data-room-access="'+name+'">'+roomAccessLabel(name,visibility)+'</p>');
     html=html.replace(/<div data-briar-session>[\s\S]*?<\/div>/,'<div data-briar-session>'+controls+'</div>');
     html=html.replace('<div id="briar-access-message"></div>',message?'<section class="access-guide" role="status"><p>'+message+'</p></section>':'');
     html=html.replace(/<a class="button" data-briar-signup[^>]*>[^<]*<\/a>/,signedIn?'<p>You are signed in. Choose an experiment above.</p>':'<a class="button" href="'+login+'">Sign in or create an account</a>');

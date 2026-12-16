@@ -29,7 +29,13 @@ let html=(await readFile(join(root,'public/room3d.html'),'utf8'))
   .replace('LOCAL ONLY · NO BROADCAST','PRIVATE PREVIEW · NO HOME CONTROL')
   .replace('href="/">← 2D stream',digitaltwins?'href="/">← Digital Sandbox':'href="/explore/">Room preview')
   .replace('Third-party notices</a>','Third-party notices</a> · <a href="/source.tar.gz">Source (GPLv3+)</a>');
-if(digitaltwins)html=html.replace('</footer>','<form class="briar-session-controls" method="post" action="/auth/logout"><span>Signed in</span> <button type="submit">Sign out</button></form></footer>');
+if(digitaltwins)html=html
+  .replace(/<meta name="ambient-live" content="[^"]*">/,'<meta name="ambient-live" content="demo">')
+  .replace(/LIVE OBSERVATION · READ ONLY|TALL LAMP LIVE · OTHER CONTROLS SIMULATED/g,'DEMO HOUSEHOLD STATE · NOT LIVE HOME DATA')
+  .replace('PRIVATE PREVIEW · NO HOME CONTROL','PUBLIC ROOM · DEMO HOUSEHOLD STATE')
+  .replace(/Read-only room observations\. Missing sources remain unknown\.|The tall lamp follows Home Assistant\. Everything else is a local preview\./g,'Demo household state. These controls do not observe or control the physical home.')
+  .replace(/Reported room state is observed read-only\. Modes follow manual HA helpers\. Nothing in your home is controlled\.|The tall lamp’s reported state is observed read-only\. Nothing in your home is controlled\./g,'Demo household state only. The real household feed remains protected.')
+  .replace('</footer>','<div data-briar-room-session><a class="briar-account" href="/auth/login?returnTo=%2Frooms%2Falex%2F">Sign in</a></div></footer>');
 await writeFile(join(assets,'room3d.html'),html,{mode:0o600});
 const musicModules=['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js',
   'room-everyday-pcm-worker.js','room-everyday-pcm.js','after-the-workbench.wav'];
@@ -56,6 +62,7 @@ const source=join(stage,'source');await mkdir(source,{mode:0o700});
 const sourceNames=['LICENSE','ATTRIBUTION.md','AGENTS.md','package.json','package-lock.json','cheerlights.mjs','cloudflare/worker.mjs','cloudflare/lamp-live.mjs','scripts/build-cloudflare-preview.mjs','scripts/digitaltwins-settings.mjs','public/room3d.html','public/room3d.css','public/THIRD_PARTY_NOTICES.txt','public/after-the-workbench.wav',
   ...(await readdir(join(root,'public'))).filter(name=>/^room[\w-]*\.js$/.test(name)&&!name.endsWith('.bundle.js')).map(name=>'public/'+name)];
 sourceNames.push('cloudflare/digitaltwins-worker.mjs','cloudflare/digitaltwins-auth.mjs','cloudflare/sandbox-public.mjs','cloudflare/site-logout.mjs','cloudflare/site-session-ui.mjs');
+sourceNames.push('cloudflare/room-visibility.mjs','cloudflare/public-room-ui.mjs');
 sourceNames.push('public/sandbox.html','public/sandbox.css');
 if(digitaltwins)sourceNames.push('docs/DIGITALTWINS-MIGRATION.md');
 for(const name of sourceNames){await mkdir(dirname(join(source,name)),{recursive:true});await copyFile(join(root,name),join(source,name));}
@@ -84,6 +91,6 @@ if(digitaltwins)names.push('sandbox.html','sandbox.css');
 const hashes={};for(const name of names)hashes[name]=createHash('sha256').update(await readFile(join(assets,name))).digest('hex');
 hashes['worker.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/worker.mjs'))).digest('hex');
 hashes['lamp-live.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/lamp-live.mjs'))).digest('hex');
-if(digitaltwins)for(const name of ['digitaltwins-worker.mjs','digitaltwins-auth.mjs','sandbox-public.mjs','site-logout.mjs','site-session-ui.mjs'])hashes[name]=createHash('sha256').update(await readFile(join(root,'cloudflare',name))).digest('hex');
+if(digitaltwins)for(const name of ['digitaltwins-worker.mjs','digitaltwins-auth.mjs','sandbox-public.mjs','site-logout.mjs','site-session-ui.mjs','room-visibility.mjs','public-room-ui.mjs'])hashes[name]=createHash('sha256').update(await readFile(join(root,'cloudflare',name))).digest('hex');
 await writeFile(join(stage,'manifest.json'),JSON.stringify({files:hashes,privatePhotosIncluded:false,source:root},null,2)+'\n',{mode:0o600});
 console.log(JSON.stringify({config:join(stage,'wrangler.json'),manifest:join(stage,'manifest.json'),assetCount:names.length}));

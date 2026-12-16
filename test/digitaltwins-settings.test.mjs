@@ -11,7 +11,7 @@ const settings = {AUTH0_DOMAIN:'briar.uk.auth0.com',AUTH0_CLIENT_ID:'synthetic-c
   DIGITALTWINS_ACCESS:{'ambient-room':{visibility:'private',subjects:[],emails:Array.from({length:7},(_,i)=>'viewer'+i+'@example.invalid')}},
   DIGITALTWINS_STOP_AT:new Date(Date.now()+3600000).toISOString()};
 
-test('generated private room keeps sign-out outside the notices paragraph with a wrapping footer',async()=>{
+test('generated public room has demo state and an optional account slot outside the notices paragraph',async()=>{
  const root=fileURLToPath(new URL('../',import.meta.url));
  const temporary=await mkdtemp(join(tmpdir(),'briar-footer-test-'));let stage;
  try{
@@ -22,9 +22,16 @@ test('generated private room keeps sign-out outside the notices paragraph with a
   assert.ok(resolve(stage).startsWith(resolve(root,'artifacts')+'/cloudflare-preview-'));
   const html=await readFile(join(stage,'assets/room3d.html'),'utf8');
   const footer=html.match(/<footer>([\s\S]*?)<\/footer>/)[1];
-  assert.match(footer,/<\/p><form class="briar-session-controls" method="post" action="\/auth\/logout">/);
+  assert.match(footer,/<\/p><div data-briar-room-session>/);
+  assert.match(footer,/>Sign in<\/a>/);
+  assert.doesNotMatch(footer,/>Signed in|>Sign out/);
+  assert.match(html,/<meta name="ambient-live" content="demo">/);
+  assert.match(html,/DEMO HOUSEHOLD STATE · NOT LIVE HOME DATA/);
+  assert.doesNotMatch(html,/LIVE OBSERVATION · READ ONLY|PRIVATE PREVIEW/);
   assert.doesNotMatch(footer,/<p>[^]*?<form[^]*?<\/p>/);
   assert.match(footer,/Hans Scharler/);assert.match(footer,/Source \(GPLv3\+\)/);
+  const manifest=JSON.parse(await readFile(output.manifest,'utf8'));
+  for(const name of ['room-visibility.mjs','public-room-ui.mjs'])assert.match(manifest.files[name],/^[a-f0-9]{64}$/);
   const css=await readFile(join(stage,'assets/room3d.css'),'utf8');
   assert.match(css,/footer\{flex-wrap:wrap;gap:1rem\}/);
   assert.match(css,/\.briar-session-controls button:hover\{background:#f2d3ab;color:#181c22\}/);
