@@ -29,6 +29,25 @@ class NativeMotionLoaderTest(fixtures.MotionLightingTest):
 
 @unittest.skipUnless(BINARY, 'set AMBIENT_NATIVE_COMPOSITOR to compiled diagnostic')
 class NativeMotionKernelTest(unittest.TestCase):
+    def test_shared_mapping_snapshots_borrowed_workspace_and_releases_on_close(self):
+        native = NativeMotionBands(BINARY, 1.05)
+        mapped = native._shared_map
+        try:
+            workspace = bytearray(b'original')
+            native._write(workspace)
+            workspace[:] = b'replaced'
+            self.assertEqual(os.pread(native._shared_fd, 8, 0), b'original')
+            self.assertEqual(native._shared_written, 8)
+            native._shared_written = 48*1024*1024-1
+            with self.assertRaises(ValueError):
+                native._write(b'ab')
+            self.assertEqual(native._shared_written, 48*1024*1024-1)
+        finally:
+            native.close()
+        self.assertTrue(mapped.closed)
+        self.assertIsNone(native._shared_fd)
+        native.close()
+
     def test_cpu_independent_display_rounding_at_ci_boundary(self):
         # Exact input from the failing CI runner. Its float32 SIMD power
         # rounded green to 243 while the local/native path produced 242.

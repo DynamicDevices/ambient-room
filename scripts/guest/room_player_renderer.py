@@ -19,6 +19,7 @@ from room_player_artwork import PreparedPlayerArtwork, player_artwork_key
 from room_state import VALUES
 from room_monitor_light import MonitorLightRegion
 from room_monitor_prepare import MonitorLightingPreparer
+from room_motion_renderer import MotionFrameRenderer
 from room_artwork_prepare import ArtworkPreparer
 
 _NO_PLAYBACK = object()
@@ -171,12 +172,19 @@ class LightingPlayerRoomRenderer:
                     previous_snapshot,observed_now,elapsed,prepared=previous_lighting))
         if region.shape != (48, 74, 3):
             raise ValueError('qualified spherical monitor dimensions required')
-        image = self._full(snapshot, observed_now, elapsed)
+        fused = type(self._full) is MotionFrameRenderer
+        image = (self._full.render_with_patch(snapshot, observed_now, elapsed, (468, 530, region))
+                 if fused else self._full(snapshot, observed_now, elapsed))
         if not isinstance(image, np.ndarray) or image.dtype != np.uint8 or image.shape != (1080, 1920, 3):
             raise ValueError('matching complete RGB room frame required')
-        output = image.copy()
-        output[530:578, 468:542] = region
-        output = np.frombuffer(output.tobytes(), np.uint8).reshape(1080, 1920, 3)
+        if fused:
+            output = image
+        else:
+            output = image.copy()
+            output[530:578, 468:542] = region
+            # Freeze the owned fallback frame without another full RGB copy.
+            output.setflags(write=False)
+            output = np.frombuffer(memoryview(output).toreadonly(), np.uint8).reshape(1080, 1920, 3)
         if self._preparer.failure is not None or self._artwork_preparer.failure is not None:
             raise ValueError('monitor preparation failed during composition')
         if self._clock() >= valid_until:

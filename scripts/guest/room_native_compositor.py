@@ -6,6 +6,7 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
+import mmap
 import struct
 import subprocess
 import time
@@ -138,15 +139,16 @@ class NativeMotionBands(NativeCompositor):
             raise ValueError('explicit Rust executable and finite exposure required')
         self._reference_mode = reference
         self._shared_fd = None
+        self._shared_map = None
         self._shared_active = False
         self._shared_written = self._shared_read = self._shared_result = 0
-        self._shared_pending = bytearray()
         flag = '--diagnostic-reference-stdio' if reference else '--diagnostic-band-stdio'
         args, inherited = [str(executable), flag], ()
         if shared:
             self._shared_fd = os.memfd_create('ambient-band', os.MFD_CLOEXEC)
             try:
                 os.ftruncate(self._shared_fd, 48*1024*1024)
+                self._shared_map = mmap.mmap(self._shared_fd, 48*1024*1024, access=mmap.ACCESS_WRITE)
             except BaseException:
                 os.close(self._shared_fd)
                 self._shared_fd = None
@@ -159,6 +161,9 @@ class NativeMotionBands(NativeCompositor):
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.DEVNULL, bufsize=0, pass_fds=inherited)
         except BaseException:
+            if self._shared_map is not None:
+                self._shared_map.close()
+                self._shared_map = None
             if self._shared_fd is not None:
                 os.close(self._shared_fd)
                 self._shared_fd = None
@@ -177,38 +182,21 @@ class NativeMotionBands(NativeCompositor):
             return super()._write(data)
         if self._shared_result:
             raise ValueError('unread shared response')
-        if self._shared_written + len(data) > 48*1024*1024:
+        view = memoryview(data).cast('B')
+        if self._shared_written + len(view) > 48*1024*1024:
             raise ValueError('shared request exceeds band bound')
-        if self._reference_mode:
-            view = memoryview(data).cast('B')
-            while len(view):
-                written = os.pwrite(self._shared_fd, view, self._shared_written)
-                if written <= 0:
-                    raise ValueError('incomplete shared request')
-                self._shared_written += written
-                view = view[written:]
-            return
-        # Snapshot borrowed correction workspaces before their generator resumes,
-        # then submit one bounded request instead of a syscall per small field.
-        self._shared_pending.extend(memoryview(data).cast('B'))
-        self._shared_written += len(data)
+        # Consume borrowed correction workspaces synchronously, before their
+        # generator resumes. The same bounded memfd is already shared with the
+        # native process: mapping it avoids an extra full request buffer/copy.
+        # No view escapes, and the pipe handoff still commits one whole request.
+        end = self._shared_written + len(view)
+        self._shared_map[self._shared_written:end] = view
+        self._shared_written = end
 
     def _read(self, length):
         if not self._shared_active:
             return super()._read(length)
         if not self._shared_result:
-            view = memoryview(self._shared_pending)
-            position = 0
-            try:
-                while len(view):
-                    written = os.pwrite(self._shared_fd, view, position)
-                    if written <= 0:
-                        raise ValueError('incomplete shared request')
-                    position += written
-                    view = view[written:]
-            finally:
-                view.release()
-            self._shared_pending.clear()
             super()._write(struct.pack('<I', self._shared_written))
             self._shared_result = struct.unpack('<I', super()._read(4))[0]
             self._shared_read = 0
@@ -226,6 +214,9 @@ class NativeMotionBands(NativeCompositor):
 
     def close(self):
         super().close()
+        if self._shared_map is not None:
+            self._shared_map.close()
+            self._shared_map = None
         if self._shared_fd is not None:
             os.close(self._shared_fd)
             self._shared_fd = None

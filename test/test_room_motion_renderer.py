@@ -63,6 +63,23 @@ class MotionRendererTests(unittest.TestCase):
         self.assertEqual(self.drawn[-1][1],0)
         self.assertEqual(self.preparer.requests[-1].valid_until,100)
 
+    def test_patch_handoff_retains_exact_phase_and_context_admission(self):
+        calls=[]
+        def draw(selected,index,**options):
+            calls.append((selected,index,options))
+            return np.ones((2,2,3),np.uint8)
+        self.motion.render_selection=draw
+        render=self.renderer()
+        patch=(0,0,np.zeros((1,1,3),np.uint8))
+        render.render_with_patch(self.snapshot,NOW,.05,patch)
+        self.assertEqual(calls[-1][1],1)
+        self.assertIs(calls[-1][2]['rgb_patch'],patch)
+        expired=copy.deepcopy(self.snapshot)
+        for row in expired['records']: row['expires_at']=NOW
+        with self.assertRaises(ValueError):
+            render.render_with_patch(expired,NOW,.05,patch)
+        self.assertEqual(len(calls),1)
+
     def test_current_light_and_rgb_changes_do_not_change_context(self):
         render=self.renderer();candidate=copy.deepcopy(self.snapshot)
         candidate['records'][0]['value']='on'

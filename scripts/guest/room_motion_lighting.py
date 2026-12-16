@@ -157,7 +157,7 @@ class MotionLightResponse:
         self._external_preparation = True
         return self._reference
 
-    def render_selection(self, selection, index, *, clock=time.monotonic):
+    def render_selection(self, selection, index, *, clock=time.monotonic, rgb_patch=None):
         if not callable(clock):
             raise ValueError('monotonic clock required')
         now = clock()
@@ -169,7 +169,8 @@ class MotionLightResponse:
                 or selection.frame.reference is None):
             raise ValueError('fresh valid lighting selection required')
         frame = selection.frame
-        output = self.render(frame.request.mask, frame.request.color, index, prepared=frame.reference)
+        patch_args = {} if rgb_patch is None else {'rgb_patch': rgb_patch}
+        output = self.render(frame.request.mask, frame.request.color, index, prepared=frame.reference, **patch_args)
         finished = clock()
         if (type(finished) not in (int, float) or not math.isfinite(finished) or finished < now
                 or selection.requested.valid_until <= finished or frame.request.valid_until <= finished):
@@ -215,7 +216,19 @@ class MotionLightResponse:
             raise ValueError('exact phase payload coverage required')
         return data
 
-    def render(self, mask, color, index, *, prepared=None):
+    def render(self, mask, color, index, *, prepared=None, rgb_patch=None):
+        if rgb_patch is not None:
+            if (type(rgb_patch) is not tuple or len(rgb_patch) != 3
+                    or type(rgb_patch[0]) is not int or type(rgb_patch[1]) is not int
+                    or not isinstance(rgb_patch[2], np.ndarray)
+                    or rgb_patch[2].dtype != np.uint8 or rgb_patch[2].ndim != 3
+                    or rgb_patch[2].shape[-1] != 3):
+                raise ValueError('bounded RGB patch required')
+            x, y, pixels = rgb_patch
+            h, w, _ = pixels.shape
+            if not (0 <= x < self.width and 0 <= y < self.height
+                    and 0 < w <= self.width-x and 0 < h <= self.height-y):
+                raise ValueError('RGB patch must fit the exact output frame')
         weights = response_weights(mask, color).astype(np.float64)
         if self._external_preparation != (prepared is not None):
             raise ValueError('exclusive prepared-reference mode required after detaching')
@@ -238,7 +251,7 @@ class MotionLightResponse:
         # Validate even cached requests; bool must not alias an integer phase.
         if type(index) is not int or index not in self._phases:
             raise ValueError('captured phase required')
-        if key == self._key:
+        if key == self._key and rgb_patch is None:
             return self._output
         phase = self._phase(index)
         reference_display = self._reference.render(mask, color) if prepared is None else prepared.image
@@ -308,11 +321,17 @@ class MotionLightResponse:
                 os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
         except OSError as error:
             raise ValueError('missing or unsafe motion payload') from error
+        if rgb_patch is not None:
+            x, y, pixels = rgb_patch
+            h, w, _ = pixels.shape
+            output[y:y+h, x:x+w] = pixels
         # This frame owns separate storage and is never reused. Freeze its owner
         # before exporting the read-only view, as for committed linear lighting;
         # a later frame allocates a new output rather than mutating this one.
         output.setflags(write=False)
         immutable = np.frombuffer(memoryview(output).toreadonly(), dtype=np.uint8).reshape(output.shape)
-        self._key, self._output = key, immutable
+        # A player overlay must never enter the clean-room frame cache or be
+        # reused for another audio-clock/lighting generation.
+        self._key, self._output = (key, immutable) if rgb_patch is None else (None, None)
         self.stats['frames'] += 1
         return immutable

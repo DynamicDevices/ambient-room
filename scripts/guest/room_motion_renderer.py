@@ -42,7 +42,10 @@ class MotionFrameRenderer:
         self.wardrobe_pose = wardrobe_pose
         self.presentation_state = 'holding'
 
-    def __call__(self, snapshot, observed_now, elapsed):
+    def render_with_patch(self, snapshot, observed_now, elapsed, patch):
+        return self(snapshot, observed_now, elapsed, rgb_patch=patch)
+
+    def __call__(self, snapshot, observed_now, elapsed, *, rgb_patch=None):
         self.presentation_state = 'holding'
         if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0:
             raise ValueError('finite nonnegative video time required')
@@ -81,7 +84,8 @@ class MotionFrameRenderer:
             raise ValueError('valid matching lighting request not prepared')
         # All320 exact phases are required at construction, not a two-pose loop.
         index = math.floor((elapsed % 16) * 20 + 1e-8) % 320
-        image = self.motion.render_selection(selected, index, clock=self.clock)
+        patch_args = {} if rgb_patch is None else {'rgb_patch': rgb_patch}
+        image = self.motion.render_selection(selected, index, clock=self.clock, **patch_args)
         self.presentation_state = 'room' if selected.current else 'room-updating'
         self.wardrobe_pose = pose  # Last successfully drawn model pose only.
         return image
