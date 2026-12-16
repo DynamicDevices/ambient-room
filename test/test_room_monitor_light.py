@@ -201,10 +201,37 @@ class MonitorLightAdmissionTests(unittest.TestCase):
         self.assertTrue(all(child.returncode==0 for child in children))
 
     @unittest.skipUnless(BINARY,'set AMBIENT_NATIVE_COMPOSITOR for real native lifecycle')
+    def test_render_cache_uses_exact_pixels_and_owned_generation_not_texture_identity(self):
+        path,digest=self.make_cycle()
+        with self.load(cycle_path=path,expected_cycle_sha256=digest) as region:
+            prepared=region.prepare(self.snapshot,NOW,0)
+            black=np.frombuffer(bytes(360*640*3),np.uint8).reshape(360,640,3)
+            white=np.frombuffer(bytes([255])*(360*640*3),np.uint8).reshape(360,640,3)
+            with patch.object(region._native,'render',wraps=region._native.render) as native:
+                first=region.render(black,self.snapshot,NOW,0,prepared=prepared)
+                same=np.frombuffer(black.tobytes(),np.uint8).reshape(360,640,3)
+                self.assertIs(region.render(same,self.snapshot,NOW,.05,prepared=prepared),first)
+                self.assertEqual(native.call_count,1)
+                self.assertEqual(region.stats['render_cache_hits'],1)
+                changed=region.render(white,self.snapshot,NOW,.10,prepared=prepared)
+                self.assertEqual(native.call_count,2)
+                self.assertFalse(np.array_equal(first,changed))
+                # The ordinary mutable-input path is an independent numerical
+                # comparison and must not keep an identity-based cached image.
+                expected=region.render(white.copy(),self.snapshot,NOW,.10,prepared=prepared)
+                np.testing.assert_array_equal(changed,expected)
+                self.assertEqual(native.call_count,3)
+                with self.assertRaises(ValueError):changed.setflags(write=True)
+                with self.assertRaises(ValueError):
+                    region.render(white,self.snapshot,NOW+MAX_AGE+1,.10,prepared=prepared)
+                self.assertEqual(native.call_count,3)
+
+    @unittest.skipUnless(BINARY,'set AMBIENT_NATIVE_COMPOSITOR for real native lifecycle')
     def test_changed_state_expiry_and_phase_never_reuse_stale_preparation(self):
         with self.load() as region:
             prepared=region.prepare(self.snapshot,NOW,0)
-            texture=np.zeros((360,640,3),np.uint8)
+            texture=np.frombuffer(bytes(360*640*3),np.uint8).reshape(360,640,3)
+            region.render(texture,self.snapshot,NOW,0,prepared=prepared)
             changed=self.state(**{'lights.tall':'on'})
             for state,now,elapsed in ((changed,NOW,0),(self.snapshot,NOW,.05),
                     (self.snapshot,NOW+MAX_AGE+1,0),(self.state(**{'panda.presence':'present'}),NOW,0),

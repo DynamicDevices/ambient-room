@@ -67,8 +67,9 @@ class MonitorLightRegion:
         # Internal constructor; the public loader performs source/file admission.
         self.manifest=manifest;self.arrays=arrays;self._owner=object()
         self.asset_sha256=asset_sha256;self._closed=False;self._closing=False;self._cached=None
+        self._render_cached=None
         self._cycle_evidence=cycle_evidence
-        self.stats={'preparations':0,'cache_hits':0,'frames':0}
+        self.stats={'preparations':0,'cache_hits':0,'frames':0,'render_cache_hits':0}
         self._native=None;self._projector=None;self._sum=None
         count=manifest['count'];packed=arrays['planes'].reshape(28,-1,3)
         base=packed[0,:count];coefficient=packed[0,count:count*2]
@@ -151,6 +152,20 @@ class MonitorLightRegion:
         key=self._weights(snapshot,now,elapsed).tobytes()
         if (type(prepared) is not PreparedMonitorLighting or prepared.owner is not self._owner
                 or prepared.weights!=key):raise ValueError('current owned prepared monitor lighting required')
+        # Memoize the numerical sampler inputs, not an observation or phase.
+        # _weights above STILL admits this exact source/context/phase/lifetime
+        # on every request. Complete-cycle reuse exists only through the public
+        # loader's source-bound coefficient-invariance proof; no phase wrapping
+        # or old artwork is introduced by this one-entry cache.
+        cacheable=(type(texture) is np.ndarray and texture.dtype==np.uint8
+                   and texture.shape==(360,640,3) and texture.flags.c_contiguous
+                   and not texture.flags.writeable)
+        texture_key=_sha(memoryview(texture).cast('B')) if cacheable else None
+        cached=self._render_cached
+        if cacheable and cached is not None and cached[0] is prepared and cached[1]==texture_key:
+            self.stats['frames']+=1
+            self.stats['render_cache_hits']+=1
+            return cached[2]
         count=self.manifest['count'];_,_,width,height=self.manifest['footprint']
         values=prepared.linear.reshape(-1,3)
         response=self._native.render(texture,base=values[:count],coefficient=values[count:count*2])
@@ -158,6 +173,11 @@ class MonitorLightRegion:
         footprint[self._y,self._x]=response[self._included].astype(np.float16)
         output=self._projector.project_region(footprint,scene_sha256=self.manifest['scene_sha256'],
             backend_sha256=self.manifest['backend_sha256'])
+        if cacheable:
+            output=np.frombuffer(output.tobytes(),dtype=output.dtype).reshape(output.shape)
+            self._render_cached=(prepared,texture_key,output)
+        else:
+            self._render_cached=None
         self.stats['frames']+=1
         return output
 
@@ -170,7 +190,7 @@ class MonitorLightRegion:
                 try:component.close()
                 except Exception:failures.append(True)
         if failures:raise RuntimeError('native monitor cleanup incomplete; ownership retained')
-        self._closed=True;self._cached=None
+        self._closed=True;self._cached=None;self._render_cached=None
 
     def __enter__(self):return self
     def __exit__(self,*_):self.close()
