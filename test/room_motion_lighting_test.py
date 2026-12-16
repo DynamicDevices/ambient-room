@@ -66,6 +66,24 @@ class MotionLightingTest(unittest.TestCase):
         linear = np.einsum('t,thwc->hwc', response_weights(mask, color).astype(np.float64), coefficients, optimize=False)
         return display_rgb(linear.astype(np.float32), 1.05)
 
+    def test_rgb_patch_matches_separate_copy_and_never_enters_clean_cache(self):
+        response = self.load()
+        before = response.render(15, '#abcdef', 26)
+        original = before.copy()
+        patch = np.full((2, 2, 3), 123, np.uint8)
+        expected = before.copy(); expected[1:3, 2:4] = patch
+        output = response.render(15, '#abcdef', 26, rgb_patch=(2, 1, patch))
+        np.testing.assert_array_equal(output, expected)
+        np.testing.assert_array_equal(before, original)
+        with self.assertRaises(ValueError): output.setflags(write=True)
+        patch[:] = 0
+        np.testing.assert_array_equal(output, expected)
+        np.testing.assert_array_equal(response.render(15, '#abcdef', 26), original)
+        for invalid in ((True, 1, patch), (-1, 0, patch), (0, 0, patch.astype(float)),
+                        (response.width, 0, patch), (0, response.height, patch)):
+            with self.assertRaises(ValueError):
+                response.render(15, '#abcdef', 26, rgb_patch=invalid)
+
     def test_motion_and_lamp_color_changes_match_independent_reference_without_drift(self):
         response = self.load()
         response.render(0, '#83c5ff', 26)
