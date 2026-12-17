@@ -59,6 +59,7 @@ export function makeHandler({authenticate=makeAuth(),now=Date.now,feed,visibilit
         // Never start household sockets in a public scene, even for an invited user.
         html=html.replace(/<meta\s+name="ambient-live"\s+content="[^"]*"\s*\/?\s*>/g,'<meta name="ambient-live" content="demo">');
         html=html
+          .replace('Preview artwork only. The live observation page follows the read-only Home Assistant preset.','Preview artwork only. Public rooms use demo household state, not the physical home.')
           .replace(/LIVE OBSERVATION · READ ONLY|TALL LAMP LIVE · OTHER CONTROLS SIMULATED/g,'DEMO HOUSEHOLD STATE · NOT LIVE HOME DATA')
           .replace('PRIVATE PREVIEW · NO HOME CONTROL','PUBLIC ROOM · DEMO HOUSEHOLD STATE')
           .replace(/Read-only room observations\. Missing sources remain unknown\.|The tall lamp follows Home Assistant\. Everything else is a local preview\./g,'Demo household state. These controls do not observe or control the physical home.')
