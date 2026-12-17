@@ -10,10 +10,10 @@ import {playerSnapshot} from '../public/room-player-display.js';
 const source='a'.repeat(64);
 function fixture(){const at=Date.now()-100;return Buffer.from(JSON.stringify({schema:1,records:Object.keys(LIVE_ROOM_CHANNELS).map(channel=>({schema:1,channel,value:'unknown',source:roomSource(channel),observed_at:new Date(at).toISOString(),expires_at:at+90000}))}));}
 function mock({draw=()=>{},afterOutput=()=>{},supports=true,normalise=config=>config,outputDelay=0,outputError=false,dropOutput=false,fastTimeout=false}={}){
- let closed=0,framesClosed=0,flushes=0;
+ let closed=0,framesClosed=0,flushes=0,instance;
  class Encoder {
   static async isConfigSupported(config){return {supported:supports,config:normalise(config)};}
-  constructor(options){this.options=options;this.state='unconfigured';}
+  constructor(options){this.options=options;this.state='unconfigured';this.encodeQueueSize=0;instance=this;}
   configure(){this.state='configured';}
   encode(frame,{keyFrame}){const emit=()=>{if(outputError){this.options.error(Error('native encode failed'));return;}if(dropOutput)return;const data=new Uint8Array([0,0,0,1,0x65]);this.options.output({byteLength:data.length,timestamp:frame.timestamp,type:keyFrame?'key':'delta',copyTo:out=>out.set(data)});afterOutput();};if(outputDelay)setTimeout(emit,outputDelay);else emit();}
   async flush(){flushes++;}
@@ -22,9 +22,22 @@ function mock({draw=()=>{},afterOutput=()=>{},supports=true,normalise=config=>co
  class Frame {constructor(_,options){Object.assign(this,options);}close(){framesClosed++;}}
  const timer=(fn,ms)=>setTimeout(fn,fastTimeout&&ms===2000?5:ms);
  const context=vm.createContext({window:{},VideoEncoder:Encoder,VideoFrame:Frame,Uint8Array,Error,performance,setTimeout:timer,clearTimeout,document:{querySelector:()=>({})},__ambientRoomCapture:{benchmarkFrame:draw},btoa:s=>Buffer.from(s,'binary').toString('base64')});
- return {evaluate:async expression=>JSON.parse(JSON.stringify(await vm.runInContext(expression,context))),counts:()=>({closed,framesClosed}),flushes:()=>flushes};
+ return {evaluate:async expression=>JSON.parse(JSON.stringify(await vm.runInContext(expression,context))),counts:()=>({closed,framesClosed}),flushes:()=>flushes,
+  lateError:()=>instance.options.error(Error('late native failure')),
+  trailingChunk:()=>instance.options.output({byteLength:1,timestamp:50000,type:'delta',copyTo:out=>out.fill(1)}),
+  pendingQueue:()=>{instance.encodeQueueSize=1;},
+  loseEncoder:()=>{instance.state='unconfigured';}};
 }
 const clockNow=()=>({earliest:Date.now()-1,latest:Date.now()+1});
+
+test('finish refuses a late error, trailing chunk, queued frame or lost encoder',async()=>{
+ for(const fault of ['lateError','trailingChunk','pendingQueue','loseEncoder']){
+  const browser=mock(),encoder=await observedEncoder({...browser,sceneSha256:source,clockNow,signal:AbortSignal.timeout(2000)});
+  await encoder.frame(fixture());browser[fault]();
+  await assert.rejects(encoder.finish(1),/failed browser encoder/);
+  assert.equal(browser.counts().closed,1);assert.equal(browser.flushes(),0);
+ }
+});
 
 test('normalized codec/profile, acceleration and stream settings must match before configure',async()=>{
  for(const change of [{codec:'avc1.42001f'},{hardwareAcceleration:'prefer-hardware'},{width:1280},{framerate:30},{avc:{format:'avc'}}]){

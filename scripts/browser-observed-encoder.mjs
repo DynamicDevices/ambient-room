@@ -123,7 +123,16 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
   async frame(bytes){return (await frames([bytes]))[0];},
   async finish(expectedFrames){
    try{assert(!busy&&!failed&&!closed&&next===expectedFrames&&next>0,'Incomplete or failed encoder');
-    signal.throwIfAborted();return {frames:next,bytes:total};
+    signal.throwIfAborted();
+    await evaluate(`(()=>{
+     const s=window.__ambientObservedEncoder;
+     if(!s||s.failure||s.next!==${expectedFrames}||s.chunks.length||s.encoder.state!=='configured'
+       ||(s.encoder.encodeQueueSize!==undefined&&s.encoder.encodeQueueSize!==0))throw Error('Incomplete or failed browser encoder');
+     // Inspect and close in one browser task; do not discard a trailing callback
+     // between a separate state read and closure, or flush an unbounded queue.
+     s.encoder.close();delete window.__ambientObservedEncoder;return true;
+    })()`);
+    closed=true;return {frames:next,bytes:total};
    }finally{await close();}
   },
   close,

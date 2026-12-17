@@ -107,8 +107,12 @@ export class PacketDecoder {
 
 const videoFields=['schema','kind','sequence','pts_us','duration_us','keyframe','source_sha256','observation_sha256','payload_sha256'];
 export class VideoAdmission {
- #source;#next=0;#bytes=0;#failed=false;#ended=false;#watermarks=new Map();
- constructor(sourceSha){assert(digest(sourceSha),'Exact renderer/source digest required');this.#source=sourceSha;}
+ #source;#origin;#lastRender;#lastAdmitted;#next=0;#bytes=0;#failed=false;#ended=false;#watermarks=new Map();
+ constructor(sourceSha,originMonoMs){
+  assert(digest(sourceSha),'Exact renderer/source digest required');
+  assert(finite(originMonoMs),'Session monotonic origin required');
+  this.#source=sourceSha;this.#origin=originMonoMs;this.#lastRender=originMonoMs;this.#lastAdmitted=originMonoMs;
+ }
  accept({header:h,payload},observationBytes,nowBounds,{renderStartedMonoMs,admittedMonoMs}){
   assert(!this.#failed&&!this.#ended,'Video already failed or ended');
   try{
@@ -120,11 +124,15 @@ export class VideoAdmission {
   assert(Buffer.isBuffer(payload)&&payload.length>0&&this.#bytes+payload.length<=MAX_ENCODED_BYTES,'Encoded reply overflow');
   assert(digest(h.payload_sha256)&&sha(payload)===h.payload_sha256,'Encoded payload identity mismatch');
   assert(finite(renderStartedMonoMs)&&finite(admittedMonoMs)&&admittedMonoMs>=renderStartedMonoMs&&admittedMonoMs-renderStartedMonoMs<=MAX_LAG_MS,'Late or discontinuous frame');
+  const lag=admittedMonoMs-this.#origin-this.#next*50;
+  assert(renderStartedMonoMs>=this.#lastRender&&admittedMonoMs>=this.#lastAdmitted
+    &&lag>=0&&lag<=MAX_LAG_MS,'Out-of-cadence or backward frame');
   const {snapshot}=freshObservation(observationBytes,nowBounds,h.observation_sha256);
   assert(snapshot.records.every(row=>acceptRoomRecord(this.#watermarks.get(row.channel),row,nowBounds.earliest)),
     'Regressing or conflicting source observation');
   // Commit counters only after every check, including target-side freshness.
   for(const row of snapshot.records)this.#watermarks.set(row.channel,Object.freeze({...row}));
+  this.#lastRender=renderStartedMonoMs;this.#lastAdmitted=admittedMonoMs;
   this.#next++;this.#bytes+=payload.length;
   return {sequence:h.sequence,pts_us:h.pts_us};
   }catch(error){this.#failed=true;throw error;}

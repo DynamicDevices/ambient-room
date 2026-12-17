@@ -2,6 +2,8 @@
 # Assisted-by: Briar. h/t Hans Scharler — https://cheerlights.com/live/
 import importlib.util
 import json
+import array
+import math
 import os
 from fractions import Fraction
 from pathlib import Path
@@ -17,10 +19,11 @@ from unittest.mock import Mock, patch
 
 GUEST=Path(__file__).resolve().parents[1]/'scripts/guest'
 sys.path.insert(0,str(GUEST))
-from browser_room_transport import DeadlineFIFO, read_packet, write_packet, require
+from browser_room_transport import DeadlineFIFO, read_packet, write_packet, require, sha
 spec=importlib.util.spec_from_file_location('browser_peer',GUEST/'browser-room-peer.py')
 peer=importlib.util.module_from_spec(spec);spec.loader.exec_module(peer)
 peer.require=require
+peer.sha=sha
 
 
 class PeerGuards(unittest.TestCase):
@@ -148,6 +151,68 @@ class PeerGuards(unittest.TestCase):
         budget=peer.PeerDeadline(time.time()+2.03)
         time.sleep(.04)
         with self.assertRaises(TimeoutError):budget.remaining()
+
+    def test_direct_expiry_disarms_alarm_before_failure_fsync(self):
+        budget=peer.PeerDeadline(time.time()+60);budget.arm()
+        try:
+            budget.end=time.monotonic()-1
+            with self.assertRaises(TimeoutError):budget.remaining()
+            self.assertEqual(signal.getitimer(signal.ITIMER_REAL),(0.0,0.0))
+            with tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp)/'failure.json';real_fsync=os.fsync
+                def slow_fsync(fd):time.sleep(.12);real_fsync(fd)
+                with patch.object(peer.os,'fsync',side_effect=slow_fsync):
+                    peer.save(path,{'complete':False,'error_class':'TimeoutError'},failure=True)
+                self.assertEqual(json.loads(path.read_text()),{'complete':False,'error_class':'TimeoutError'})
+        finally:budget.close()
+
+
+@unittest.skipUnless(importlib.util.find_spec('av'), 'existing PyAV required; never install for this fixture')
+class PeerMediaFixtures(unittest.TestCase):
+    """Synthetic local regression media, NOT accepted artwork or live proof."""
+    def test_prepare_mux_and_full_decode_preserve_stereo_and_exact_timeline(self):
+        import av
+        # Bound fixture generation/decoding, including on an existing guest.
+        budget=peer.PeerDeadline(time.time()+200,seconds=180);budget.arm()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                stage=Path(tmp);(stage/'results').mkdir()
+                with av.open(str(stage/'accepted.m4a'),'w',format='ipod') as output:
+                    stream=output.add_stream('aac',rate=48000);stream.layout='stereo'
+                    stream.codec_context.thread_count=1
+                    for start in range(0,17*48000,1024):
+                        frame=av.AudioFrame(format='fltp',layout='stereo',samples=1024)
+                        frame.sample_rate=48000;frame.time_base=Fraction(1,48000);frame.pts=start
+                        for channel,frequency in enumerate([220,330]):
+                            values=array.array('f',(.1*math.sin(2*math.pi*frequency*(start+i)/48000) for i in range(1024)))
+                            frame.planes[channel].update(values.tobytes())
+                        for packet in stream.encode(frame):output.mux(packet)
+                    for packet in stream.encode():output.mux(packet)
+                metadata=peer.prepare_audio(stage)
+                self.assertGreaterEqual(metadata['duration_seconds'],16)
+                self.assertEqual(len(metadata['levels']),320)
+                self.assertTrue(all(max(row)>0 for row in metadata['levels']))
+                with av.open(str(stage/'results/actual.h264'),'w',format='h264') as output:
+                    stream=output.add_stream('libx264',rate=20);stream.width=1920;stream.height=1080;stream.pix_fmt='yuv420p'
+                    stream.codec_context.thread_count=1;stream.options={'preset':'ultrafast','tune':'zerolatency'}
+                    for index in range(320):
+                        frame=av.VideoFrame(1920,1080,'yuv420p');frame.pts=index;frame.time_base=Fraction(1,20)
+                        for channel,plane in enumerate(frame.planes):plane.update(bytes([16 if channel==0 else 128])*plane.buffer_size)
+                        for packet in stream.encode(frame):output.mux(packet)
+                    for packet in stream.encode():output.mux(packet)
+                receipt=peer.mux_decode(stage,320)
+                self.assertTrue(receipt['full_decode']);self.assertTrue(receipt['stereo'])
+                self.assertEqual(receipt['decoded_video_frames'],320);self.assertEqual(receipt['video_fps'],20)
+                self.assertEqual(receipt['sample_rate'],48000);self.assertTrue(all(v>0 for v in receipt['channel_rms']))
+                for name in ['preview.mp4','still.png','actual.h264']:
+                    raw=(stage/'results'/name).read_bytes()
+                    self.assertEqual(receipt[name],{'bytes':len(raw),'sha256':sha(raw)})
+                # Correct media without the original measurement must not pass.
+                metadata['levels']=[[0,0] for _ in range(320)]
+                (stage/'results/audio.json').write_text(json.dumps(metadata))
+                with self.assertRaisesRegex(ValueError,'measurement mismatch'):peer.mux_decode(stage,320)
+                self.assertFalse((stage/'results/result.json').exists())
+        finally:budget.close()
 
 
 if __name__=='__main__':unittest.main()

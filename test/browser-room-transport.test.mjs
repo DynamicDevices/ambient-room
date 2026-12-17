@@ -16,7 +16,7 @@ test('target rejects older and conflicting observations, retaining colour waterm
  const current=Buffer.from(JSON.stringify(newer));
  const absent=Buffer.from(JSON.stringify({...newer,records:newer.records.filter(r=>r.channel!=='cheerlights.color')}));
  for(const variant of ['older','conflict','colour-after-absence']){
-  const receiver=new VideoAdmission(source);
+  const receiver=new VideoAdmission(source,0);
   const admit=(raw,i)=>receiver.accept({header:{...header(i),observation_sha256:sha(raw)},payload},raw,now,{renderStartedMonoMs:i*50,admittedMonoMs:i*50+1});
   admit(current,0);admit(current,1); // Equal, identical observations remain idempotent.
   let bad=bytes,index=2;
@@ -34,14 +34,28 @@ test('target rejects older and conflicting observations, retaining colour waterm
 });
 
 test('JavaScript admission enforces the same finite 320 frames as Python',()=>{
- const receiver=new VideoAdmission(source);
- for(let i=0;i<320;i++)receiver.accept({header:header(i),payload},bytes,now,{renderStartedMonoMs:0,admittedMonoMs:1});
+ const receiver=new VideoAdmission(source,0);
+ for(let i=0;i<320;i++)receiver.accept({header:header(i),payload},bytes,now,{renderStartedMonoMs:i*50,admittedMonoMs:i*50+1});
  assert.deepEqual(receiver.finish(320),{frames:320,bytes:320*payload.length});
- const excess=new VideoAdmission(source);
- for(let i=0;i<320;i++)excess.accept({header:header(i),payload},bytes,now,{renderStartedMonoMs:0,admittedMonoMs:1});
- assert.throws(()=>excess.accept({header:header(320),payload},bytes,now,{renderStartedMonoMs:0,admittedMonoMs:1}),/excessive/);
+ const excess=new VideoAdmission(source,0);
+ for(let i=0;i<320;i++)excess.accept({header:header(i),payload},bytes,now,{renderStartedMonoMs:i*50,admittedMonoMs:i*50+1});
+ assert.throws(()=>excess.accept({header:header(320),payload},bytes,now,{renderStartedMonoMs:16000,admittedMonoMs:16001}),/excessive/);
  assert.throws(()=>excess.finish(321));
- assert.throws(()=>new VideoAdmission(source).finish(321));
+ assert.throws(()=>new VideoAdmission(source,0).finish(321));
+});
+
+test('session origin and global cadence reject fast, late and backward streams',()=>{
+ assert.throws(()=>new VideoAdmission(source),/origin/);
+ for(const [first,second] of [
+  [{renderStartedMonoMs:0,admittedMonoMs:1},{renderStartedMonoMs:0,admittedMonoMs:1}],
+  [{renderStartedMonoMs:0,admittedMonoMs:1},{renderStartedMonoMs:2050,admittedMonoMs:2051}],
+  [{renderStartedMonoMs:100,admittedMonoMs:101},{renderStartedMonoMs:99,admittedMonoMs:151}],
+  [{renderStartedMonoMs:100,admittedMonoMs:150},{renderStartedMonoMs:101,admittedMonoMs:149}],
+ ]){
+  const gate=new VideoAdmission(source,0);gate.accept({header:header(),payload},bytes,now,first);
+  assert.throws(()=>gate.accept({header:header(1),payload},bytes,now,second),/cadence|backward/);
+  assert.throws(()=>gate.finish(1),/failed/);
+ }
 });
 
 test('clock interval retains asymmetric round-trip uncertainty',()=>{
@@ -88,9 +102,9 @@ test('only absent decorative colour is optional; original bytes and all supplied
   assert.throws(()=>freshObservation(Buffer.from(JSON.stringify(bad)),now));
  }
  assert.throws(()=>freshObservation(Buffer.from(JSON.stringify({...original,records:[...original.records,original.records.at(-1)]})),now));
- const admission=new VideoAdmission(source),meta={...header(),observation_sha256:sha(partial)};
+ const admission=new VideoAdmission(source,0),meta={...header(),observation_sha256:sha(partial)};
  assert.deepEqual(admission.accept({header:meta,payload},partial,now,{renderStartedMonoMs:0,admittedMonoMs:1}),{sequence:0,pts_us:0});
- assert.throws(()=>new VideoAdmission(source).accept({header:header(),payload},partial,now,{renderStartedMonoMs:0,admittedMonoMs:1}),/identity/);
+ assert.throws(()=>new VideoAdmission(source,0).accept({header:header(),payload},partial,now,{renderStartedMonoMs:0,admittedMonoMs:1}),/identity/);
 });
 
 test('real Python target agrees on full, colour-omitted and wrong-channel snapshots',()=>{
@@ -112,19 +126,19 @@ test('framing fails closed on oversize, invalid UTF8/JSON, arrays and queue over
 });
 
 test('video admits exact source, sequential PTS and fresh bound observation only',()=>{
- const admission=new VideoAdmission(source),timing={renderStartedMonoMs:1,admittedMonoMs:2001};
+ const admission=new VideoAdmission(source,1),timing={renderStartedMonoMs:1,admittedMonoMs:2001};
  assert.deepEqual(admission.accept({header:header(),payload},bytes,now,timing),{sequence:0,pts_us:0});
- admission.accept({header:header(1),payload},bytes,now,timing);assert.deepEqual(admission.finish(2),{frames:2,bytes:10});
+ admission.accept({header:header(1),payload},bytes,now,{renderStartedMonoMs:51,admittedMonoMs:2051});assert.deepEqual(admission.finish(2),{frames:2,bytes:10});
  assert.throws(()=>admission.accept({header:header(2),payload},bytes,now,timing),/ended/);
- assert.throws(()=>new VideoAdmission(source).finish(3),/Incomplete/);
- const broken=new VideoAdmission(source);assert.throws(()=>broken.accept({header:header(1),payload},bytes,now,timing),/reordered/);
+ assert.throws(()=>new VideoAdmission(source,0).finish(3),/Incomplete/);
+ const broken=new VideoAdmission(source,0);assert.throws(()=>broken.accept({header:header(1),payload},bytes,now,timing),/reordered/);
  assert.throws(()=>broken.accept({header:header(),payload},bytes,now,timing),/failed/);
  assert.throws(()=>broken.finish(1),/failed/);
 });
 
 test('wrong source, corrupted chunks, lag, stale and post-render expiry deny admission',()=>{
  const timing={renderStartedMonoMs:0,admittedMonoMs:10};
- const reject=(change={},data=payload,clock=now,t=timing)=>assert.throws(()=>new VideoAdmission(source).accept({header:{...header(),...change},payload:data},bytes,clock,t));
+ const reject=(change={},data=payload,clock=now,t=timing)=>assert.throws(()=>new VideoAdmission(source,0).accept({header:{...header(),...change},payload:data},bytes,clock,t));
  reject({source_sha256:'b'.repeat(64)});reject({observation_sha256:'c'.repeat(64)});reject({pts_us:1});reject({duration_us:1});reject({keyframe:false});reject({extra:true});
  reject({},Buffer.from([1]));reject({},payload,now,{renderStartedMonoMs:0,admittedMonoMs:2001});
  reject({},payload,{earliest:at+90001,latest:at+90001});reject({},payload,now,{renderStartedMonoMs:10,admittedMonoMs:0});

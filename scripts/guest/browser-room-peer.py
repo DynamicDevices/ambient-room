@@ -58,6 +58,7 @@ class PeerDeadline:
     def remaining(self):
         left=min(self.end-time.monotonic(),self.expiry-time.time()-2)
         if left<=0:
+            if self.handler is not None:signal.setitimer(signal.ITIMER_REAL,0)
             raise TimeoutError('diagnostic or signed grant deadline reached')
         return left
 
@@ -355,6 +356,9 @@ def run(stage):
                 while True:
                     header,payload=read_packet(incoming)
                     require(time.time()+2<expiry,'grant expired')
+                    # The signed diagnostic keeps this conservative cumulative
+                    # 1ms refusal, even for normal slew. Re-anchoring/allowing
+                    # drift would change clock admission and needs exact approval.
                     require(abs((time.time()-anchor_wall)-(time.monotonic()-anchor_mono))<=.001,'guest clock discontinuity')
                     kind=header.get('kind')
                     if kind=='clock':
@@ -399,6 +403,8 @@ def run(stage):
             complete_result(output,stage/'results/result.json',result)
         return 0
     except Exception as error:
+        # Failure persistence must not race the repeating workload alarm.
+        if deadline is not None:deadline.close()
         result['complete']=False
         result['error_class']=type(error).__name__
         import traceback
