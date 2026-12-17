@@ -30,11 +30,6 @@ let html=(await readFile(join(root,'public/room3d.html'),'utf8'))
   .replace('href="/">← 2D stream',digitaltwins?'href="/">← Digital Sandbox':'href="/explore/">Room preview')
   .replace('Third-party notices</a>','Third-party notices</a> · <a href="/source.tar.gz">Source (GPLv3+)</a>');
 if(digitaltwins)html=html
-  .replace(/<meta name="ambient-live" content="[^"]*">/,'<meta name="ambient-live" content="demo">')
-  .replace(/LIVE OBSERVATION · READ ONLY|TALL LAMP LIVE · OTHER CONTROLS SIMULATED/g,'DEMO HOUSEHOLD STATE · NOT LIVE HOME DATA')
-  .replace('PRIVATE PREVIEW · NO HOME CONTROL','PUBLIC ROOM · DEMO HOUSEHOLD STATE')
-  .replace(/Read-only room observations\. Missing sources remain unknown\.|The tall lamp follows Home Assistant\. Everything else is a local preview\./g,'Demo household state. These controls do not observe or control the physical home.')
-  .replace(/Reported room state is observed read-only\. Modes follow manual HA helpers\. Nothing in your home is controlled\.|The tall lamp’s reported state is observed read-only\. Nothing in your home is controlled\./g,'Demo household state only. The real household feed remains protected.')
   .replace('</footer>','<div data-briar-room-session><a class="briar-account" href="/auth/login?returnTo=%2Frooms%2Falex%2F">Sign in</a></div></footer>');
 await writeFile(join(assets,'room3d.html'),html,{mode:0o600});
 const musicModules=['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js',
@@ -70,7 +65,7 @@ await copyFile(join(assets,'THIRD_PARTY_NOTICES.txt'),join(source,'THIRD_PARTY_N
 const deploymentHelp=digitaltwins
   ? 'Digital twins Auth0 candidate. See docs/DIGITALTWINS-MIGRATION.md. Required settings: AUTH0_DOMAIN=briar.uk.auth0.com, AUTH0_CLIENT_ID, DIGITALTWINS_ACCESS (JSON object or string), DIGITALTWINS_LIFETIME=ongoing (no cutoff) or DIGITALTWINS_STOP_AT (approved future UTC timestamp). Inject AUTH0_CLIENT_SECRET, AUTH0_SESSION_SECRET (64 lowercase hex characters) BRIAR_LOGOUT_SECRET (64 lowercase hex characters) and LAMP_PUBLISH_KEY separately as Worker secrets. Callback: https://sandbox.briar.codes/auth/callback. Logout return: https://briar.codes/?signedout=1. Private settings are not included.'
   : 'Cloudflare deployment requires private ACCESS_ISSUER, ACCESS_AUD and ACCESS_EMAILS settings; none are included.';
-await writeFile(join(source,'BUILD.txt'),'Ambient Room private preview. Assisted-by: Briar.\nGPL-3.0-or-later; h/t Hans Scharler — https://cheerlights.com/live/\nRun npm ci, then npm run build to rebuild the browser bundle.\n'+deploymentHelp+'\n',{mode:0o600});
+await writeFile(join(source,'BUILD.txt'),'Ambient Room build. Assisted-by: Briar.\nGPL-3.0-or-later; h/t Hans Scharler — https://cheerlights.com/live/\nRun npm ci, then npm run build to rebuild the browser bundle.\n'+deploymentHelp+'\n',{mode:0o600});
 execFileSync('tar',['-czf',join(assets,'source.tar.gz'),'-C',source,'.'],{timeout:10000});
 const config={name:'ambient-room-preview',account_id:'51e90cf10e3adee37feb278efd429c74',main:join(root,'cloudflare/worker.mjs'),
   compatibility_date:'2026-12-09',compatibility_flags:['nodejs_compat'],workers_dev:false,preview_urls:false,

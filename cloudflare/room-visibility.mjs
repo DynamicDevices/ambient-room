@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Assisted-by: Briar. Explicit room visibility; unknown resources fail closed.
 export const ROOM_VISIBILITY = Object.freeze({
   'ambient-room': 'public',
@@ -5,7 +6,7 @@ export const ROOM_VISIBILITY = Object.freeze({
   'alsnewroom': 'public',
 });
 export function roomVisibility(resource, visibility = ROOM_VISIBILITY) {
-  if (!Object.hasOwn(ROOM_VISIBILITY, resource) || !Object.hasOwn(visibility, resource)) return null;
+  if (visibility === null || typeof visibility !== 'object' || !Object.hasOwn(ROOM_VISIBILITY, resource) || !Object.hasOwn(visibility, resource)) return null;
   const value = visibility[resource];
   return value === 'public' || value === 'private' ? value : null;
 }

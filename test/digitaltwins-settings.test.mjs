@@ -6,12 +6,14 @@ import {tmpdir} from 'node:os';
 import {join,dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {digitaltwinsSettings} from '../scripts/digitaltwins-settings.mjs';
+import {makeHandler} from '../cloudflare/digitaltwins-worker.mjs';
+import {ROOM_VISIBILITY} from '../cloudflare/room-visibility.mjs';
 
 const settings = {AUTH0_DOMAIN:'briar.uk.auth0.com',AUTH0_CLIENT_ID:'synthetic-client-0001',
   DIGITALTWINS_ACCESS:{'ambient-room':{visibility:'private',subjects:[],emails:Array.from({length:7},(_,i)=>'viewer'+i+'@example.invalid')}},
   DIGITALTWINS_STOP_AT:new Date(Date.now()+3600000).toISOString()};
 
-test('generated public room has demo state and an optional account slot outside the notices paragraph',async()=>{
+test('generated room preserves private state and runtime applies public demo state with valid account slot',async()=>{
  const root=fileURLToPath(new URL('../',import.meta.url));
  const temporary=await mkdtemp(join(tmpdir(),'briar-footer-test-'));let stage;
  try{
@@ -25,9 +27,23 @@ test('generated public room has demo state and an optional account slot outside 
   assert.match(footer,/<\/p><div data-briar-room-session>/);
   assert.match(footer,/>Sign in<\/a>/);
   assert.doesNotMatch(footer,/>Signed in|>Sign out/);
-  assert.match(html,/<meta name="ambient-live" content="demo">/);
-  assert.match(html,/DEMO HOUSEHOLD STATE · NOT LIVE HOME DATA/);
-  assert.doesNotMatch(html,/LIVE OBSERVATION · READ ONLY|PRIVATE PREVIEW/);
+  assert.match(html,/<meta name="ambient-live" content="room">/);
+  assert.match(html,/PRIVATE PREVIEW · NO HOME CONTROL/);
+  const env={...settings,ASSETS:{fetch:async()=>new Response(html,{headers:{'Content-Type':'text/html'}})}};
+  const request=new Request('https://sandbox.briar.codes/rooms/alex/');
+  const publicResponse=await makeHandler({authenticate:async()=>({})})(request,env);
+  assert.equal(publicResponse.status,200);
+  const publicHTML=await publicResponse.text();
+  assert.match(publicHTML,/<meta name="ambient-live" content="demo">/);
+  assert.match(publicHTML,/DEMO HOUSEHOLD STATE · NOT LIVE HOME DATA/);
+  assert.doesNotMatch(publicHTML,/LIVE OBSERVATION · READ ONLY|PRIVATE PREVIEW/);
+  const privateResponse=await makeHandler({visibility:{...ROOM_VISIBILITY,'ambient-room':'private'},authenticate:async()=>({user:{sub:'synthetic',email:'viewer0@example.invalid',email_verified:true},expiresAt:Date.now()+60_000,policy:settings.DIGITALTWINS_ACCESS})})(request,env);
+  assert.equal(privateResponse.status,200);
+  const privateHTML=await privateResponse.text();
+  assert.match(privateHTML,/<meta name="ambient-live" content="room">/);
+  assert.match(privateHTML,/PRIVATE PREVIEW · NO HOME CONTROL/);
+  assert.match(privateHTML,/LIVE OBSERVATION · READ ONLY/);
+  assert.doesNotMatch(privateHTML,/PUBLIC ROOM|DEMO HOUSEHOLD STATE/);
   assert.doesNotMatch(footer,/<p>[^]*?<form[^]*?<\/p>/);
   assert.match(footer,/Hans Scharler/);assert.match(footer,/Source \(GPLv3\+\)/);
   const manifest=JSON.parse(await readFile(output.manifest,'utf8'));

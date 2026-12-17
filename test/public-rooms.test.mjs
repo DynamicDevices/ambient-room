@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Assisted-by: Briar. Synthetic identities only; no provider/network or live data.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +9,7 @@ import {ROOM_VISIBILITY,roomVisibility} from '../cloudflare/room-visibility.mjs'
 import {PUBLIC_WATCH_SCRIPT,PUBLIC_WATCH_HASH} from '../cloudflare/site-session-ui.mjs';
 const origin='https://sandbox.briar.codes';
 const now=Date.now();
-const room='<html><head><meta name="ambient-live" content="room"></head><body><header>Room</header><canvas></canvas><footer><div data-briar-room-session>old</div></footer></body></html>';
+const room='<html><head><meta name="ambient-live" content="room"></head><body><header>Room</header><canvas></canvas><footer>PRIVATE PREVIEW · NO HOME CONTROL · LIVE OBSERVATION · READ ONLY · Read-only room observations. Missing sources remain unknown. · Reported room state is observed read-only. Modes follow manual HA helpers. Nothing in your home is controlled.<div data-briar-room-session>old</div></footer></body></html>';
 const assets=[];
 const env={DIGITALTWINS_LIFETIME:'ongoing',ASSETS:{fetch:async r=>{
   assets.push(r);
@@ -19,6 +20,7 @@ test('all current rooms are explicitly public; unknown or malformed visibility f
   assert.deepEqual(Object.values(ROOM_VISIBILITY),['public','public','public']);
   for(const name of ['unknown','constructor','__proto__'])assert.equal(roomVisibility(name),null);
   assert.equal(roomVisibility('ambient-room',{}),null);
+  for(const visibility of [null,false,1,'public'])assert.equal(roomVisibility('ambient-room',visibility),null);
   assert.equal(roomVisibility('ambient-room',{'ambient-room':'registered'}),null);
 });
 test('anonymous room entry and exact rendering assets work without any authentication',async()=>{
@@ -38,6 +40,8 @@ test('public room uses labelled demo state and no private watcher; optional cont
     const response=await handler(new Request(origin+'/rooms/alex/',{headers:{Cookie:'__Host-dt_session=synthetic'}}),env);
     assert.equal(response.status,200);const html=await response.text();
     assert.match(html,/ambient-live" content="demo/);assert.match(html,/Demo household state, not live home data/);
+    assert.match(html,/PUBLIC ROOM · DEMO HOUSEHOLD STATE/);
+    assert.doesNotMatch(html,/PRIVATE PREVIEW|LIVE OBSERVATION|Reported room state is observed/);
     assert.doesNotMatch(html,/ambient-live" content="room|location.replace\('\/\?signedout=1'\)/);
     assert.equal(html.includes('>Sign out</button>'),signedIn);
     assert.equal(html.includes('>Sign in</a>'),!signedIn);
@@ -46,6 +50,19 @@ test('public room uses labelled demo state and no private watcher; optional cont
   }
   const handler=makeHandler({now:()=>now,authenticate:async()=>{throw Error('Expired session');}});
   assert.equal((await handler(new Request(origin+'/rooms/alex/',{headers:{Cookie:'__Host-dt_session=invalid'}}),env)).status,200);
+});
+test('private visibility preserves live metadata and private wording; builder leaves the decision to runtime',async()=>{
+  const authenticate=async()=>({user:{sub:'synthetic',email:'viewer@example.invalid',email_verified:true},expiresAt:now+60_000,policy:{'ambient-room':{visibility:'private',subjects:[],emails:['viewer@example.invalid']}}});
+  const handler=makeHandler({now:()=>now,authenticate,visibility:{...ROOM_VISIBILITY,'ambient-room':'private'}});
+  const response=await handler(new Request(origin+'/rooms/alex/'),env);
+  assert.equal(response.status,200);const body=await response.text();
+  assert.match(body,/ambient-live" content="room/);
+  assert.match(body,/PRIVATE PREVIEW · NO HOME CONTROL/);
+  assert.match(body,/LIVE OBSERVATION · READ ONLY/);
+  assert.doesNotMatch(body,/PUBLIC ROOM|DEMO HOUSEHOLD STATE|content="demo"/);
+  const builder=await readFile(new URL('../scripts/build-cloudflare-preview.mjs',import.meta.url),'utf8');
+  assert.doesNotMatch(builder,/content="demo"|PUBLIC ROOM · DEMO HOUSEHOLD STATE/);
+  assert.match(builder,/Ambient Room build\./);
 });
 test('both real household feed endpoints retain verified invitation checks independently of public visibility',async()=>{
   for(const auth of [{policy:{}},{user:{sub:'synthetic',email_verified:false},policy:{}},{user:{sub:'synthetic',email_verified:true},policy:{}}]){

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Assisted-by: Briar. Account controls for public rooms; never grant private access.
 import {publicWatchHTML, publicWatchCSP} from './site-session-ui.mjs';
 export async function publicRoomHTML(html, request, env, authenticate, csp) {

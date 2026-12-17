@@ -58,6 +58,11 @@ export function makeHandler({authenticate=makeAuth(),now=Date.now,feed,visibilit
       if(isPublic){
         // Never start household sockets in a public scene, even for an invited user.
         html=html.replace(/<meta\s+name="ambient-live"\s+content="[^"]*"\s*\/?\s*>/g,'<meta name="ambient-live" content="demo">');
+        html=html
+          .replace(/LIVE OBSERVATION · READ ONLY|TALL LAMP LIVE · OTHER CONTROLS SIMULATED/g,'DEMO HOUSEHOLD STATE · NOT LIVE HOME DATA')
+          .replace('PRIVATE PREVIEW · NO HOME CONTROL','PUBLIC ROOM · DEMO HOUSEHOLD STATE')
+          .replace(/Read-only room observations\. Missing sources remain unknown\.|The tall lamp follows Home Assistant\. Everything else is a local preview\./g,'Demo household state. These controls do not observe or control the physical home.')
+          .replace(/Reported room state is observed read-only\. Modes follow manual HA helpers\. Nothing in your home is controlled\.|The tall lamp’s reported state is observed read-only\. Nothing in your home is controlled\./g,'Demo household state only. The real household feed remains protected.');
         html=html.replace('</header>','<p role="status">Public room · Demo household state, not live home data.</p></header>');
         const decorated=await publicRoomHTML(html,request,env,authenticate,headers.get('Content-Security-Policy'));
         html=decorated.html;headers.set('Content-Security-Policy',decorated.csp);
