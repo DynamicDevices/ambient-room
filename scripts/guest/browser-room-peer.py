@@ -83,6 +83,46 @@ class PeerDeadline:
             self.handler=None
 
 
+def close_observer(observer, deadline):
+    # Capture before close: a client may clear its thread reference on exit.
+    thread=getattr(observer.client,'_thread',None)
+    deadline.remaining()
+    observer.close()
+    if thread is not None:
+        require(thread is not threading.current_thread(),'observer cannot join its own thread')
+        thread.join(timeout=deadline.remaining())
+        require(not thread.is_alive(),'original observer thread did not stop')
+
+
+class AudioCoverage:
+    """Decoded AAC coverage, independent of sound energy/peak buckets."""
+    def __init__(self):
+        self.rate=None;self.end=None;self.samples=0;self.start=None
+
+    def admit(self, frame):
+        rate=frame.sample_rate
+        require(type(rate) is int and rate>0,'positive decoded audio sample rate required')
+        require(self.rate is None or rate==self.rate,'decoded audio sample rate changed')
+        require(type(frame.samples) is int and frame.samples>0,'positive decoded audio samples required')
+        require(type(frame.pts) is int and frame.time_base is not None and frame.time_base>0,
+                'decoded audio timestamp required')
+        when=frame.pts*frame.time_base
+        # One AAC-LC frame (1024 samples) permits boundary priming/padding;
+        # internal frames must remain contiguous to within one sample tick.
+        if self.end is None:
+            require(0<=when<=Fraction(1024,rate),'decoded audio start outside AAC boundary tolerance')
+            self.start=when
+        else:
+            require(abs(when-self.end)<=Fraction(1,rate),'decoded audio gap or overlapping timestamp')
+        self.rate=rate;self.end=when+Fraction(frame.samples,rate);self.samples+=frame.samples
+
+    def finish(self, seconds):
+        require(self.rate is not None,'decoded audio coverage missing')
+        tolerance=Fraction(1024,self.rate)
+        require(self.end>=seconds-tolerance and Fraction(self.samples,self.rate)>=seconds-tolerance,
+                'decoded audio coverage incomplete')
+
+
 class ReconnectProof:
     """Connection generations are captured under the observer condition lock."""
     def __init__(self):
@@ -282,10 +322,11 @@ def mux_decode(stage, frames):
         first=first.reformat(format='rgb24');first.pts=0;first.time_base=Fraction(1,1)
         for packet in png.encode(first):image.mux(packet)
         for packet in png.encode():image.mux(packet)
-    count=0;samples=0;peaks=[0.,0.];energy=[0.,0.];sample_rate=None
+    count=0;samples=0;peaks=[0.,0.];energy=[0.,0.];sample_rate=None;coverage=AudioCoverage()
     with av.open(str(target)) as media:
         audio=media.streams.audio[0];audio.codec_context.thread_count=1
         for frame in media.decode(audio):
+            coverage.admit(frame)
             require(frame.layout.name=='stereo' and frame.format.name=='fltp','decoded stereo float audio required')
             require(sys.byteorder=='little','existing target byte order changed')
             sample_rate=frame.sample_rate
@@ -295,10 +336,13 @@ def mux_decode(stage, frames):
                 peaks[channel]=max(peaks[channel],max(abs(v) for v in values))
                 energy[channel]+=sum(v*v for v in values)
             count+=1;samples+=frame.samples
+    coverage.finish(Fraction(frames,20))
     require(count>0 and all(value>0 for value in energy),'both audio channels must contain actual sound')
     require(measured_levels(target)==json.loads((stage/'results/audio.json').read_bytes())['levels'],'decoded soundtrack/player measurement mismatch')
     result.update(full_decode=True,decoded_video_frames=frames,width=1920,height=1080,video_fps=20,
                   decoded_audio_frames=count,decoded_audio_samples=samples,sample_rate=sample_rate,
+                  decoded_audio_start_seconds=float(coverage.start),decoded_audio_end_seconds=float(coverage.end),
+                  decoded_audio_boundary_tolerance_samples=1024,
                   stereo=True,channel_peak=peaks,channel_rms=[(v/samples)**.5 for v in energy],
                   accepted_audio_sha256=sha((stage/'accepted.m4a').read_bytes()),audio_packet_copy=True)
     for name in ['preview.mp4','still.png','actual.h264']:
@@ -416,8 +460,7 @@ def run(stage):
                         require(not payload and receiver is not None,'complete finite finish required')
                         result.update(receiver.finish(320));break
                     else:raise ValueError('unsupported paired command')
-            observer.close();thread=getattr(observer.client,'_thread',None)
-            require(thread is None or not thread.is_alive(),'original observer thread did not stop')
+            close_observer(observer,deadline)
             result['network_thread_stopped']=True;observer=None
             result['video_resources_after']=resource_usage(group)
             save(stage/'results/frames.json',rows);result['max_target_lag_ms']=max(row['lag_ms'] for row in rows)

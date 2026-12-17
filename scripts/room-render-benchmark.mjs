@@ -5,6 +5,12 @@ import {originalRoomFixture} from './room-export-fixtures.mjs';
 import {LIVE_ROOM_CHANNELS,roomSnapshot} from '../public/room-contract.js';
 
 const marker='window.__ambientRoomCapture=Object.freeze({';
+export function validateDrawCounters(frame){
+  for(const name of ['calls','triangles','points']){
+    assert.ok(Number.isFinite(frame[name])&&frame[name]>=0,`Complete nonnegative draw counter required: ${name}`);
+  }
+}
+
 export function withRenderBenchmark(source,faceSize=1024){
   assert.equal(typeof source,'string');assert.equal(source.split(marker).length,2,'Exact offline capture hook required');
   assert.ok([512,1024].includes(faceSize),'Explicit512/1024 sampling comparison only');

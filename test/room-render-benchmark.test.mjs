@@ -4,7 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
-import {withRenderBenchmark,benchmarkValues} from '../scripts/room-render-benchmark.mjs';
+import {withRenderBenchmark,benchmarkValues,validateDrawCounters} from '../scripts/room-render-benchmark.mjs';
+test('all draw counters must be finite nonnegative numbers',()=>{
+  validateDrawCounters({calls:0,triangles:8,points:9});
+  for(const name of ['calls','triangles','points'])for(const value of [undefined,null,'1',NaN,Infinity,-Infinity,-1]){
+    assert.throws(()=>validateDrawCounters({calls:1,triangles:2,points:3,[name]:value}),new RegExp(name));
+  }
+});
 test('timing instrumentation is reversible and refuses unknown/duplicate hooks',async()=>{
   const source=await readFile(new URL('../public/room3d.js',import.meta.url),'utf8');
   assert.equal(withRenderBenchmark(source),source);

@@ -30,6 +30,47 @@ peer.sha=sha
 
 
 class PeerGuards(unittest.TestCase):
+    def test_observer_shutdown_joins_captured_real_thread_with_remaining_deadline(self):
+        stop=threading.Event()
+        thread=threading.Thread(target=lambda:(stop.wait(),time.sleep(.02)))
+        client=SimpleNamespace(_thread=thread)
+        def close():
+            client._thread=None;stop.set()
+        thread.start()
+        try:
+            peer.close_observer(SimpleNamespace(client=client,close=close),peer.PeerDeadline(time.time()+60,seconds=1))
+            self.assertFalse(thread.is_alive())
+        finally:stop.set();thread.join(timeout=1)
+
+    def test_observer_shutdown_refuses_stuck_real_thread(self):
+        stop=threading.Event();thread=threading.Thread(target=stop.wait);thread.start()
+        observer=SimpleNamespace(client=SimpleNamespace(_thread=thread),close=lambda:None)
+        try:
+            with self.assertRaisesRegex(ValueError,'thread did not stop'):
+                peer.close_observer(observer,peer.PeerDeadline(time.time()+60,seconds=.03))
+            self.assertTrue(thread.is_alive())
+        finally:stop.set();thread.join(timeout=1)
+
+    def test_decoded_audio_coverage_rejects_silent_truncated_tail_and_bad_timestamps(self):
+        def frame(pts,samples=1024,rate=48000,base=Fraction(1,48000)):
+            return SimpleNamespace(pts=pts,samples=samples,sample_rate=rate,time_base=base)
+        coverage=peer.AudioCoverage()
+        for pts in range(0,16*48000,1024):coverage.admit(frame(pts))
+        coverage.finish(Fraction(16))
+        # Energy and peak buckets can look identical when the omitted tail is
+        # silent; coverage must independently reject its missing samples.
+        short=peer.AudioCoverage()
+        for pts in range(0,15*48000,1024):short.admit(frame(pts))
+        with self.assertRaisesRegex(ValueError,'coverage incomplete'):short.finish(Fraction(16))
+        primed=peer.AudioCoverage()
+        for pts in range(1024,16*48000,1024):primed.admit(frame(pts))
+        primed.finish(Fraction(16))
+        for bad in [frame(None),frame(-1),frame(2048),frame(0,rate=0),frame(0,rate=True),frame(0,samples=0),frame(0,base=None)]:
+            with self.assertRaises(ValueError):peer.AudioCoverage().admit(bad)
+        for bad in [frame(0),frame(2048),frame(1024,rate=44100)]:
+            coverage=peer.AudioCoverage();coverage.admit(frame(0))
+            with self.assertRaises(ValueError):coverage.admit(bad)
+
     def test_frozen_loader_success_restores_test_module_bindings(self):
         names=['lamp_state','room_state','lamp_mqtt','room_mqtt','browser_room_transport']
         with tempfile.TemporaryDirectory() as tmp:
