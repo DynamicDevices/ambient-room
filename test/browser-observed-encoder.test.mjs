@@ -9,8 +9,9 @@ import {withOfflineRoomCapture} from '../scripts/offline-room-capture.mjs';
 import {playerSnapshot} from '../public/room-player-display.js';
 const source='a'.repeat(64);
 function fixture(){const at=Date.now()-100;return Buffer.from(JSON.stringify({schema:1,records:Object.keys(LIVE_ROOM_CHANNELS).map(channel=>({schema:1,channel,value:'unknown',source:roomSource(channel),observed_at:new Date(at).toISOString(),expires_at:at+90000}))}));}
-function mock({draw=()=>{},afterOutput=()=>{},supports=true,normalise=config=>config,outputDelay=0,outputError=false,dropOutput=false,fastTimeout=false}={}){
- let closed=0,framesClosed=0,flushes=0,instance;
+function mock({draw=()=>{},afterOutput=()=>{},supports=true,normalise=config=>config,outputDelay=0,outputError=false,dropOutput=false,fastTimeout=false,initiallyLost=false}={}){
+ let closed=0,framesClosed=0,flushes=0,instance,lost=initiallyLost;const listeners=new Map();
+ const canvas={getContext:()=>({isContextLost:()=>lost}),addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:(name,fn)=>{if(listeners.get(name)===fn)listeners.delete(name);}};
  class Encoder {
   static async isConfigSupported(config){return {supported:supports,config:normalise(config)};}
   constructor(options){this.options=options;this.state='unconfigured';this.encodeQueueSize=0;instance=this;}
@@ -21,14 +22,43 @@ function mock({draw=()=>{},afterOutput=()=>{},supports=true,normalise=config=>co
  }
  class Frame {constructor(_,options){Object.assign(this,options);}close(){framesClosed++;}}
  const timer=(fn,ms)=>setTimeout(fn,fastTimeout&&ms===2000?5:ms);
- const context=vm.createContext({window:{},VideoEncoder:Encoder,VideoFrame:Frame,Uint8Array,Error,performance,setTimeout:timer,clearTimeout,document:{querySelector:()=>({})},__ambientRoomCapture:{benchmarkFrame:draw},btoa:s=>Buffer.from(s,'binary').toString('base64')});
+ const context=vm.createContext({window:{},VideoEncoder:Encoder,VideoFrame:Frame,Uint8Array,Error,performance,setTimeout:timer,clearTimeout,document:{querySelector:()=>canvas},__ambientRoomCapture:{benchmarkFrame:(...args)=>draw(...args)??{calls:1,triangles:1,points:0,gpu_completion_barrier:true}},btoa:s=>Buffer.from(s,'binary').toString('base64')});
  return {evaluate:async expression=>JSON.parse(JSON.stringify(await vm.runInContext(expression,context))),counts:()=>({closed,framesClosed}),flushes:()=>flushes,
   lateError:()=>instance.options.error(Error('late native failure')),
   trailingChunk:()=>instance.options.output({byteLength:1,timestamp:50000,type:'delta',copyTo:out=>out.fill(1)}),
   pendingQueue:()=>{instance.encodeQueueSize=1;},
+  loseContext:(event=true)=>{lost=true;if(event)listeners.get('webglcontextlost')?.();},
+  listeners:()=>listeners.size,
   loseEncoder:()=>{instance.state='unconfigured';}};
 }
 const clockNow=()=>({earliest:Date.now()-1,latest:Date.now()+1});
+
+test('lost contexts and missing/zero/fractional draws cannot be encoded',async()=>{
+ await assert.rejects(observedEncoder({...mock({initiallyLost:true}),sceneSha256:source,clockNow,signal:AbortSignal.timeout(2000)}),/Live room WebGL/);
+ for(const drawn of [{calls:0},{triangles:0},{calls:.5},{triangles:.5},{gpu_completion_barrier:false}]){
+  const browser=mock({draw:()=>({calls:1,triangles:1,points:0,gpu_completion_barrier:true,...drawn})});
+  const encoder=await observedEncoder({...browser,sceneSha256:source,clockNow,signal:AbortSignal.timeout(2000)});
+  await assert.rejects(encoder.frame(fixture()),/integer|GPU measurement/);
+  assert.equal(browser.counts().framesClosed,0);assert.equal(browser.counts().closed,1);assert.equal(browser.listeners(),0);
+ }
+ for(const event of [true,false]){
+  let browser;browser=mock({draw:()=>{browser.loseContext(event);}});
+  const encoder=await observedEncoder({...browser,sceneSha256:source,clockNow,signal:AbortSignal.timeout(2000)});
+  await assert.rejects(encoder.frame(fixture()),/context lost/);assert.equal(browser.counts().framesClosed,0);assert.equal(browser.listeners(),0);
+  let after;after=mock({afterOutput:()=>after.loseContext(event)});
+  const pending=await observedEncoder({...after,sceneSha256:source,clockNow,signal:AbortSignal.timeout(2000)});
+  await assert.rejects(pending.frame(fixture()),/context lost/);assert.equal(after.listeners(),0);
+ }
+ const browser=mock(),encoder=await observedEncoder({...browser,sceneSha256:source,clockNow,signal:AbortSignal.timeout(2000)});
+ await encoder.frame(fixture());browser.loseContext();await assert.rejects(encoder.finish(1),/context lost/);assert.equal(browser.listeners(),0);
+});
+
+test('one clock proof per input validation is shared by every row',async()=>{
+ let calls=0;const browser=mock(),encoder=await observedEncoder({...browser,sceneSha256:source,clockNow:()=>{calls++;return clockNow();},signal:AbortSignal.timeout(2000)});
+ const bytes=fixture();await encoder.frames([bytes,bytes,bytes,bytes]);
+ // Each input is checked at staging, before drawing, and after encoding.
+ assert.equal(calls,12);await encoder.finish(4);assert.equal(browser.listeners(),0);
+});
 
 test('finish refuses a late error, trailing chunk, queued frame or lost encoder',async()=>{
  for(const fault of ['lateError','trailingChunk','pendingQueue','loseEncoder']){

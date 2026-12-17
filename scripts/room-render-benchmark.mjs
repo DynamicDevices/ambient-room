@@ -7,7 +7,9 @@ import {LIVE_ROOM_CHANNELS,roomSnapshot} from '../public/room-contract.js';
 const marker='window.__ambientRoomCapture=Object.freeze({';
 export function validateDrawCounters(frame){
   for(const name of ['calls','triangles','points']){
-    assert.ok(Number.isFinite(frame[name])&&frame[name]>=0,`Complete nonnegative draw counter required: ${name}`);
+    if(!Number.isInteger(frame?.[name])||frame[name]<(name==='points'?0:1)){
+      throw new TypeError(`Positive integer calls/triangles and nonnegative integer points required: ${name}`);
+    }
   }
 }
 

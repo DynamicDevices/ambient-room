@@ -5,11 +5,12 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 import {withRenderBenchmark,benchmarkValues,validateDrawCounters} from '../scripts/room-render-benchmark.mjs';
-test('all draw counters must be finite nonnegative numbers',()=>{
-  validateDrawCounters({calls:0,triangles:8,points:9});
-  for(const name of ['calls','triangles','points'])for(const value of [undefined,null,'1',NaN,Infinity,-Infinity,-1]){
+test('full-room draws need positive integer calls/triangles and nonnegative integer points',()=>{
+  validateDrawCounters({calls:1,triangles:8,points:0});
+  for(const name of ['calls','triangles','points'])for(const value of [undefined,null,'1',NaN,Infinity,-Infinity,-1,.5]){
     assert.throws(()=>validateDrawCounters({calls:1,triangles:2,points:3,[name]:value}),new RegExp(name));
   }
+  for(const name of ['calls','triangles'])assert.throws(()=>validateDrawCounters({calls:1,triangles:2,points:0,[name]:0}),new RegExp(name));
 });
 test('timing instrumentation is reversible and refuses unknown/duplicate hooks',async()=>{
   const source=await readFile(new URL('../public/room3d.js',import.meta.url),'utf8');

@@ -8,6 +8,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {freshObservation,encodePacket,FRAME_US,MAX_LAG_MS,MAX_ENCODED_BYTES} from './browser-room-transport.mjs';
 import {acceptRoomRecord} from '../public/room-contract.js';
 import {validatedPlayerSnapshot} from '../public/room-player-display.js';
+import {validateDrawCounters} from './room-render-benchmark.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 
 export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha256=sceneSha256,clockNow,signal}){
@@ -23,21 +24,24 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
   for(const key of Object.keys(config)){
    if(JSON.stringify(supported.config?.[key])!==JSON.stringify(config[key]))throw Error('Supported encoder configuration changed: '+key);
   }
-  const state={encoder:null,failure:null,chunks:[],bytes:0,next:0,onOutput:null,onError:null};
+  const canvas=document.querySelector('#room'),gl=canvas?.getContext('webgl2');
+  if(!gl||gl.isContextLost())throw Error('Live room WebGL context required');
+  const state={encoder:null,failure:null,chunks:[],bytes:0,next:0,onOutput:null,onError:null,canvas,gl,onContextLost:null};
+  state.onContextLost=()=>{state.failure=Error('Room WebGL context lost');state.onError?.(state.failure);};
   const encoder=new VideoEncoder({error:error=>{state.failure=error;state.onError?.(error);},output:chunk=>{
    state.bytes+=chunk.byteLength;if(state.bytes>16777216){state.failure=Error('Encoded reply overflow');state.onError?.(state.failure);return;}
    const bytes=new Uint8Array(chunk.byteLength);chunk.copyTo(bytes);state.chunks.push({bytes,timestamp:chunk.timestamp,type:chunk.type});
    if(state.chunks.length>4){state.failure=Error('Four-frame output queue exceeded');state.onError?.(state.failure);return;}
    state.onOutput?.();
   }});
-  try{encoder.configure(supported.config);state.encoder=encoder;window.__ambientObservedEncoder=state;return {config:supported.config};}
+  try{encoder.configure(supported.config);state.encoder=encoder;canvas.addEventListener('webglcontextlost',state.onContextLost);window.__ambientObservedEncoder=state;return {config:supported.config};}
   catch(error){if(encoder.state!=='closed')encoder.close();throw error;}
  })()`);
  for(const key of Object.keys(config))assert.deepEqual(opened.config[key],config[key],'Supported encoder configuration changed: '+key);
  let next=0,total=0,busy=false,closed=false,failed=false,started=null;const previous=new Map();
  const close=async()=>{
   if(closed)return;closed=true;
-  await evaluate(`(()=>{const s=window.__ambientObservedEncoder;if(s&&s.encoder.state!=='closed')s.encoder.close();delete window.__ambientObservedEncoder;return true;})()`);
+  await evaluate(`(()=>{const s=window.__ambientObservedEncoder;if(s){s.canvas.removeEventListener('webglcontextlost',s.onContextLost);if(s.encoder.state!=='closed')s.encoder.close();}delete window.__ambientObservedEncoder;return true;})()`);
  };
  const check=bytes=>{
   signal.throwIfAborted();
@@ -46,7 +50,7 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
   // The unchanged scene uses its own Date.now. Requiring BOTH clocks to find
   // every record fresh is conservative and never rewrites the source clock.
   const now=Date.now();freshObservation(bytes,{earliest:now-1,latest:now+1},original.sha256);
-  return original;
+  return {...original,bounds};
  };
  const frames=async(observationBytesArray,{playback=null}={})=>{
    assert(!closed&&!failed&&!busy,'Encoder closed, failed or concurrent frame');busy=true;
@@ -58,7 +62,7 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
     const staged=new Map(previous),inputs=observationBytesArray.map(observationBytes=>{
      assert(Buffer.isBuffer(observationBytes),'Original observation bytes required');
      const bytes=Buffer.from(observationBytes),observation=check(bytes);
-     for(const row of observation.snapshot.records){assert(acceptRoomRecord(staged.get(row.channel),row,clockNow().earliest),'Conflicting within-batch observation');staged.set(row.channel,row);}
+     for(const row of observation.snapshot.records){assert(acceptRoomRecord(staged.get(row.channel),row,observation.bounds.earliest),'Conflicting within-batch observation');staged.set(row.channel,row);}
      return {bytes,observation};
     });
     assert(next+inputs.length<=320,'Finite existing320-frame diagnostic bound required');
@@ -70,6 +74,7 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
     const index=next;
     const result=await evaluate(`(async()=>{
      const s=window.__ambientObservedEncoder;if(!s||s.failure)throw s?.failure??Error('Encoder absent');
+     const validateDrawCounters=${validateDrawCounters.toString()};
      if(s.next!==${index}||s.chunks.length)throw Error('Encoder sequence/queue mismatch');
      const inputs=${JSON.stringify(inputs.map(input=>input.observation.snapshot))};
      if(s.started===undefined)s.started=performance.now();
@@ -78,8 +83,12 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
       if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));
       if(performance.now()-s.started-sequence*50>2000)throw Error('Browser render input late');
       const players=${JSON.stringify(players)};
-      __ambientRoomCapture.benchmarkFrame(inputs[offset],sequence/20,players[offset]);
-      const frame=new VideoFrame(document.querySelector('#room'),{timestamp:sequence*50000,duration:50000});
+      if(s.failure||s.gl.isContextLost())throw s.failure??Error('Room WebGL context lost');
+      const drawn=__ambientRoomCapture.benchmarkFrame(inputs[offset],sequence/20,players[offset]);
+      validateDrawCounters(drawn);
+      if(drawn.gpu_completion_barrier!==true)throw Error('Completed GPU measurement required');
+      if(s.failure||s.gl.isContextLost())throw s.failure??Error('Room WebGL context lost');
+      const frame=new VideoFrame(s.canvas,{timestamp:sequence*50000,duration:50000});
       try{s.encoder.encode(frame,{keyFrame:sequence===0});}finally{frame.close();}
      }
      // Never more than the original four submitted-not-output frames. Draining
@@ -93,7 +102,7 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
        if(s.failure)reject(s.failure);else if(s.chunks.length===inputs.length)resolve();
       });}finally{clearTimeout(timer);s.onOutput=null;s.onError=null;}
      }
-     if(s.failure)throw s.failure;
+     if(s.failure||s.gl.isContextLost())throw s.failure??Error('Room WebGL context lost');
      if(s.chunks.length!==inputs.length)throw Error('Exactly one chunk per submitted frame required');
      const output=s.chunks.splice(0).map((chunk,offset)=>{
       if(chunk.timestamp!==(${index}+offset)*50000)throw Error('Output timestamp changed');
@@ -126,11 +135,12 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
     signal.throwIfAborted();
     await evaluate(`(()=>{
      const s=window.__ambientObservedEncoder;
+     if(s&&s.gl.isContextLost())throw s.failure??Error('Room WebGL context lost');
      if(!s||s.failure||s.next!==${expectedFrames}||s.chunks.length||s.encoder.state!=='configured'
        ||(s.encoder.encodeQueueSize!==undefined&&s.encoder.encodeQueueSize!==0))throw Error('Incomplete or failed browser encoder');
      // Inspect and close in one browser task; do not discard a trailing callback
      // between a separate state read and closure, or flush an unbounded queue.
-     s.encoder.close();delete window.__ambientObservedEncoder;return true;
+     s.canvas.removeEventListener('webglcontextlost',s.onContextLost);s.encoder.close();delete window.__ambientObservedEncoder;return true;
     })()`);
     closed=true;return {frames:next,bytes:total};
    }finally{await close();}
