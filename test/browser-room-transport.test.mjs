@@ -55,7 +55,14 @@ test('clock interval retains asymmetric round-trip uncertainty',()=>{
 test('snapshot preserves original bytes and denies expiry on reuse and uncertain clock',()=>{
  const original=Buffer.from(bytes),r=freshObservation(bytes,now,sha(bytes));
  assert.equal(r.snapshot.records[0].observed_at,new Date(at).toISOString());assert(bytes.equals(original));
- assert.throws(()=>freshObservation(bytes,{earliest:at+89999,latest:at+90000}),/Expired/);
+ assert.throws(()=>freshObservation(bytes,{earliest:at+89999,latest:at+90000}),error=>{
+  assert.match(error.message,/Expired/);
+  assert.equal(error.freshness.observation_sha256,sha(bytes));
+  assert.equal(error.freshness.earliest_ms,at+89999);assert.equal(error.freshness.latest_ms,at+90000);
+  assert.equal(error.freshness.expired.length,18);
+  assert(error.freshness.expired.every(row=>Object.keys(row).sort().join(',')==='channel,expires_at'&&row.expires_at===at+90000));
+  return true;
+ });
  assert.throws(()=>freshObservation(bytes,now,'b'.repeat(64)),/identity/);
  assert.throws(()=>freshObservation(Buffer.from('{'),now));
  assert.throws(()=>freshObservation(Buffer.from([0xff]),now));

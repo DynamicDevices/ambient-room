@@ -20,6 +20,9 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
   if(window.__ambientObservedEncoder)throw Error('Observed encoder already owned');
   const config=${JSON.stringify(config)},supported=await VideoEncoder.isConfigSupported(config);
   if(!supported.supported)throw Error('Original software AVC configuration unavailable');
+  for(const key of Object.keys(config)){
+   if(JSON.stringify(supported.config?.[key])!==JSON.stringify(config[key]))throw Error('Supported encoder configuration changed: '+key);
+  }
   const state={encoder:null,failure:null,chunks:[],bytes:0,next:0,onOutput:null,onError:null};
   const encoder=new VideoEncoder({error:error=>{state.failure=error;state.onError?.(error);},output:chunk=>{
    state.bytes+=chunk.byteLength;if(state.bytes>16777216){state.failure=Error('Encoded reply overflow');state.onError?.(state.failure);return;}
@@ -27,10 +30,10 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
    if(state.chunks.length>4){state.failure=Error('Four-frame output queue exceeded');state.onError?.(state.failure);return;}
    state.onOutput?.();
   }});
-  try{encoder.configure(config);state.encoder=encoder;window.__ambientObservedEncoder=state;return {config};}
+  try{encoder.configure(supported.config);state.encoder=encoder;window.__ambientObservedEncoder=state;return {config:supported.config};}
   catch(error){if(encoder.state!=='closed')encoder.close();throw error;}
  })()`);
- assert.deepEqual(opened.config,config,'Actual encoder configuration changed');
+ for(const key of Object.keys(config))assert.deepEqual(opened.config[key],config[key],'Supported encoder configuration changed: '+key);
  let next=0,total=0,busy=false,closed=false,failed=false,started=null;const previous=new Map();
  const close=async()=>{
   if(closed)return;closed=true;

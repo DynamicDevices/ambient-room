@@ -1,25 +1,93 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Assisted-by: Briar. h/t Hans Scharler — https://cheerlights.com/live/
 import importlib.util
+import json
 import os
+from fractions import Fraction
 from pathlib import Path
 import signal
 import stat
 import sys
 import tempfile
 import time
+import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 GUEST=Path(__file__).resolve().parents[1]/'scripts/guest'
 sys.path.insert(0,str(GUEST))
-from browser_room_transport import DeadlineFIFO, read_packet, write_packet
+from browser_room_transport import DeadlineFIFO, read_packet, write_packet, require
 spec=importlib.util.spec_from_file_location('browser_peer',GUEST/'browser-room-peer.py')
 peer=importlib.util.module_from_spec(spec);spec.loader.exec_module(peer)
+peer.require=require
 
 
 class PeerGuards(unittest.TestCase):
+    def test_command_headers_reject_boolean_float_extra_and_wrong_fields(self):
+        for kind,fields in [('start',{}),('begin',{}),('state',{}),('clock',{'nonce':'sample'}),('finish',{'frames':320})]:
+            good={'schema':1,'kind':kind,**fields}
+            peer.command_header(good,kind,**fields)
+            bad=[{**good,'schema':True},{**good,'schema':1.0},{**good,'extra':0},
+                 {k:v for k,v in good.items() if k!='schema'}]
+            if kind=='finish':bad.extend([{**good,'frames':320.0},{**good,'frames':True}])
+            for header in bad:
+                with self.subTest(header=header),self.assertRaises(ValueError):
+                    peer.command_header(header,kind,**fields)
+
+    def test_disconnect_proof_inspects_actual_state_not_filtered_snapshot(self):
+        state=SimpleNamespace(lock=threading.RLock(),connected=False,current={'retained':1},received={})
+        observer=SimpleNamespace(state=state,snapshot=lambda:{'records':[]})
+        self.assertFalse(peer.observer_cleared(observer))
+        state.current.clear();state.received['retained']=1
+        self.assertFalse(peer.observer_cleared(observer))
+        state.received.clear();self.assertTrue(peer.observer_cleared(observer))
+        state.connected=True;self.assertFalse(peer.observer_cleared(observer))
+
+    def test_completion_receipt_requires_packet_and_failure_replaces_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'result.json';result={'complete':False,'phase':'decode'}
+            with patch.object(peer,'write_packet',create=True,side_effect=BrokenPipeError):
+                with self.assertRaises(BrokenPipeError):peer.complete_result(None,path,result)
+            self.assertFalse(path.exists());self.assertFalse(result['complete'])
+            def ack(*_):self.assertFalse(path.exists())
+            with patch.object(peer,'write_packet',create=True,side_effect=ack):
+                peer.complete_result(None,path,result)
+            self.assertTrue(json.loads(path.read_text())['complete'])
+            result.update(complete=False,error_class='OSError')
+            peer.save(path,result,failure=True)
+            self.assertFalse(json.loads(path.read_text())['complete'])
+            link=Path(tmp)/'link';link.symlink_to(path)
+            with self.assertRaises(OSError):peer.save(link,result,failure=True)
+
+    def test_mux_video_ticks_restore_exact_twenty_fps_not_annexb_vui(self):
+        for ticks in [1,60000,1200000]:
+            for index in [0,1,319]:
+                pts,base=peer.video_packet_timing(index,ticks)
+                self.assertEqual(pts*base,Fraction(index,20))
+                frame=SimpleNamespace(width=1920,height=1080,pts=pts,time_base=base)
+                self.assertEqual(peer.decoded_video_time(frame,index),Fraction(index,20))
+                for change in [{'width':1280},{'height':720},{'pts':None},{'pts':pts+1}]:
+                    with self.assertRaises(ValueError):
+                        peer.decoded_video_time(SimpleNamespace(**{**vars(frame),**change}),index)
+        for index,ticks in [(320,1),(-1,1),(True,1),(0,0),(0,1.0),(0,True)]:
+            with self.assertRaises(ValueError):peer.video_packet_timing(index,ticks)
+
+    def test_mux_audio_timeline_preserves_offsets_and_rejects_short_or_invalid_packets(self):
+        def packet(dts,pts=None,duration=10,size=10):
+            return SimpleNamespace(dts=dts,pts=dts+2 if pts is None else pts,
+                                   duration=duration,size=size,time_base=Fraction(1,10))
+        packets=[packet(-10),packet(0),packet(10)]
+        timeline=peer.audio_timeline(packets,Fraction(3,2))
+        self.assertEqual([(t,pts,dts) for t,pts,dts,_ in timeline],
+                         [(Fraction(0),2,0),(Fraction(1),12,10)])
+        self.assertIs(timeline[0][3],packets[0])  # Retain AAC packet/side data.
+        self.assertEqual(packets[0].dts,-10)  # Planning never mutates packets.
+        for bad,seconds in [([],1),([packet(0)],2),([packet(0,duration=0)],1),
+                            ([packet(0,duration=1210)],1),([packet(0,size=4194305)],1),
+                            ([packet(0,duration=True)],1),(packets,17),(packets,0)]:
+            with self.subTest(seconds=seconds),self.assertRaises(ValueError):peer.audio_timeline(bad,seconds)
+
     def test_stage_requires_exact_root_owned_0711_directory(self):
         stage=Mock();stage.parent=Path('/var/lib/ambient-room/diagnostics')
         stage.lstat.return_value=SimpleNamespace(st_uid=0,st_mode=stat.S_IFDIR|0o711)

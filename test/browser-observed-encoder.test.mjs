@@ -9,10 +9,10 @@ import {withOfflineRoomCapture} from '../scripts/offline-room-capture.mjs';
 import {playerSnapshot} from '../public/room-player-display.js';
 const source='a'.repeat(64);
 function fixture(){const at=Date.now()-100;return Buffer.from(JSON.stringify({schema:1,records:Object.keys(LIVE_ROOM_CHANNELS).map(channel=>({schema:1,channel,value:'unknown',source:roomSource(channel),observed_at:new Date(at).toISOString(),expires_at:at+90000}))}));}
-function mock({draw=()=>{},afterOutput=()=>{},supports=true,outputDelay=0,outputError=false,dropOutput=false,fastTimeout=false}={}){
+function mock({draw=()=>{},afterOutput=()=>{},supports=true,normalise=config=>config,outputDelay=0,outputError=false,dropOutput=false,fastTimeout=false}={}){
  let closed=0,framesClosed=0,flushes=0;
  class Encoder {
-  static async isConfigSupported(){return {supported:supports};}
+  static async isConfigSupported(config){return {supported:supports,config:normalise(config)};}
   constructor(options){this.options=options;this.state='unconfigured';}
   configure(){this.state='configured';}
   encode(frame,{keyFrame}){const emit=()=>{if(outputError){this.options.error(Error('native encode failed'));return;}if(dropOutput)return;const data=new Uint8Array([0,0,0,1,0x65]);this.options.output({byteLength:data.length,timestamp:frame.timestamp,type:keyFrame?'key':'delta',copyTo:out=>out.set(data)});afterOutput();};if(outputDelay)setTimeout(emit,outputDelay);else emit();}
@@ -25,6 +25,14 @@ function mock({draw=()=>{},afterOutput=()=>{},supports=true,outputDelay=0,output
  return {evaluate:async expression=>JSON.parse(JSON.stringify(await vm.runInContext(expression,context))),counts:()=>({closed,framesClosed}),flushes:()=>flushes};
 }
 const clockNow=()=>({earliest:Date.now()-1,latest:Date.now()+1});
+
+test('normalized codec/profile, acceleration and stream settings must match before configure',async()=>{
+ for(const change of [{codec:'avc1.42001f'},{hardwareAcceleration:'prefer-hardware'},{width:1280},{framerate:30},{avc:{format:'avc'}}]){
+  let draws=0;const browser=mock({normalise:config=>({...config,...change}),draw:()=>draws++});
+  await assert.rejects(observedEncoder({...browser,sceneSha256:source,clockNow,signal:AbortSignal.timeout(2000)}),/Supported encoder configuration changed/);
+  assert.equal(draws,0);assert.equal(browser.counts().closed,0);
+ }
+});
 
 test('absent colour stays omitted at draw and replay watermark survives its return',async()=>{
  const original=JSON.parse(fixture()),colour=original.records.find(row=>row.channel==='cheerlights.color');colour.value='#112233';

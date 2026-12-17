@@ -47,7 +47,15 @@ export function freshObservation(bytes,{earliest,latest},expectedSha){
  const present=new Set(snapshot.records.map(row=>row.channel));
  assert(Object.keys(LIVE_ROOM_CHANNELS).filter(channel=>channel!=='cheerlights.color').every(channel=>present.has(channel)),
   'Complete required channel snapshot required');
- assert(snapshot.records.every(row=>row.expires_at>latest),'Expired or uncertain source state');
+ const expired=snapshot.records.filter(row=>row.expires_at<=latest);
+ if(expired.length){
+  const error=new Error('Expired or uncertain source state');
+  // Retain the exact refusal reason without exposing household state values.
+  // This is diagnostic evidence only: no timestamp or admission change.
+  error.freshness={observation_sha256:sha(bytes),earliest_ms:earliest,latest_ms:latest,
+   expired:expired.map(row=>({channel:row.channel,expires_at:row.expires_at}))};
+  throw error;
+ }
  return {snapshot,sha256:sha(bytes)};
 }
 

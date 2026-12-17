@@ -38,7 +38,7 @@ def load_frozen_modules(stage):
     if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
         raise PermissionError('protected closure required')
     closure=json.loads(path.read_bytes())
-    if closure['proposal_sha256']!='9fb8632688791d7bc9f72a61ef849cde5257268dcce7115a3f1d88ca00cc5205' or closure['subject']!='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e':
+    if closure['proposal_sha256']!='2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078' or closure['subject']!='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e':
         raise PermissionError('exact diagnostic grant required')
     for name in ['lamp_state','room_state','lamp_mqtt','room_mqtt','browser_room_transport']:
         path=stage/(name+'.py');info=path.lstat()
@@ -104,10 +104,60 @@ class ReconnectProof:
                 and self.uncleared==baseline['uncleared'])
 
 
-def save(path, value):
-    with path.open('x') as output:
+def command_header(header, kind, **fields):
+    expected={'schema':1,'kind':kind,**fields}
+    require(type(header) is dict and set(header)==set(expected)
+            and all(type(header[key]) is type(value) and header[key]==value
+                    for key,value in expected.items()),'strict command framing required')
+
+
+def observer_cleared(observer):
+    with observer.state.lock:
+        return (not observer.state.connected and not observer.state.current
+                and not observer.state.received)
+
+
+def save(path, value, *, failure=False):
+    flags=os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW|(os.O_TRUNC if failure else os.O_EXCL)
+    with os.fdopen(os.open(path,flags,0o600),'w') as output:
         json.dump(value, output, indent=2, allow_nan=False)
         output.flush();os.fsync(output.fileno())
+
+
+def complete_result(output, path, result):
+    write_packet(output,{'schema':1,'kind':'complete','frames':320,'full_decode':True,'stereo':True})
+    result.update(complete=True,phase='complete')
+    save(path,result)
+
+
+def video_packet_timing(index, ticks):
+    require(type(index) is int and 0<=index<320,'finite video sequence required')
+    require(type(ticks) is int and ticks>0,'positive demuxed video duration required')
+    return index*ticks,Fraction(1,20*ticks)
+
+
+def audio_timeline(packets, seconds):
+    require(packets and 0<seconds<=16,'finite audio timeline required')
+    require(sum(p.size for p in packets)<=4*1024*1024,'original audio packet-copy guard')
+    require(all(p.pts is not None and p.dts is not None and p.time_base>0
+                and type(p.duration) is int and p.duration>0 for p in packets),
+            'original AAC timestamps and durations required')
+    begin=min(p.dts*p.time_base for p in packets)
+    span=max((p.dts+p.duration)*p.time_base for p in packets)-begin
+    require(1<=span<=120,'original accepted audio-loop bound')
+    require(span>=seconds,'prepared audio timeline is shorter than video')
+    return [(p.dts*p.time_base-begin,
+             int((p.pts*p.time_base-begin)/p.time_base),
+             int((p.dts*p.time_base-begin)/p.time_base),p)
+            for p in packets if p.dts*p.time_base-begin<seconds]
+
+
+def decoded_video_time(frame, index):
+    require(frame.width==1920 and frame.height==1080 and frame.pts is not None,
+            'decoded video dimensions/PTS changed')
+    when=frame.pts*frame.time_base
+    require(when==Fraction(index,20),'decoded video is not exact20fps')
+    return when
 
 
 def resource_usage(group):
@@ -147,17 +197,14 @@ def prepare_audio(stage):
         require(stream.codec_context.name=='aac' and stream.codec_context.channels==2,'accepted stereo AAC required')
         duration=float(stream.duration*stream.time_base)
         packets=[p for p in source.demux(stream) if p.size and p.dts is not None and p.pts is not None]
-        require(packets and sum(p.size for p in packets)<=4*1024*1024,'original audio packet-copy guard')
-        begin=min(p.dts*p.time_base for p in packets)
+        timeline=audio_timeline(packets,16)
         with av.open(str(target),'w',format='ipod') as output:
             audio=output.add_stream(template=stream)
-            for original in packets:
-                when=original.dts*original.time_base-begin
-                if when>=16:break
+            for when,pts,dts,original in timeline:
                 # PyAV11 packet duration is read-only. Keep the original AAC
                 # packet (including duration/side data), changing only its origin.
-                packet=original;packet.pts=int((original.pts*original.time_base-begin)/original.time_base)
-                packet.dts=int(when/original.time_base)
+                packet=original;packet.pts=pts
+                packet.dts=dts
                 packet.stream=audio;output.mux(packet)
     result={'accepted_audio_sha256':sha((stage/'accepted.m4a').read_bytes()),'duration_seconds':duration,'levels':measured_levels(target)}
     require(len(json.dumps(result,separators=(',',':')).encode())<=16384,'measured audio metadata exceeds existing room guard')
@@ -167,6 +214,7 @@ def prepare_audio(stage):
 
 def mux_decode(stage, frames):
     import av
+    require(type(frames) is int and 0<frames<=320,'finite frame count required')
     result = {}
     seconds = Fraction(frames,20)
     target=stage/'results/preview.mp4'
@@ -179,45 +227,28 @@ def mux_decode(stage, frames):
         video_packets=[packet for packet in video_in.demux(vi) if packet.size]
         audio_packets=[packet for packet in audio_in.demux(ai) if packet.size and packet.pts is not None and packet.dts is not None]
         require(len(video_packets)==frames and audio_packets,'complete demux required')
-        require(sum(p.size for p in audio_packets)<=4*1024*1024,'original audio packet-copy guard')
-        require(all(p.duration and p.duration>0 for p in audio_packets),'original AAC packet durations required')
-        begin=min(p.dts*p.time_base for p in audio_packets)
-        span=max((p.dts+p.duration)*p.time_base for p in audio_packets)-begin
-        require(1<=span<=120,'original accepted audio-loop bound')
+        timeline=audio_timeline(audio_packets,seconds)
         with av.open(str(target),'w',format='mp4',options={'movflags':'+faststart'}) as output:
             vo=output.add_stream(template=vi);ao=output.add_stream(template=ai)
             vo.time_base=Fraction(1,20);schedule=[]
             for index,original in enumerate(video_packets):
-                require(type(original.duration) is int and original.duration>0,'positive demuxed video duration required')
                 # Raw AnnexB VUI can advertise1200000fps. The admitted chunks
                 # explicitly carry50ms/frame; express that recorded duration
                 # using the packet's read-only duration ticks, not the VUI rate.
-                ticks=original.duration
-                packet=original;packet.pts=packet.dts=index*ticks
-                packet.time_base=Fraction(1,20*ticks);packet.stream=vo
+                timestamp,base=video_packet_timing(index,original.duration)
+                packet=original;packet.pts=packet.dts=timestamp
+                packet.time_base=base;packet.stream=vo
                 schedule.append((Fraction(index,20),0,packet))
-            loop=0
-            while span*loop<seconds:
-                for original in audio_packets:
-                    when=original.dts*original.time_base-begin+span*loop
-                    if when>=seconds:break
-                    # The finite prepared timeline already covers the clip;
-                    # never reuse/mutate a packet in a second audio loop.
-                    require(loop==0,'prepared audio timeline is shorter than video')
-                    packet=original;base=original.time_base
-                    packet.pts=int((original.pts*base-begin+span*loop)/base)
-                    packet.dts=int(when/base);packet.stream=ao
-                    schedule.append((when,1,packet))
-                loop+=1
+            for when,pts,dts,packet in timeline:
+                packet.pts=pts;packet.dts=dts;packet.stream=ao
+                schedule.append((when,1,packet))
             for _,_,packet in sorted(schedule,key=lambda item:(item[0],item[1])):output.mux(packet)
     timestamps=[];first=None
     with av.open(str(target)) as media:
         require(len(media.streams.video)==1 and len(media.streams.audio)==1,'combined streams missing')
         video=media.streams.video[0];video.codec_context.thread_count=1
         for frame in media.decode(video):
-            require(frame.width==1920 and frame.height==1080 and frame.pts is not None,'decoded video dimensions/PTS changed')
-            when=frame.pts*frame.time_base
-            require(when==Fraction(len(timestamps),20),'decoded video is not exact20fps')
+            when=decoded_video_time(frame,len(timestamps))
             timestamps.append(when)
             if first is None:first=frame
     require(len(timestamps)==frames,'full video decode incomplete')
@@ -259,7 +290,7 @@ def run(stage):
         validate_stage(stage)
         info=(stage/'closure.json').stat();require(info.st_uid==0 and not info.st_mode&0o022,'protected closure required')
         closure=json.loads((stage/'closure.json').read_bytes())
-        require(closure['proposal_sha256']=='9fb8632688791d7bc9f72a61ef849cde5257268dcce7115a3f1d88ca00cc5205'
+        require(closure['proposal_sha256']=='2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078'
                 and closure['subject']=='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e','wrong action-bound subject/grant')
         expiry=datetime.datetime.fromisoformat(closure['expires_at'].replace('Z','+00:00')).timestamp()
         require(time.time()+190<expiry,'insufficient grant/teardown window')
@@ -283,7 +314,7 @@ def run(stage):
         print(json.dumps({'phase':'protected-peer-booted'}),flush=True)
         result['phase']='paired-fifo-open'
         with DeadlineFIFO(stage/'out.fifo','w',deadline.remaining) as output,DeadlineFIFO(stage/'in.fifo','r',deadline.remaining) as incoming:
-            header,payload=read_packet(incoming);require(header=={'schema':1,'kind':'start'} and not payload,'start required')
+            header,payload=read_packet(incoming);command_header(header,'start');require(not payload,'start required')
             result['phase']='prepare-accepted-audio';audio_metadata=prepare_audio(stage)
             password=(Path(os.environ['CREDENTIALS_DIRECTORY'])/'mqtt-password').read_text().strip()
             observer=RoomSubscriber(**config,password=password);password=None
@@ -292,7 +323,7 @@ def run(stage):
                 def callback(*args):
                     with condition:
                         original(*args)
-                        proof.note(name,observer.snapshot()['records']==[])
+                        proof.note(name,observer_cleared(observer) if name=='disconnect' else False)
                         condition.notify_all()
                 return callback
             for name in ['connect','disconnect','message','subscribe']:
@@ -310,7 +341,8 @@ def run(stage):
             connection.shutdown(socket.SHUT_RDWR)
             with condition:ready=condition.wait_for(lambda:proof.recovered(baseline,required_snapshot_ready()),timeout=55)
             require(ready,'disconnect/reconnect freshness qualification failed')
-            recovered=observer.snapshot();save(stage/'results/source.json',{'first':first,'recovered':recovered,
+            recovered=observer.snapshot();fresh_observation(json.dumps(recovered,separators=(',',':')).encode(),time.time()*1000)
+            save(stage/'results/source.json',{'first':first,'recovered':recovered,
                 'counts':{'connect':proof.connect,'disconnect':proof.disconnect},'disconnect_cleared':True,
                 'forced_baseline':baseline['serial'],'disconnect_generation':proof.disconnected_at,'connect_generation':proof.connected_at})
             result['source_freshness_acceptance']=True;result['disconnect_reconnect_acceptance']=True
@@ -326,10 +358,11 @@ def run(stage):
                     require(abs((time.time()-anchor_wall)-(time.monotonic()-anchor_mono))<=.001,'guest clock discontinuity')
                     kind=header.get('kind')
                     if kind=='clock':
-                        require(set(header)=={'schema','kind','nonce'} and header['schema']==1 and not payload,'clock framing')
+                        require(type(header.get('nonce')) is str and 0<len(header['nonce'])<=128,'clock nonce required')
+                        command_header(header,'clock',nonce=header['nonce']);require(not payload,'clock framing')
                         write_packet(output,{'schema':1,'kind':'clock','nonce':header['nonce'],'wall_ms':int(time.time()*1000)})
                     elif kind in ['begin','state']:
-                        require(header=={'schema':1,'kind':kind} and not payload,'state request framing')
+                        command_header(header,kind);require(not payload,'state request framing')
                         if kind=='begin':
                             require(receiver is None,'single video origin required')
                             result['video_resources_before']=resource_usage(group)
@@ -351,7 +384,8 @@ def run(stage):
                             key=receiver.remember(raw,time.time()*1000)
                             write_packet(output,{'schema':1,'kind':'batch_ack','frames':admitted,'observation_sha256':key},raw)
                     elif kind=='finish':
-                        require(header=={'schema':1,'kind':'finish','frames':320} and not payload and receiver is not None,'complete finite finish required')
+                        command_header(header,'finish',frames=320)
+                        require(not payload and receiver is not None,'complete finite finish required')
                         result.update(receiver.finish(320));break
                     else:raise ValueError('unsupported paired command')
             observer.close();thread=getattr(observer.client,'_thread',None)
@@ -362,16 +396,15 @@ def run(stage):
             result['phase']='actual-mux-full-decode';result['media']=mux_decode(stage,320)
             result['whole_trial_resources']=resource_usage(group)
             result['whole_trial_seconds']=time.monotonic()-trial_started
-            result['complete']=True;result['phase']='complete'
-            save(stage/'results/result.json',result)
-            write_packet(output,{'schema':1,'kind':'complete','frames':320,'full_decode':True,'stereo':True})
+            complete_result(output,stage/'results/result.json',result)
         return 0
     except Exception as error:
+        result['complete']=False
         result['error_class']=type(error).__name__
         import traceback
         result['error_location']=[{'function':frame.name,'line':frame.lineno}
                                   for frame in traceback.extract_tb(error.__traceback__)[-4:]]
-        if not (stage/'results/result.json').exists():save(stage/'results/result.json',result)
+        save(stage/'results/result.json',result,failure=True)
         print(json.dumps({'phase':result['phase'],'complete':False,'error_class':type(error).__name__}),flush=True)
         return 1
     finally:
