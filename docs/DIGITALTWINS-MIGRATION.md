@@ -8,13 +8,19 @@ scans, and the main site's avatar lab and Godot browser playground. The avatar
 links do not grant avatar access. Only exact GET/HEAD requests for `/`,
 `/index.html` and `/sandbox.css` use dedicated public showcase assets. The
 welcome explains the existing experiments without loading personal media,
-room scripts or feeds. Private room assets, source archives and live feeds
-retain the existing invitation gate. Alex's room is an approximate photo-referenced model,
-not a measured scan. Missing observations remain unknown.
+room scripts or feeds until a visitor enters a room. Alex explicitly approved
+all three current room scenes and downloadable scan models as public on
+16 December 2026. `cloudflare/room-visibility.mjs` is the explicit per-room
+visibility contract, mirrored by the scan Worker; directory labels use that same
+contract. Unknown resources fail closed, and explicitly private rooms still
+require verified login and per-room permission. Alex's room is an approximate
+photo-referenced model, not a measured scan. It shows clearly labelled demo
+household state, not real presence, door, heating or other household observations.
+Both real household WebSocket routes retain the original verified invitation gate.
 
 Only the Auth0 sandbox wrapper maps the root to the directory. The legacy
 `ambient.dynamicdevices.co.uk` entrypoint and its original access/trial behavior
-are unchanged. `/explore/` and `/room3d.html` remain private room aliases on the
+are unchanged. `/explore/` and `/room3d.html` follow Alex's room visibility on the
 new host. The generated room includes a return link to the directory. Both
 directory assets and corresponding source are included in the frozen build.
 
@@ -44,8 +50,12 @@ reach the asset binding. An upstream asset failure cannot redirect to a private
 document. Guest public responses have no scripts, embedded media, provider requests
 or session watchers. Signed-in welcome responses include the existing exact-hash
 session/logout watcher and same-origin `/auth/session` checks, not private media.
-Both private applications retain their
-existing session/logout/stream checks. This source candidate is not deployed.
+Public room responses load only their enumerated rendering assets. A valid
+optional session changes account controls, never public-room permission; invalid
+sessions cannot block public viewing. Public room account watchers refresh the
+selected room instead of evicting it to the directory after sign-out. Real
+household feeds and designated private rooms retain their session/permission checks.
+This source candidate is not deployed.
 
 The private room's Sign out uses the existing exact-hash JavaScript handler.
 Its native form submission remains blocked by the existing `form-action 'none'`
@@ -56,8 +66,8 @@ this candidate retains the control rather than silently relaxing it.
 
 The public footer links to the existing public repository for source, licence,
 credits and browser third-party notices, so those links do not force login.
-Exact generated source and notice downloads remain available to invited private
-experiment viewers; their protected endpoints are not made public. Public asset
+Exact generated source and notice downloads for the public room are public too,
+so recipients receive corresponding source and licence information. Public asset
 binding requests explicitly use manual redirects, and any already-redirected
 response is rejected, so a redirect cannot substitute a protected document.
 
@@ -71,7 +81,8 @@ exact approved unused entries. Keep private credential bindings out of source.
 This candidate moves the ambient experience to `sandbox.briar.codes` with
 Auth0 login. It does not deploy or retire the existing site. The companion
 `DynamicDevices/polycam-rooms` candidate owns `/auth/*` and the two existing
-polycam room paths. Keep private scan assets in that private repository.
+polycam room paths. The two delivered geometry models are intentionally public;
+keep original scans/photos and all unrelated assets private.
 
 ## Login and room access
 

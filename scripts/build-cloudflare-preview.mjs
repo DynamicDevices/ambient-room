@@ -29,7 +29,8 @@ let html=(await readFile(join(root,'public/room3d.html'),'utf8'))
   .replace('LOCAL ONLY · NO BROADCAST','PRIVATE PREVIEW · NO HOME CONTROL')
   .replace('href="/">← 2D stream',digitaltwins?'href="/">← Digital Sandbox':'href="/explore/">Room preview')
   .replace('Third-party notices</a>','Third-party notices</a> · <a href="/source.tar.gz">Source (GPLv3+)</a>');
-if(digitaltwins)html=html.replace('</footer>','<form class="briar-session-controls" method="post" action="/auth/logout"><span>Signed in</span> <button type="submit">Sign out</button></form></footer>');
+if(digitaltwins)html=html
+  .replace('</footer>','<div data-briar-room-session><a class="briar-account" href="/auth/login?returnTo=%2Frooms%2Falex%2F">Sign in</a></div></footer>');
 await writeFile(join(assets,'room3d.html'),html,{mode:0o600});
 const musicModules=['room-christmas-pcm-worker.js','room-christmas-pcm.js','room-christmas-score.js','room-score.js',
   'room-everyday-pcm-worker.js','room-everyday-pcm.js','after-the-workbench.wav'];
@@ -56,6 +57,7 @@ const source=join(stage,'source');await mkdir(source,{mode:0o700});
 const sourceNames=['LICENSE','ATTRIBUTION.md','AGENTS.md','package.json','package-lock.json','cheerlights.mjs','cloudflare/worker.mjs','cloudflare/lamp-live.mjs','scripts/build-cloudflare-preview.mjs','scripts/digitaltwins-settings.mjs','public/room3d.html','public/room3d.css','public/THIRD_PARTY_NOTICES.txt','public/after-the-workbench.wav',
   ...(await readdir(join(root,'public'))).filter(name=>/^room[\w-]*\.js$/.test(name)&&!name.endsWith('.bundle.js')).map(name=>'public/'+name)];
 sourceNames.push('cloudflare/digitaltwins-worker.mjs','cloudflare/digitaltwins-auth.mjs','cloudflare/sandbox-public.mjs','cloudflare/site-logout.mjs','cloudflare/site-session-ui.mjs');
+sourceNames.push('cloudflare/room-visibility.mjs','cloudflare/public-room-ui.mjs');
 sourceNames.push('public/sandbox.html','public/sandbox.css');
 if(digitaltwins)sourceNames.push('docs/DIGITALTWINS-MIGRATION.md');
 for(const name of sourceNames){await mkdir(dirname(join(source,name)),{recursive:true});await copyFile(join(root,name),join(source,name));}
@@ -63,7 +65,7 @@ await copyFile(join(assets,'THIRD_PARTY_NOTICES.txt'),join(source,'THIRD_PARTY_N
 const deploymentHelp=digitaltwins
   ? 'Digital twins Auth0 candidate. See docs/DIGITALTWINS-MIGRATION.md. Required settings: AUTH0_DOMAIN=briar.uk.auth0.com, AUTH0_CLIENT_ID, DIGITALTWINS_ACCESS (JSON object or string), DIGITALTWINS_LIFETIME=ongoing (no cutoff) or DIGITALTWINS_STOP_AT (approved future UTC timestamp). Inject AUTH0_CLIENT_SECRET, AUTH0_SESSION_SECRET (64 lowercase hex characters) BRIAR_LOGOUT_SECRET (64 lowercase hex characters) and LAMP_PUBLISH_KEY separately as Worker secrets. Callback: https://sandbox.briar.codes/auth/callback. Logout return: https://briar.codes/?signedout=1. Private settings are not included.'
   : 'Cloudflare deployment requires private ACCESS_ISSUER, ACCESS_AUD and ACCESS_EMAILS settings; none are included.';
-await writeFile(join(source,'BUILD.txt'),'Ambient Room private preview. Assisted-by: Briar.\nGPL-3.0-or-later; h/t Hans Scharler — https://cheerlights.com/live/\nRun npm ci, then npm run build to rebuild the browser bundle.\n'+deploymentHelp+'\n',{mode:0o600});
+await writeFile(join(source,'BUILD.txt'),'Ambient Room build. Assisted-by: Briar.\nGPL-3.0-or-later; h/t Hans Scharler — https://cheerlights.com/live/\nRun npm ci, then npm run build to rebuild the browser bundle.\n'+deploymentHelp+'\n',{mode:0o600});
 execFileSync('tar',['-czf',join(assets,'source.tar.gz'),'-C',source,'.'],{timeout:10000});
 const config={name:'ambient-room-preview',account_id:'51e90cf10e3adee37feb278efd429c74',main:join(root,'cloudflare/worker.mjs'),
   compatibility_date:'2026-12-09',compatibility_flags:['nodejs_compat'],workers_dev:false,preview_urls:false,
@@ -84,6 +86,6 @@ if(digitaltwins)names.push('sandbox.html','sandbox.css');
 const hashes={};for(const name of names)hashes[name]=createHash('sha256').update(await readFile(join(assets,name))).digest('hex');
 hashes['worker.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/worker.mjs'))).digest('hex');
 hashes['lamp-live.mjs']=createHash('sha256').update(await readFile(join(root,'cloudflare/lamp-live.mjs'))).digest('hex');
-if(digitaltwins)for(const name of ['digitaltwins-worker.mjs','digitaltwins-auth.mjs','sandbox-public.mjs','site-logout.mjs','site-session-ui.mjs'])hashes[name]=createHash('sha256').update(await readFile(join(root,'cloudflare',name))).digest('hex');
+if(digitaltwins)for(const name of ['digitaltwins-worker.mjs','digitaltwins-auth.mjs','sandbox-public.mjs','site-logout.mjs','site-session-ui.mjs','room-visibility.mjs','public-room-ui.mjs'])hashes[name]=createHash('sha256').update(await readFile(join(root,'cloudflare',name))).digest('hex');
 await writeFile(join(stage,'manifest.json'),JSON.stringify({files:hashes,privatePhotosIncluded:false,source:root},null,2)+'\n',{mode:0o600});
 console.log(JSON.stringify({config:join(stage,'wrangler.json'),manifest:join(stage,'manifest.json'),assetCount:names.length}));

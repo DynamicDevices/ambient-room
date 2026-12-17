@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {makeHandler} from '../cloudflare/digitaltwins-worker.mjs';
+import {makeHandler as workerHandler} from '../cloudflare/digitaltwins-worker.mjs';
+// Retain the original denial suite for explicitly designated private rooms.
+const makeHandler = (options={}) => workerHandler({visibility:{'ambient-room':'private',alsoldroom:'private',alsnewroom:'private'},...options});
 import {makeHandler as legacyHandler} from '../cloudflare/worker.mjs';
 import {makeAuth,cookies,SESSION} from '../cloudflare/digitaltwins-auth.mjs';
 import {env as authEnv} from './digitaltwins-fixtures.mjs';
