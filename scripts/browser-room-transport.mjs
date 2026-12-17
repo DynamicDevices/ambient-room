@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Assisted-by: Briar. h/t Hans Scharler — https://cheerlights.com/live/
+// Diagnostic-only transport primitives: no connections, retiming or admission
+// to production. Callers must still prove the reader, renderer and guest gates.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {TextDecoder} from 'node:util';
+import {roomSnapshot,ROOM_MAX_SNAPSHOT_BYTES,LIVE_ROOM_CHANNELS} from '../public/room-contract.js';
+
+export const MAX_ENCODED_BYTES=16*1024*1024;
+export const FRAME_US=50000;
+export const MAX_LAG_MS=2000;
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+const finite=x=>typeof x==='number'&&Number.isFinite(x);
+const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const decoder=new TextDecoder('utf-8',{fatal:true});
+
+// One timestamp from the remote side was sampled somewhere in this local
+// round trip. Keep the whole offset interval, never assume equal host clocks.
+export function clockBounds({sentWallMs,receivedWallMs,sentMonoMs,receivedMonoMs,remoteWallMs}){
+ assert([sentWallMs,receivedWallMs,sentMonoMs,receivedMonoMs,remoteWallMs].every(finite),'Finite clock proof required');
+ const elapsed=receivedMonoMs-sentMonoMs,wallElapsed=receivedWallMs-sentWallMs;
+ assert(elapsed>=0&&elapsed<=MAX_LAG_MS,'Clock uncertainty exceeds lag guard');
+ assert(wallElapsed>=0&&Math.abs(elapsed-wallElapsed)<=1,'Clock changed during exchange');
+ // Date.now has millisecond resolution: include its rounding uncertainty.
+ assert(elapsed+2<=MAX_LAG_MS,'Rounded clock uncertainty exceeds lag guard');
+ return Object.freeze({lowerMs:remoteWallMs-receivedWallMs-1,upperMs:remoteWallMs-sentWallMs+1,
+  anchorWallMs:receivedWallMs,anchorMonoMs:receivedMonoMs});
+}
+
+export function remoteNowBounds(clock,{wallMs,monoMs}){
+ assert(clock&&[clock.lowerMs,clock.upperMs,clock.anchorWallMs,clock.anchorMonoMs,wallMs,monoMs].every(finite),'Clock proof missing');
+ assert(clock.upperMs>=clock.lowerMs&&clock.upperMs-clock.lowerMs<=MAX_LAG_MS,'Invalid clock interval');
+ const elapsed=monoMs-clock.anchorMonoMs;
+ assert(elapsed>=0&&Math.abs((wallMs-clock.anchorWallMs)-elapsed)<=1,'Clock discontinuity or suspend');
+ return {earliest:wallMs+clock.lowerMs,latest:wallMs+clock.upperMs};
+}
+
+// Preserve the original wire bytes/timestamps. Recheck this on every reuse,
+// after render/encode and at the target, not only when the observation arrives.
+export function freshObservation(bytes,{earliest,latest},expectedSha){
+ assert(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=ROOM_MAX_SNAPSHOT_BYTES,'Bounded snapshot bytes required');
+ assert(finite(earliest)&&finite(latest)&&earliest<=latest,'Bounded current clock required');
+ if(expectedSha!==undefined)assert(digest(expectedSha)&&sha(bytes)===expectedSha,'Observation identity mismatch');
+ const value=JSON.parse(decoder.decode(bytes)),snapshot=roomSnapshot(value,earliest);
+ assert(snapshot,'Invalid room snapshot');
+ const present=new Set(snapshot.records.map(row=>row.channel));
+ assert(Object.keys(LIVE_ROOM_CHANNELS).filter(channel=>channel!=='cheerlights.color').every(channel=>present.has(channel)),
+  'Complete required channel snapshot required');
+ assert(snapshot.records.every(row=>row.expires_at>latest),'Expired or uncertain source state');
+ return {snapshot,sha256:sha(bytes)};
+}
+
+// Header and payload are independently bounded before allocation. The header
+// has no state values: only exact source/observation IDs and frame sequencing.
+export function encodePacket(header,payload=Buffer.alloc(0)){
+ assert(Buffer.isBuffer(payload)&&payload.length<=MAX_ENCODED_BYTES,'Encoded payload exceeds existing reply guard');
+ const meta=Buffer.from(JSON.stringify(header));
+ assert(meta.length>0&&meta.length<=ROOM_MAX_SNAPSHOT_BYTES,'Header exceeds room metadata guard');
+ const sizes=Buffer.alloc(8);sizes.writeUInt32BE(meta.length);sizes.writeUInt32BE(payload.length,4);
+ return Buffer.concat([sizes,meta,payload]);
+}
+
+// One acknowledgement for the existing at-most-four-frame encoder batch.
+// Individual frame headers/checksums and total byte guards remain unchanged.
+export function videoBatch(frames){
+ assert(Array.isArray(frames)&&frames.length>0&&frames.length<=4,'Existing four-frame batch bound required');
+ let bytes=0;
+ const entries=frames.map(({header,payload})=>{
+  assert(header?.kind==='video'&&Buffer.isBuffer(payload)&&payload.length>0,'Individual video frame required');
+  bytes+=payload.length;assert(bytes<=MAX_ENCODED_BYTES,'Encoded batch overflow');
+  return {header,bytes:payload.length};
+ });
+ return {header:{schema:1,kind:'video_batch',frames:entries},payload:Buffer.concat(frames.map(frame=>frame.payload))};
+}
+
+export class PacketDecoder {
+ #buffer=Buffer.alloc(0);#failed=false;#ended=false;
+ push(chunk){
+  assert(!this.#failed&&!this.#ended,'Decoder already failed or ended');
+  try{
+   assert(Buffer.isBuffer(chunk),'Binary input required');
+   assert(this.#buffer.length+chunk.length<=8+ROOM_MAX_SNAPSHOT_BYTES+MAX_ENCODED_BYTES,'Transport queue exceeds one bounded packet');
+   this.#buffer=Buffer.concat([this.#buffer,chunk]);
+   if(this.#buffer.length<8)return null;
+   const h=this.#buffer.readUInt32BE(0),p=this.#buffer.readUInt32BE(4);
+   assert(h>0&&h<=ROOM_MAX_SNAPSHOT_BYTES&&p<=MAX_ENCODED_BYTES,'Invalid packet size');
+   const size=8+h+p;
+   if(this.#buffer.length<size)return null;
+   assert.equal(this.#buffer.length,size,'One packet per acknowledgement; no queued frames');
+   const header=JSON.parse(decoder.decode(this.#buffer.subarray(8,8+h)));
+   assert(header&&typeof header==='object'&&!Array.isArray(header),'Object header required');
+   const payload=Buffer.from(this.#buffer.subarray(8+h));this.#buffer=Buffer.alloc(0);
+   return {header,payload};
+  }catch(error){this.#failed=true;this.#buffer=Buffer.alloc(0);throw error;}
+ }
+ end(){this.#ended=true;assert(!this.#failed&&this.#buffer.length===0,'Failed or truncated transport');}
+}
+
+const videoFields=['schema','kind','sequence','pts_us','duration_us','keyframe','source_sha256','observation_sha256','payload_sha256'];
+export class VideoAdmission {
+ #source;#next=0;#bytes=0;#failed=false;#ended=false;
+ constructor(sourceSha){assert(digest(sourceSha),'Exact renderer/source digest required');this.#source=sourceSha;}
+ accept({header:h,payload},observationBytes,nowBounds,{renderStartedMonoMs,admittedMonoMs}){
+  assert(!this.#failed&&!this.#ended,'Video already failed or ended');
+  try{
+  assert(h&&Object.keys(h).length===videoFields.length&&videoFields.every(k=>Object.hasOwn(h,k)),'Exact video header required');
+  assert(h.schema===1&&h.kind==='video'&&h.source_sha256===this.#source,'Wrong renderer/source');
+  assert(Number.isSafeInteger(h.sequence)&&h.sequence===this.#next,'Missing or reordered frame');
+  assert(h.pts_us===this.#next*FRAME_US&&h.duration_us===FRAME_US,'Wrong20fps timestamps');
+  assert(typeof h.keyframe==='boolean'&&(this.#next!==0||h.keyframe),'First frame must be a keyframe');
+  assert(Buffer.isBuffer(payload)&&payload.length>0&&this.#bytes+payload.length<=MAX_ENCODED_BYTES,'Encoded reply overflow');
+  assert(digest(h.payload_sha256)&&sha(payload)===h.payload_sha256,'Encoded payload identity mismatch');
+  assert(finite(renderStartedMonoMs)&&finite(admittedMonoMs)&&admittedMonoMs>=renderStartedMonoMs&&admittedMonoMs-renderStartedMonoMs<=MAX_LAG_MS,'Late or discontinuous frame');
+  freshObservation(observationBytes,nowBounds,h.observation_sha256);
+  // Commit counters only after every check, including target-side freshness.
+  this.#next++;this.#bytes+=payload.length;
+  return {sequence:h.sequence,pts_us:h.pts_us};
+  }catch(error){this.#failed=true;throw error;}
+ }
+ finish(expectedFrames){this.#ended=true;assert(!this.#failed&&Number.isSafeInteger(expectedFrames)&&expectedFrames>0&&this.#next===expectedFrames,'Incomplete or failed video');return {frames:this.#next,bytes:this.#bytes};}
+}

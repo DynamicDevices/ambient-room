@@ -1,0 +1,325 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Assisted-by: Briar. h/t Hans Scharler — https://cheerlights.com/live/
+"""One finite diagnostic reader/mux peer. Never a production entrypoint.
+
+Root-owned closure and FIFOs are prepared by the admitted controller. Only the
+original systemd MQTT credential is read; no credential leaves this process.
+No listener, broadcaster, retry supervisor or sender operation exists here.
+"""
+import array
+import datetime
+from fractions import Fraction
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import stat
+import sys
+import threading
+import time
+
+# The protected stage deliberately has no directory-list permission for the
+# worker (0711). FileFinder scans directory names, so normal sibling imports
+# cannot work there. Keep that control: load only named, root-frozen files.
+def load_frozen_modules(stage):
+    info=stage.stat()
+    if stage.parent!=Path('/var/lib/ambient-room/diagnostics') or info.st_uid!=0 or info.st_mode&0o022:
+        raise PermissionError('protected diagnostic stage required')
+    path=stage/'closure.json';info=path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
+        raise PermissionError('protected closure required')
+    closure=json.loads(path.read_bytes())
+    if closure['proposal_sha256']!='8d5058ecb28efd73cfa70cf545539d5cce3d8290af936f14288887da0753c23b' or closure['subject']!='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e':
+        raise PermissionError('exact diagnostic grant required')
+    for name in ['lamp_state','room_state','lamp_mqtt','room_mqtt','browser_room_transport']:
+        path=stage/(name+'.py');info=path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022 or hashlib.sha256(path.read_bytes()).hexdigest()!=closure['files'][name+'.py']:
+            raise PermissionError('frozen module binding changed')
+        spec=importlib.util.spec_from_file_location(name,path)
+        module=importlib.util.module_from_spec(spec);sys.modules[name]=module;spec.loader.exec_module(module)
+
+
+load_frozen_modules(Path(__file__).resolve().parent)
+from browser_room_transport import VideoReceiver, read_packet, write_packet, fresh_observation, require, sha, video_batch
+from room_mqtt import RoomSubscriber
+from room_state import TOPICS
+
+
+def save(path, value):
+    with path.open('x') as output:
+        json.dump(value, output, indent=2, allow_nan=False)
+        output.flush();os.fsync(output.fileno())
+
+
+def resource_usage(group):
+    def integer(name):
+        path=group/name
+        return int(path.read_text().strip()) if path.exists() else None
+    def counters(name):
+        return {key:int(value) for key,value in (line.split() for line in (group/name).read_text().splitlines())}
+    return {'memory_peak_bytes':integer('memory.peak'),'swap_peak_bytes':integer('memory.swap.peak'),
+            'memory_events':counters('memory.events'),'cpu_stat':counters('cpu.stat')}
+
+
+def measured_levels(path, frames=320):
+    import av
+    levels=[[0.,0.] for _ in range(frames)]
+    with av.open(str(path)) as media:
+        audio=media.streams.audio[0];audio.codec_context.thread_count=1
+        for frame in media.decode(audio):
+            require(frame.layout.name=='stereo' and frame.format.name=='fltp' and frame.pts is not None,'measured stereo timeline required')
+            position=round(frame.pts*frame.time_base*frame.sample_rate)
+            for channel in range(2):
+                values=array.array('f');values.frombytes(bytes(frame.planes[channel])[:frame.samples*4])
+                for offset,value in enumerate(values):
+                    bucket=((position+offset)*20)//frame.sample_rate
+                    if 0<=bucket<frames:levels[bucket][channel]=max(levels[bucket][channel],abs(value))
+    require(any(max(row)>0 for row in levels),'actual measured music missing')
+    # Explicit measurement quantisation, not synthetic motion or a pass tolerance.
+    return [[round(value,6) for value in row] for row in levels]
+
+
+def prepare_audio(stage):
+    import av
+    target=stage/'results/audio-timeline.m4a'
+    with av.open(str(stage/'accepted.m4a')) as source:
+        require(len(source.streams.audio)==1,'one accepted audio stream required')
+        stream=source.streams.audio[0];stream.codec_context.thread_count=1
+        require(stream.codec_context.name=='aac' and stream.codec_context.channels==2,'accepted stereo AAC required')
+        duration=float(stream.duration*stream.time_base)
+        packets=[p for p in source.demux(stream) if p.size and p.dts is not None and p.pts is not None]
+        require(packets and sum(p.size for p in packets)<=4*1024*1024,'original audio packet-copy guard')
+        begin=min(p.dts*p.time_base for p in packets)
+        with av.open(str(target),'w',format='ipod') as output:
+            audio=output.add_stream(template=stream)
+            for original in packets:
+                when=original.dts*original.time_base-begin
+                if when>=16:break
+                # PyAV11 packet duration is read-only. Keep the original AAC
+                # packet (including duration/side data), changing only its origin.
+                packet=original;packet.pts=int((original.pts*original.time_base-begin)/original.time_base)
+                packet.dts=int(when/original.time_base)
+                packet.stream=audio;output.mux(packet)
+    result={'accepted_audio_sha256':sha((stage/'accepted.m4a').read_bytes()),'duration_seconds':duration,'levels':measured_levels(target)}
+    require(len(json.dumps(result,separators=(',',':')).encode())<=16384,'measured audio metadata exceeds existing room guard')
+    save(stage/'results/audio.json',result)
+    return result
+
+
+def mux_decode(stage, frames):
+    import av
+    result = {}
+    seconds = Fraction(frames,20)
+    target=stage/'results/preview.mp4'
+    with av.open(str(stage/'results/actual.h264'), format='h264', options={'framerate':'20'}) as video_in, av.open(str(stage/'results/audio-timeline.m4a')) as audio_in:
+        require(len(video_in.streams.video)==1 and len(audio_in.streams.audio)==1,'one actual video/audio stream required')
+        vi,ai=video_in.streams.video[0],audio_in.streams.audio[0]
+        require(vi.codec_context.name=='h264' and vi.codec_context.width==1920 and vi.codec_context.height==1080,'actual1080p AVC required')
+        require(ai.codec_context.name=='aac' and ai.codec_context.channels==2,'accepted stereo AAC required')
+        vi.codec_context.thread_count=1;ai.codec_context.thread_count=1
+        video_packets=[packet for packet in video_in.demux(vi) if packet.size]
+        audio_packets=[packet for packet in audio_in.demux(ai) if packet.size and packet.pts is not None and packet.dts is not None]
+        require(len(video_packets)==frames and audio_packets,'complete demux required')
+        require(sum(p.size for p in audio_packets)<=4*1024*1024,'original audio packet-copy guard')
+        require(all(p.duration and p.duration>0 for p in audio_packets),'original AAC packet durations required')
+        begin=min(p.dts*p.time_base for p in audio_packets)
+        span=max((p.dts+p.duration)*p.time_base for p in audio_packets)-begin
+        require(1<=span<=120,'original accepted audio-loop bound')
+        with av.open(str(target),'w',format='mp4',options={'movflags':'+faststart'}) as output:
+            vo=output.add_stream(template=vi);ao=output.add_stream(template=ai)
+            vo.time_base=Fraction(1,20);schedule=[]
+            for index,original in enumerate(video_packets):
+                require(type(original.duration) is int and original.duration>0,'positive demuxed video duration required')
+                # Raw AnnexB VUI can advertise1200000fps. The admitted chunks
+                # explicitly carry50ms/frame; express that recorded duration
+                # using the packet's read-only duration ticks, not the VUI rate.
+                ticks=original.duration
+                packet=original;packet.pts=packet.dts=index*ticks
+                packet.time_base=Fraction(1,20*ticks);packet.stream=vo
+                schedule.append((Fraction(index,20),0,packet))
+            loop=0
+            while span*loop<seconds:
+                for original in audio_packets:
+                    when=original.dts*original.time_base-begin+span*loop
+                    if when>=seconds:break
+                    # The finite prepared timeline already covers the clip;
+                    # never reuse/mutate a packet in a second audio loop.
+                    require(loop==0,'prepared audio timeline is shorter than video')
+                    packet=original;base=original.time_base
+                    packet.pts=int((original.pts*base-begin+span*loop)/base)
+                    packet.dts=int(when/base);packet.stream=ao
+                    schedule.append((when,1,packet))
+                loop+=1
+            for _,_,packet in sorted(schedule,key=lambda item:(item[0],item[1])):output.mux(packet)
+    timestamps=[];first=None
+    with av.open(str(target)) as media:
+        require(len(media.streams.video)==1 and len(media.streams.audio)==1,'combined streams missing')
+        video=media.streams.video[0];video.codec_context.thread_count=1
+        for frame in media.decode(video):
+            require(frame.width==1920 and frame.height==1080 and frame.pts is not None,'decoded video dimensions/PTS changed')
+            when=frame.pts*frame.time_base
+            require(when==Fraction(len(timestamps),20),'decoded video is not exact20fps')
+            timestamps.append(when)
+            if first is None:first=frame
+    require(len(timestamps)==frames,'full video decode incomplete')
+    with av.open(str(stage/'results/still.png'),'w',format='image2') as image:
+        png=image.add_stream('png',rate=1);png.width=1920;png.height=1080;png.pix_fmt='rgb24';png.codec_context.thread_count=1
+        first=first.reformat(format='rgb24');first.pts=0;first.time_base=Fraction(1,1)
+        for packet in png.encode(first):image.mux(packet)
+        for packet in png.encode():image.mux(packet)
+    count=0;samples=0;peaks=[0.,0.];energy=[0.,0.];sample_rate=None
+    with av.open(str(target)) as media:
+        audio=media.streams.audio[0];audio.codec_context.thread_count=1
+        for frame in media.decode(audio):
+            require(frame.layout.name=='stereo' and frame.format.name=='fltp','decoded stereo float audio required')
+            require(sys.byteorder=='little','existing target byte order changed')
+            sample_rate=frame.sample_rate
+            for channel in range(2):
+                values=array.array('f');values.frombytes(bytes(frame.planes[channel])[:frame.samples*4])
+                require(len(values)==frame.samples,'complete audio plane required')
+                peaks[channel]=max(peaks[channel],max(abs(v) for v in values))
+                energy[channel]+=sum(v*v for v in values)
+            count+=1;samples+=frame.samples
+    require(count>0 and all(value>0 for value in energy),'both audio channels must contain actual sound')
+    require(measured_levels(target)==json.loads((stage/'results/audio.json').read_bytes())['levels'],'decoded soundtrack/player measurement mismatch')
+    result.update(full_decode=True,decoded_video_frames=frames,width=1920,height=1080,video_fps=20,
+                  decoded_audio_frames=count,decoded_audio_samples=samples,sample_rate=sample_rate,
+                  stereo=True,channel_peak=peaks,channel_rms=[(v/samples)**.5 for v in energy],
+                  accepted_audio_sha256=sha((stage/'accepted.m4a').read_bytes()),audio_packet_copy=True)
+    for name in ['preview.mp4','still.png','actual.h264']:
+        path=stage/'results'/name;result[name]={'bytes':path.stat().st_size,'sha256':sha(path.read_bytes())}
+    return result
+
+
+def run(stage):
+    os.umask(0o077)
+    result={'schema':1,'complete':False,'actual_state':True,'live_admission':False,'phase':'closure'}
+    observer=None;output=None;trial_started=time.monotonic()
+    try:
+        require(os.geteuid()!=0 and stage.parent==Path('/var/lib/ambient-room/diagnostics'),'nonroot private diagnostic required')
+        info=(stage/'closure.json').stat();require(info.st_uid==0 and not info.st_mode&0o022,'protected closure required')
+        closure=json.loads((stage/'closure.json').read_bytes())
+        require(closure['proposal_sha256']=='8d5058ecb28efd73cfa70cf545539d5cce3d8290af936f14288887da0753c23b'
+                and closure['subject']=='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e','wrong action-bound subject/grant')
+        expiry=datetime.datetime.fromisoformat(closure['expires_at'].replace('Z','+00:00')).timestamp()
+        require(time.time()+190<expiry,'insufficient grant/teardown window')
+        for name,expected in closure['files'].items():
+            path=stage/name;info=path.stat()
+            require(path.parent==stage and not path.is_symlink() and info.st_uid==0 and not info.st_mode&0o022,'source ownership drift')
+            require(sha(path.read_bytes())==expected,'immutable source/audio mismatch')
+        require(sha((stage/'accepted.m4a').read_bytes())=='d914dff4eab0b5999af96974152581fbf35e524175a3f43630939cff02a93bef','accepted audio binding')
+        group=Path('/sys/fs/cgroup')/next(line.split(':',2)[2].strip().lstrip('/') for line in Path('/proc/self/cgroup').read_text().splitlines() if line.startswith('0::'))
+        quota,period=map(int,(group/'cpu.max').read_text().split())
+        require(quota==period and int((group/'memory.max').read_text())==512*1024*1024
+                and int((group/'memory.swap.max').read_text())==0 and int((group/'pids.max').read_text())==32,'diagnostic resource guards changed')
+        config_path=Path('/opt/ambient-room/tall-lamp.json')
+        require(sha(config_path.read_bytes())=='e2249975786a3c4f30878421f1dee30d162941150c9e6d37876600b0e22799d6','original reader config binding')
+        config=json.loads(config_path.read_bytes())
+        require(set(config)=={'host','username','topic','ca_file'} and config['topic']==TOPICS['lights.tall'],'original exact topic/reader required')
+        require(sha(Path(config['ca_file']).read_bytes())=='62e376f17588859bdeb4e90d28790dcf31beb5ef38d7c3a66eddd7d1064f6d51','original CA binding')
+        del config['topic']
+        save(stage/'results/startup.json',{'phase':'protected-peer-booted','source_sha256':closure['renderer_binding_sha256'],'resource_guards':True})
+        print(json.dumps({'phase':'protected-peer-booted'}),flush=True)
+        result['phase']='paired-fifo-open'
+        with (stage/'out.fifo').open('wb',buffering=0) as output,(stage/'in.fifo').open('rb',buffering=0) as incoming:
+            header,payload=read_packet(incoming);require(header=={'schema':1,'kind':'start'} and not payload,'start required')
+            result['phase']='prepare-accepted-audio';audio_metadata=prepare_audio(stage)
+            password=(Path(os.environ['CREDENTIALS_DIRECTORY'])/'mqtt-password').read_text().strip()
+            observer=RoomSubscriber(**config,password=password);password=None
+            condition=threading.Condition();counts={'connect':0,'disconnect':0};cleared=[]
+            def wrap(name,original):
+                def callback(*args):
+                    original(*args)
+                    with condition:
+                        if name=='connect':counts['connect']+=1
+                        if name=='disconnect':counts['disconnect']+=1;cleared.append(observer.snapshot()['records']==[])
+                        condition.notify_all()
+                return callback
+            for name in ['connect','disconnect','message','subscribe']:
+                attr='on_'+name;setattr(observer.client,attr,wrap(name,getattr(observer.client,attr)))
+            result['phase']='original-reader-first-snapshot';observer.start()
+            required_channels=set(TOPICS)-{'cheerlights.color'}
+            def required_snapshot_ready():
+                return required_channels <= {row['channel'] for row in observer.snapshot()['records']}
+            with condition:ready=condition.wait_for(required_snapshot_ready,timeout=55)
+            require(ready,'original complete fresh snapshot absent')
+            first=observer.snapshot();fresh_observation(json.dumps(first,separators=(',',':')).encode(),time.time()*1000)
+            connection=observer.client.socket();require(connection is not None,'verified TLS socket absent')
+            result['tls_version']=connection.version();result['phase']='original-reader-reconnect'
+            connection.shutdown(socket.SHUT_RDWR)
+            with condition:ready=condition.wait_for(lambda:counts['connect']>=2 and required_snapshot_ready(),timeout=55)
+            require(ready and cleared and all(cleared),'disconnect/reconnect freshness qualification failed')
+            recovered=observer.snapshot();save(stage/'results/source.json',{'first':first,'recovered':recovered,'counts':counts.copy(),'disconnect_cleared':True})
+            result['source_freshness_acceptance']=True;result['disconnect_reconnect_acceptance']=True
+            write_packet(output,{'schema':1,'kind':'ready','fresh_channels':len(recovered['records']),
+                                 'optional_colour_absent':not any(row['channel']=='cheerlights.color' for row in recovered['records']),
+                                 'reconnected':True},json.dumps(audio_metadata,separators=(',',':')).encode())
+            result['phase']='paired-real-video'
+            receiver=None;rows=[];anchor_wall=time.time();anchor_mono=time.monotonic()
+            with (stage/'results/actual.h264').open('xb') as video:
+                while True:
+                    header,payload=read_packet(incoming)
+                    require(time.time()+2<expiry,'grant expired')
+                    require(abs((time.time()-anchor_wall)-(time.monotonic()-anchor_mono))<=.001,'guest clock discontinuity')
+                    kind=header.get('kind')
+                    if kind=='clock':
+                        require(set(header)=={'schema','kind','nonce'} and header['schema']==1 and not payload,'clock framing')
+                        write_packet(output,{'schema':1,'kind':'clock','nonce':header['nonce'],'wall_ms':int(time.time()*1000)})
+                    elif kind in ['begin','state']:
+                        require(header=={'schema':1,'kind':kind} and not payload,'state request framing')
+                        if kind=='begin':
+                            require(receiver is None,'single video origin required')
+                            result['video_resources_before']=resource_usage(group)
+                            receiver=VideoReceiver(closure['renderer_binding_sha256'],time.monotonic())
+                        require(receiver is not None,'video origin required')
+                        snapshot=observer.snapshot();raw=json.dumps(snapshot,separators=(',',':'),allow_nan=False).encode()
+                        key=receiver.remember(raw,time.time()*1000)
+                        write_packet(output,{'schema':1,'kind':'state','observation_sha256':key},raw)
+                    elif kind in ['video','video_batch']:
+                        require(receiver is not None,'video origin required')
+                        frames=video_batch(header,payload) if kind=='video_batch' else [(header,payload)]
+                        admitted=[]
+                        for frame_header,frame_payload in frames:
+                            row=receiver.admit(frame_header,frame_payload,now_ms=time.time()*1000,mono=time.monotonic(),connected=observer.state.connected)
+                            video.write(frame_payload);rows.append({**frame_header,**row});admitted.append(row)
+                        if kind=='video':write_packet(output,{'schema':1,'kind':'ack',**admitted[0]})
+                        else:
+                            snapshot=observer.snapshot();raw=json.dumps(snapshot,separators=(',',':'),allow_nan=False).encode()
+                            key=receiver.remember(raw,time.time()*1000)
+                            write_packet(output,{'schema':1,'kind':'batch_ack','frames':admitted,'observation_sha256':key},raw)
+                    elif kind=='finish':
+                        require(header=={'schema':1,'kind':'finish','frames':320} and not payload and receiver is not None,'complete finite finish required')
+                        result.update(receiver.finish(320));break
+                    else:raise ValueError('unsupported paired command')
+            observer.close();thread=getattr(observer.client,'_thread',None)
+            require(thread is None or not thread.is_alive(),'original observer thread did not stop')
+            result['network_thread_stopped']=True;observer=None
+            result['video_resources_after']=resource_usage(group)
+            save(stage/'results/frames.json',rows);result['max_target_lag_ms']=max(row['lag_ms'] for row in rows)
+            result['phase']='actual-mux-full-decode';result['media']=mux_decode(stage,320)
+            result['whole_trial_resources']=resource_usage(group)
+            result['whole_trial_seconds']=time.monotonic()-trial_started
+            result['complete']=True;result['phase']='complete'
+            save(stage/'results/result.json',result)
+            write_packet(output,{'schema':1,'kind':'complete','frames':320,'full_decode':True,'stereo':True})
+        return 0
+    except Exception as error:
+        result['error_class']=type(error).__name__
+        import traceback
+        result['error_location']=[{'function':frame.name,'line':frame.lineno}
+                                  for frame in traceback.extract_tb(error.__traceback__)[-4:]]
+        if not (stage/'results/result.json').exists():save(stage/'results/result.json',result)
+        print(json.dumps({'phase':result['phase'],'complete':False,'error_class':type(error).__name__}),flush=True)
+        return 1
+    finally:
+        if observer is not None:observer.close()
+
+
+if __name__=='__main__':
+    def interrupted(*_):raise TimeoutError('finite diagnostic interrupted')
+    signal.signal(signal.SIGTERM,interrupted);signal.signal(signal.SIGINT,interrupted)
+    raise SystemExit(run(Path(__file__).resolve().parent))

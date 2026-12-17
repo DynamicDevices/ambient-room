@@ -567,9 +567,17 @@ bindChairVisibility(chair,document.querySelector('#chair-visibility'),()=>{rende
           benchScreen.map=previous.map;benchScreen.emissiveMap=previous.emissiveMap;
           benchScreen.needsUpdate=true;texture.dispose();
         }
-      },render(snapshot,seconds,layer=null,linear=false,playback=null){
+      },benchmarkFrame(snapshot,seconds,playback=null){
+        const autoReset=renderer.info.autoReset;renderer.info.autoReset=false;renderer.info.reset();
+        const started=performance.now();
+        try{
+          const result=this.render(snapshot,seconds,null,false,playback,false);
+          return {...result,ms:performance.now()-started,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+        }finally{renderer.info.autoReset=autoReset;}
+      },render(snapshot,seconds,layer=null,linear=false,playback=null,readout=true){
         if(!Number.isFinite(seconds)||seconds<0)throw new TypeError('Finite capture time required');
         if(typeof linear!=='boolean')throw new TypeError('Boolean linear export required');
+        if(typeof readout!=='boolean'||!readout&&(linear||layer!==null))throw new TypeError('Explicit full-frame draw-only mode required');
         if(layer!==null&&!Object.hasOwn(layers,layer))throw new TypeError('Known scene layer required');
         const now=Date.now(),validated=roomSnapshot(snapshot,now);
         if(!validated)throw new TypeError('Validated room snapshot required');
@@ -605,6 +613,7 @@ bindChairVisibility(chair,document.querySelector('#chair-visibility'),()=>{rende
           // Commit only after drawing succeeds. A failed candidate must not
           // suppress the next frame's required shadow update.
           completedShadowKey=shadowKey;
+          if(!readout)return {width:profile.width,height:profile.height};
           if(linear)return linearResult(pixels);
           return {width:profile.width,height:profile.height,png:canvas.toDataURL('image/png')};
         }
