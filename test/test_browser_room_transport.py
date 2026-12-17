@@ -26,6 +26,32 @@ def header(index=0):
 
 
 class TransportTests(unittest.TestCase):
+    def test_target_retains_per_channel_watermarks_across_optional_absence(self):
+        newer=json.loads(RAW)
+        for row in newer['records']:
+            row['observed_at']=datetime.datetime.fromtimestamp((AT+1)/1000,datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
+            row['expires_at']=AT+90001
+        current=json.dumps(newer,separators=(',',':')).encode()
+        for variant in ['older','conflict','colour-after-absence']:
+            receiver=VideoReceiver(SOURCE,10)
+            def admit(raw,index):
+                key=receiver.remember(raw,AT+10)
+                return receiver.admit(dict(header(index),observation_sha256=key),PAYLOAD,
+                                      now_ms=AT+10,mono=10+index*.05+.001,connected=True)
+            admit(current,0);admit(current,1)
+            bad=RAW;index=2
+            changed=json.loads(current)
+            if variant=='conflict':
+                changed['records'][0]['value']='on';bad=json.dumps(changed).encode()
+            if variant=='colour-after-absence':
+                absent=dict(changed,records=[r for r in changed['records'] if r['channel']!='cheerlights.color'])
+                admit(json.dumps(absent).encode(),2);index=3
+                old=next(r for r in json.loads(RAW)['records'] if r['channel']=='cheerlights.color')
+                changed['records']=[old if r['channel']=='cheerlights.color' else r for r in changed['records']]
+                bad=json.dumps(changed).encode()
+            with self.assertRaisesRegex(ValueError,'regressing'):admit(bad,index)
+            with self.assertRaises(ValueError):receiver.finish(index)
+
     def test_only_absent_decorative_colour_is_optional(self):
         original=json.loads(RAW)
         def without(channel):

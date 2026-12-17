@@ -5,28 +5,11 @@ import {originalRoomFixture} from './room-export-fixtures.mjs';
 import {LIVE_ROOM_CHANNELS,roomSnapshot} from '../public/room-contract.js';
 
 const marker='window.__ambientRoomCapture=Object.freeze({';
-export const benchmarkHook=`benchmarkFrame(snapshot,seconds){
-  const descriptor=Object.getOwnPropertyDescriptor(canvas,'toDataURL');
-  const autoReset=renderer.info.autoReset;
-  try{
-    // Measure real completed GPU drawing, not PNG export. No settings,
-    // renderer geometry, shaders, shadows or security controls are changed.
-    Object.defineProperty(canvas,'toDataURL',{configurable:true,value:()=>null});
-    renderer.info.autoReset=false;renderer.info.reset();
-    const started=performance.now();this.render(snapshot,seconds,null,false);
-    renderer.getContext().finish();
-    return {width:profile.width,height:profile.height,ms:performance.now()-started,
-      calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,points:renderer.info.render.points};
-  }finally{
-    renderer.info.autoReset=autoReset;
-    if(descriptor)Object.defineProperty(canvas,'toDataURL',descriptor);
-    else delete canvas.toDataURL;
-  }
-},`;
 export function withRenderBenchmark(source,faceSize=1024){
   assert.equal(typeof source,'string');assert.equal(source.split(marker).length,2,'Exact offline capture hook required');
   assert.ok([512,1024].includes(faceSize),'Explicit512/1024 sampling comparison only');
-  let candidate=source.replace(marker,marker+benchmarkHook);
+  assert.equal((source.match(/\bbenchmarkFrame\(/g)??[]).length,1,'One built-in completed-GPU benchmark required');
+  let candidate=source;
   if(faceSize===512){
     const profile='faceSize:capturePreview?128:1024';
     assert.equal(source.split(profile).length,2,'Exact capture profile required');

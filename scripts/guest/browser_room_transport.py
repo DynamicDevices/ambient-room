@@ -10,6 +10,10 @@ import hashlib
 import json
 import math
 import struct
+import errno
+import os
+import select
+import stat
 
 from room_state import MAX_SNAPSHOT_BYTES, TOPICS, record, unique
 
@@ -45,6 +49,63 @@ def exact_read(stream, count):
             raise EOFError('closed or truncated transport')
         result.extend(chunk)
     return bytes(result)
+
+
+class DeadlineFIFO:
+    """Nonblocking, bounded FIFO I/O; remaining() also checks grant expiry."""
+    def __init__(self, path, mode, remaining):
+        require(mode in ('r', 'w'), 'FIFO direction required')
+        self.remaining, self.fd, self.seen = remaining, None, False
+        flags = (os.O_RDONLY if mode == 'r' else os.O_WRONLY) | os.O_NONBLOCK | os.O_NOFOLLOW
+        while self.fd is None:
+            remaining()
+            try:
+                self.fd = os.open(path, flags)
+            except OSError as error:
+                if mode != 'w' or error.errno != errno.ENXIO:
+                    raise
+                select.select([], [], [], min(.05, remaining()))
+        if not stat.S_ISFIFO(os.fstat(self.fd).st_mode):
+            self.close()
+            raise ValueError('named FIFO required')
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+    def read(self, count):
+        while True:
+            self.remaining()
+            try:
+                data = os.read(self.fd, count)
+                if data:
+                    self.seen = True
+                    return data
+                if self.seen:
+                    return b''
+                # A reader may open before the first writer. Never confuse
+                # this handshake with a closed/truncated established stream.
+                select.select([], [], [], min(.05, self.remaining()))
+            except BlockingIOError:
+                select.select([self.fd], [], [], min(.05, self.remaining()))
+
+    def write(self, data):
+        while True:
+            self.remaining()
+            try:
+                return os.write(self.fd, data)
+            except BlockingIOError:
+                select.select([], [self.fd], [], min(.05, self.remaining()))
+
+    def flush(self):
+        self.remaining()
 
 
 def read_packet(stream):
@@ -111,6 +172,7 @@ class VideoReceiver:
         require(digest(source_sha) and finite(origin_mono), 'exact source and monotonic origin required')
         self.source_sha, self.origin_mono = source_sha, origin_mono
         self.observations, self.sequence, self.bytes = {}, 0, 0
+        self.watermarks = {}
         self.failed, self.ended = False, False
 
     def remember(self, original_bytes, now_ms):
@@ -142,10 +204,17 @@ class VideoReceiver:
                     'encoded payload identity mismatch')
             key = header['observation_sha256']
             require(digest(key) and key in self.observations, 'observation was not emitted by this reader')
-            fresh_observation(self.observations[key], now_ms)
+            snapshot = fresh_observation(self.observations[key], now_ms)
+            for row in snapshot['records']:
+                before = self.watermarks.get(row['channel'])
+                require(before is None or row['observed_at'] > before['observed_at']
+                        or row['observed_at'] == before['observed_at'] and row == before,
+                        'regressing or conflicting source observation')
             require(finite(mono) and mono >= self.origin_mono, 'monotonic clock discontinuity')
             lag = (mono - self.origin_mono) * 1000 - self.sequence * 50
             require(0 <= lag <= MAX_LAG_MS, 'future or late video frame')
+            for row in snapshot['records']:
+                self.watermarks[row['channel']] = dict(row)
             self.sequence += 1
             self.bytes += len(payload)
             return {'sequence': header['sequence'], 'pts_us': header['pts_us'], 'lag_ms': lag}

@@ -11,6 +11,39 @@ const bytes=Buffer.from(JSON.stringify({schema:1,records:Object.keys(LIVE_ROOM_C
 const now={earliest:at+100,latest:at+110},payload=Buffer.from([0,0,0,1,0x65]);
 const header=(sequence=0)=>({schema:1,kind:'video',sequence,pts_us:sequence*50000,duration_us:50000,keyframe:sequence===0,source_sha256:source,observation_sha256:sha(bytes),payload_sha256:sha(payload)});
 
+test('target rejects older and conflicting observations, retaining colour watermark across absence',()=>{
+ const newer=JSON.parse(bytes);for(const row of newer.records){row.observed_at=new Date(at+1).toISOString();row.expires_at=at+90001;}
+ const current=Buffer.from(JSON.stringify(newer));
+ const absent=Buffer.from(JSON.stringify({...newer,records:newer.records.filter(r=>r.channel!=='cheerlights.color')}));
+ for(const variant of ['older','conflict','colour-after-absence']){
+  const receiver=new VideoAdmission(source);
+  const admit=(raw,i)=>receiver.accept({header:{...header(i),observation_sha256:sha(raw)},payload},raw,now,{renderStartedMonoMs:i*50,admittedMonoMs:i*50+1});
+  admit(current,0);admit(current,1); // Equal, identical observations remain idempotent.
+  let bad=bytes,index=2;
+  if(variant==='conflict'){
+   const changed=structuredClone(newer);changed.records[0].value='on';bad=Buffer.from(JSON.stringify(changed));
+  }
+  if(variant==='colour-after-absence'){
+   admit(absent,2);index=3;
+   const changed=structuredClone(newer);const old=JSON.parse(bytes).records.find(r=>r.channel==='cheerlights.color');
+   changed.records=changed.records.map(r=>r.channel==='cheerlights.color'?old:r);bad=Buffer.from(JSON.stringify(changed));
+  }
+  assert.throws(()=>admit(bad,index),/Regressing/);
+  assert.throws(()=>admit(current,index),/failed/);
+ }
+});
+
+test('JavaScript admission enforces the same finite 320 frames as Python',()=>{
+ const receiver=new VideoAdmission(source);
+ for(let i=0;i<320;i++)receiver.accept({header:header(i),payload},bytes,now,{renderStartedMonoMs:0,admittedMonoMs:1});
+ assert.deepEqual(receiver.finish(320),{frames:320,bytes:320*payload.length});
+ const excess=new VideoAdmission(source);
+ for(let i=0;i<320;i++)excess.accept({header:header(i),payload},bytes,now,{renderStartedMonoMs:0,admittedMonoMs:1});
+ assert.throws(()=>excess.accept({header:header(320),payload},bytes,now,{renderStartedMonoMs:0,admittedMonoMs:1}),/excessive/);
+ assert.throws(()=>excess.finish(321));
+ assert.throws(()=>new VideoAdmission(source).finish(321));
+});
+
 test('clock interval retains asymmetric round-trip uncertainty',()=>{
  const clock=clockBounds({sentWallMs:1000,receivedWallMs:1020,sentMonoMs:10,receivedMonoMs:30,remoteWallMs:1110});
  assert.deepEqual(remoteNowBounds(clock,{wallMs:1040,monoMs:50}),{earliest:1129,latest:1151});

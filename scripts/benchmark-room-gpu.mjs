@@ -29,7 +29,10 @@ const result=await withOfflineRoomCapture(async({capture,benchmarkFrame,benchmar
   for(let index=0;index<320;index+=20)await benchmarkFrame(benchmarkValues(index),index/20);
   const ms=[],draws=[],beforeCPU=await benchmarkCPU(),started=performance.now();
   for(let index=0;index<320;index+=profileOnly?20:1){
-    const frame=await benchmarkFrame(benchmarkValues(index),index/20);ms.push(frame.ms);draws.push({index,calls:frame.calls,triangles:frame.triangles,points:frame.points});
+    const frame=await benchmarkFrame(benchmarkValues(index),index/20);
+    assert.equal(frame.gpu_completion_barrier,true,'Completed GPU measurement required');
+    assert.ok(Number.isFinite(frame.points),'Complete draw counters required');
+    ms.push(frame.ms);draws.push({index,calls:frame.calls,triangles:frame.triangles,points:frame.points});
     if(index===0||index===159)console.log(JSON.stringify({phase:'render-timing-advanced',frames:index+1}));
   }
   const wall=performance.now()-started,afterCPU=await benchmarkCPU(),sorted=[...ms].sort((a,b)=>a-b);

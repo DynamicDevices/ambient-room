@@ -572,7 +572,9 @@ bindChairVisibility(chair,document.querySelector('#chair-visibility'),()=>{rende
         const started=performance.now();
         try{
           const result=this.render(snapshot,seconds,null,false,playback,false);
-          return {...result,ms:performance.now()-started,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+          renderer.getContext().finish();
+          return {...result,ms:performance.now()-started,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
+            points:renderer.info.render.points,gpu_completion_barrier:true};
         }finally{renderer.info.autoReset=autoReset;}
       },render(snapshot,seconds,layer=null,linear=false,playback=null,readout=true){
         if(!Number.isFinite(seconds)||seconds<0)throw new TypeError('Finite capture time required');

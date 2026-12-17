@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {TextDecoder} from 'node:util';
-import {roomSnapshot,ROOM_MAX_SNAPSHOT_BYTES,LIVE_ROOM_CHANNELS} from '../public/room-contract.js';
+import {roomSnapshot,ROOM_MAX_SNAPSHOT_BYTES,LIVE_ROOM_CHANNELS,acceptRoomRecord} from '../public/room-contract.js';
 
 export const MAX_ENCODED_BYTES=16*1024*1024;
 export const FRAME_US=50000;
@@ -99,24 +99,27 @@ export class PacketDecoder {
 
 const videoFields=['schema','kind','sequence','pts_us','duration_us','keyframe','source_sha256','observation_sha256','payload_sha256'];
 export class VideoAdmission {
- #source;#next=0;#bytes=0;#failed=false;#ended=false;
+ #source;#next=0;#bytes=0;#failed=false;#ended=false;#watermarks=new Map();
  constructor(sourceSha){assert(digest(sourceSha),'Exact renderer/source digest required');this.#source=sourceSha;}
  accept({header:h,payload},observationBytes,nowBounds,{renderStartedMonoMs,admittedMonoMs}){
   assert(!this.#failed&&!this.#ended,'Video already failed or ended');
   try{
   assert(h&&Object.keys(h).length===videoFields.length&&videoFields.every(k=>Object.hasOwn(h,k)),'Exact video header required');
   assert(h.schema===1&&h.kind==='video'&&h.source_sha256===this.#source,'Wrong renderer/source');
-  assert(Number.isSafeInteger(h.sequence)&&h.sequence===this.#next,'Missing or reordered frame');
+  assert(Number.isSafeInteger(h.sequence)&&h.sequence===this.#next&&this.#next<320,'Missing, reordered or excessive frame');
   assert(h.pts_us===this.#next*FRAME_US&&h.duration_us===FRAME_US,'Wrong20fps timestamps');
   assert(typeof h.keyframe==='boolean'&&(this.#next!==0||h.keyframe),'First frame must be a keyframe');
   assert(Buffer.isBuffer(payload)&&payload.length>0&&this.#bytes+payload.length<=MAX_ENCODED_BYTES,'Encoded reply overflow');
   assert(digest(h.payload_sha256)&&sha(payload)===h.payload_sha256,'Encoded payload identity mismatch');
   assert(finite(renderStartedMonoMs)&&finite(admittedMonoMs)&&admittedMonoMs>=renderStartedMonoMs&&admittedMonoMs-renderStartedMonoMs<=MAX_LAG_MS,'Late or discontinuous frame');
-  freshObservation(observationBytes,nowBounds,h.observation_sha256);
+  const {snapshot}=freshObservation(observationBytes,nowBounds,h.observation_sha256);
+  assert(snapshot.records.every(row=>acceptRoomRecord(this.#watermarks.get(row.channel),row,nowBounds.earliest)),
+    'Regressing or conflicting source observation');
   // Commit counters only after every check, including target-side freshness.
+  for(const row of snapshot.records)this.#watermarks.set(row.channel,Object.freeze({...row}));
   this.#next++;this.#bytes+=payload.length;
   return {sequence:h.sequence,pts_us:h.pts_us};
   }catch(error){this.#failed=true;throw error;}
  }
- finish(expectedFrames){this.#ended=true;assert(!this.#failed&&Number.isSafeInteger(expectedFrames)&&expectedFrames>0&&this.#next===expectedFrames,'Incomplete or failed video');return {frames:this.#next,bytes:this.#bytes};}
+ finish(expectedFrames){this.#ended=true;assert(!this.#failed&&Number.isSafeInteger(expectedFrames)&&expectedFrames>0&&expectedFrames<=320&&this.#next===expectedFrames,'Incomplete or failed video');return {frames:this.#next,bytes:this.#bytes};}
 }

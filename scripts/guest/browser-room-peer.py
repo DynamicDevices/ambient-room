@@ -25,15 +25,20 @@ import time
 # The protected stage deliberately has no directory-list permission for the
 # worker (0711). FileFinder scans directory names, so normal sibling imports
 # cannot work there. Keep that control: load only named, root-frozen files.
+def validate_stage(stage):
+    info=stage.lstat()
+    if (stage.parent!=Path('/var/lib/ambient-room/diagnostics') or info.st_uid!=0
+            or not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode)!=0o711):
+        raise PermissionError('root-owned execute-only0711 diagnostic stage required')
+
+
 def load_frozen_modules(stage):
-    info=stage.stat()
-    if stage.parent!=Path('/var/lib/ambient-room/diagnostics') or info.st_uid!=0 or info.st_mode&0o022:
-        raise PermissionError('protected diagnostic stage required')
+    validate_stage(stage)
     path=stage/'closure.json';info=path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
         raise PermissionError('protected closure required')
     closure=json.loads(path.read_bytes())
-    if closure['proposal_sha256']!='8d5058ecb28efd73cfa70cf545539d5cce3d8290af936f14288887da0753c23b' or closure['subject']!='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e':
+    if closure['proposal_sha256']!='9fb8632688791d7bc9f72a61ef849cde5257268dcce7115a3f1d88ca00cc5205' or closure['subject']!='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e':
         raise PermissionError('exact diagnostic grant required')
     for name in ['lamp_state','room_state','lamp_mqtt','room_mqtt','browser_room_transport']:
         path=stage/(name+'.py');info=path.lstat()
@@ -43,10 +48,60 @@ def load_frozen_modules(stage):
         module=importlib.util.module_from_spec(spec);sys.modules[name]=module;spec.loader.exec_module(module)
 
 
-load_frozen_modules(Path(__file__).resolve().parent)
-from browser_room_transport import VideoReceiver, read_packet, write_packet, fresh_observation, require, sha, video_batch
-from room_mqtt import RoomSubscriber
-from room_state import TOPICS
+class PeerDeadline:
+    """Wall expiry and native-stage monotonic guard, including blocking calls."""
+    def __init__(self, expiry, seconds=180):
+        self.expiry=expiry
+        self.end=time.monotonic()+min(seconds,expiry-time.time()-2)
+        self.handler=None
+
+    def remaining(self):
+        left=min(self.end-time.monotonic(),self.expiry-time.time()-2)
+        if left<=0:
+            raise TimeoutError('diagnostic or signed grant deadline reached')
+        return left
+
+    def arm(self):
+        self.remaining()
+        if signal.getitimer(signal.ITIMER_REAL)!=(0.0,0.0):
+            raise RuntimeError('existing process alarm must not be replaced')
+        self.handler=signal.getsignal(signal.SIGALRM)
+        def check(*_):
+            try:self.remaining()
+            except TimeoutError:
+                signal.setitimer(signal.ITIMER_REAL,0)
+                raise
+        signal.signal(signal.SIGALRM,check)
+        signal.setitimer(signal.ITIMER_REAL,min(.1,self.remaining()),.1)
+
+    def close(self):
+        if self.handler is not None:
+            signal.setitimer(signal.ITIMER_REAL,0)
+            signal.signal(signal.SIGALRM,self.handler)
+            self.handler=None
+
+
+class ReconnectProof:
+    """Connection generations are captured under the observer condition lock."""
+    def __init__(self):
+        self.serial=0;self.connect=0;self.disconnect=0;self.uncleared=0
+        self.connected_at=0;self.disconnected_at=0
+
+    def note(self, name, cleared=False):
+        if name not in ('connect','disconnect'):return
+        self.serial+=1
+        if name=='connect':self.connect+=1;self.connected_at=self.serial
+        else:
+            self.disconnect+=1;self.disconnected_at=self.serial
+            if not cleared:self.uncleared+=1
+
+    def baseline(self):
+        return {'serial':self.serial,'uncleared':self.uncleared}
+
+    def recovered(self, baseline, ready):
+        return (ready and self.disconnected_at>baseline['serial']
+                and self.connected_at>self.disconnected_at
+                and self.uncleared==baseline['uncleared'])
 
 
 def save(path, value):
@@ -198,15 +253,17 @@ def mux_decode(stage, frames):
 def run(stage):
     os.umask(0o077)
     result={'schema':1,'complete':False,'actual_state':True,'live_admission':False,'phase':'closure'}
-    observer=None;output=None;trial_started=time.monotonic()
+    observer=None;output=None;deadline=None;trial_started=time.monotonic()
     try:
         require(os.geteuid()!=0 and stage.parent==Path('/var/lib/ambient-room/diagnostics'),'nonroot private diagnostic required')
+        validate_stage(stage)
         info=(stage/'closure.json').stat();require(info.st_uid==0 and not info.st_mode&0o022,'protected closure required')
         closure=json.loads((stage/'closure.json').read_bytes())
-        require(closure['proposal_sha256']=='8d5058ecb28efd73cfa70cf545539d5cce3d8290af936f14288887da0753c23b'
+        require(closure['proposal_sha256']=='9fb8632688791d7bc9f72a61ef849cde5257268dcce7115a3f1d88ca00cc5205'
                 and closure['subject']=='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e','wrong action-bound subject/grant')
         expiry=datetime.datetime.fromisoformat(closure['expires_at'].replace('Z','+00:00')).timestamp()
         require(time.time()+190<expiry,'insufficient grant/teardown window')
+        deadline=PeerDeadline(expiry);deadline.arm()
         for name,expected in closure['files'].items():
             path=stage/name;info=path.stat()
             require(path.parent==stage and not path.is_symlink() and info.st_uid==0 and not info.st_mode&0o022,'source ownership drift')
@@ -225,18 +282,17 @@ def run(stage):
         save(stage/'results/startup.json',{'phase':'protected-peer-booted','source_sha256':closure['renderer_binding_sha256'],'resource_guards':True})
         print(json.dumps({'phase':'protected-peer-booted'}),flush=True)
         result['phase']='paired-fifo-open'
-        with (stage/'out.fifo').open('wb',buffering=0) as output,(stage/'in.fifo').open('rb',buffering=0) as incoming:
+        with DeadlineFIFO(stage/'out.fifo','w',deadline.remaining) as output,DeadlineFIFO(stage/'in.fifo','r',deadline.remaining) as incoming:
             header,payload=read_packet(incoming);require(header=={'schema':1,'kind':'start'} and not payload,'start required')
             result['phase']='prepare-accepted-audio';audio_metadata=prepare_audio(stage)
             password=(Path(os.environ['CREDENTIALS_DIRECTORY'])/'mqtt-password').read_text().strip()
             observer=RoomSubscriber(**config,password=password);password=None
-            condition=threading.Condition();counts={'connect':0,'disconnect':0};cleared=[]
+            condition=threading.Condition();proof=ReconnectProof()
             def wrap(name,original):
                 def callback(*args):
-                    original(*args)
                     with condition:
-                        if name=='connect':counts['connect']+=1
-                        if name=='disconnect':counts['disconnect']+=1;cleared.append(observer.snapshot()['records']==[])
+                        original(*args)
+                        proof.note(name,observer.snapshot()['records']==[])
                         condition.notify_all()
                 return callback
             for name in ['connect','disconnect','message','subscribe']:
@@ -244,16 +300,19 @@ def run(stage):
             result['phase']='original-reader-first-snapshot';observer.start()
             required_channels=set(TOPICS)-{'cheerlights.color'}
             def required_snapshot_ready():
-                return required_channels <= {row['channel'] for row in observer.snapshot()['records']}
+                return observer.state.connected and required_channels <= {row['channel'] for row in observer.snapshot()['records']}
             with condition:ready=condition.wait_for(required_snapshot_ready,timeout=55)
             require(ready,'original complete fresh snapshot absent')
             first=observer.snapshot();fresh_observation(json.dumps(first,separators=(',',':')).encode(),time.time()*1000)
             connection=observer.client.socket();require(connection is not None,'verified TLS socket absent')
             result['tls_version']=connection.version();result['phase']='original-reader-reconnect'
+            with condition:baseline=proof.baseline()
             connection.shutdown(socket.SHUT_RDWR)
-            with condition:ready=condition.wait_for(lambda:counts['connect']>=2 and required_snapshot_ready(),timeout=55)
-            require(ready and cleared and all(cleared),'disconnect/reconnect freshness qualification failed')
-            recovered=observer.snapshot();save(stage/'results/source.json',{'first':first,'recovered':recovered,'counts':counts.copy(),'disconnect_cleared':True})
+            with condition:ready=condition.wait_for(lambda:proof.recovered(baseline,required_snapshot_ready()),timeout=55)
+            require(ready,'disconnect/reconnect freshness qualification failed')
+            recovered=observer.snapshot();save(stage/'results/source.json',{'first':first,'recovered':recovered,
+                'counts':{'connect':proof.connect,'disconnect':proof.disconnect},'disconnect_cleared':True,
+                'forced_baseline':baseline['serial'],'disconnect_generation':proof.disconnected_at,'connect_generation':proof.connected_at})
             result['source_freshness_acceptance']=True;result['disconnect_reconnect_acceptance']=True
             write_packet(output,{'schema':1,'kind':'ready','fresh_channels':len(recovered['records']),
                                  'optional_colour_absent':not any(row['channel']=='cheerlights.color' for row in recovered['records']),
@@ -316,10 +375,17 @@ def run(stage):
         print(json.dumps({'phase':result['phase'],'complete':False,'error_class':type(error).__name__}),flush=True)
         return 1
     finally:
-        if observer is not None:observer.close()
+        try:
+            if observer is not None:observer.close()
+        finally:
+            if deadline is not None:deadline.close()
 
 
 if __name__=='__main__':
+    load_frozen_modules(Path(__file__).resolve().parent)
+    from browser_room_transport import VideoReceiver, read_packet, write_packet, fresh_observation, require, sha, video_batch, DeadlineFIFO
+    from room_mqtt import RoomSubscriber
+    from room_state import TOPICS
     def interrupted(*_):raise TimeoutError('finite diagnostic interrupted')
     signal.signal(signal.SIGTERM,interrupted);signal.signal(signal.SIGINT,interrupted)
     raise SystemExit(run(Path(__file__).resolve().parent))
