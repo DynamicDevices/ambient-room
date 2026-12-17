@@ -13,7 +13,26 @@ export const MAX_LAG_MS=2000;
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
 const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
-const decoder=new TextDecoder('utf-8',{fatal:true});
+const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+
+function strictJSON(bytes){
+ const text=decoder.decode(bytes),value=JSON.parse(text),stack=[];
+ // JSON.parse first establishes valid grammar. Scan its tokens iteratively to
+ // retain duplicate-key evidence (including escaped aliases) before returning.
+ const tokens=text.matchAll(/"(?:\\[\s\S]|[^"\\])*"|[{}\[\]:,]|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g);
+ for(const [token] of tokens){
+  if(token==='{')stack.push({keys:new Set(),key:true});
+  else if(token==='[')stack.push(null);
+  else if(token==='}'||token===']')stack.pop();
+  else if(token===':'){if(stack.at(-1))stack.at(-1).key=false;}
+  else if(token===','){if(stack.at(-1))stack.at(-1).key=true;}
+  else if(token[0]==='"'&&stack.at(-1)?.key){
+   const key=JSON.parse(token),frame=stack.at(-1);
+   assert(!frame.keys.has(key),'Duplicate JSON key');frame.keys.add(key);
+  }
+ }
+ return value;
+}
 
 // One timestamp from the remote side was sampled somewhere in this local
 // round trip. Keep the whole offset interval, never assume equal host clocks.
@@ -42,7 +61,7 @@ export function freshObservation(bytes,{earliest,latest},expectedSha){
  assert(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=ROOM_MAX_SNAPSHOT_BYTES,'Bounded snapshot bytes required');
  assert(finite(earliest)&&finite(latest)&&earliest<=latest,'Bounded current clock required');
  if(expectedSha!==undefined)assert(digest(expectedSha)&&sha(bytes)===expectedSha,'Observation identity mismatch');
- const value=JSON.parse(decoder.decode(bytes)),snapshot=roomSnapshot(value,earliest);
+ const value=strictJSON(bytes),snapshot=roomSnapshot(value,earliest);
  assert(snapshot,'Invalid room snapshot');
  const present=new Set(snapshot.records.map(row=>row.channel));
  assert(Object.keys(LIVE_ROOM_CHANNELS).filter(channel=>channel!=='cheerlights.color').every(channel=>present.has(channel)),
@@ -83,26 +102,30 @@ export function videoBatch(frames){
 }
 
 export class PacketDecoder {
- #buffer=Buffer.alloc(0);#failed=false;#ended=false;
+ #prefix=Buffer.alloc(8);#used=0;#buffer=null;#failed=false;#ended=false;
  push(chunk){
   assert(!this.#failed&&!this.#ended,'Decoder already failed or ended');
   try{
    assert(Buffer.isBuffer(chunk),'Binary input required');
-   assert(this.#buffer.length+chunk.length<=8+ROOM_MAX_SNAPSHOT_BYTES+MAX_ENCODED_BYTES,'Transport queue exceeds one bounded packet');
-   this.#buffer=Buffer.concat([this.#buffer,chunk]);
-   if(this.#buffer.length<8)return null;
-   const h=this.#buffer.readUInt32BE(0),p=this.#buffer.readUInt32BE(4);
-   assert(h>0&&h<=ROOM_MAX_SNAPSHOT_BYTES&&p<=MAX_ENCODED_BYTES,'Invalid packet size');
-   const size=8+h+p;
-   if(this.#buffer.length<size)return null;
-   assert.equal(this.#buffer.length,size,'One packet per acknowledgement; no queued frames');
-   const header=JSON.parse(decoder.decode(this.#buffer.subarray(8,8+h)));
+   assert(this.#used+chunk.length<=8+ROOM_MAX_SNAPSHOT_BYTES+MAX_ENCODED_BYTES,'Transport queue exceeds one bounded packet');
+   let offset=0;
+   if(this.#used<8){
+    const take=Math.min(8-this.#used,chunk.length);chunk.copy(this.#prefix,this.#used,0,take);this.#used+=take;offset=take;
+    if(this.#used<8)return null;
+    const h=this.#prefix.readUInt32BE(0),p=this.#prefix.readUInt32BE(4);
+    assert(h>0&&h<=ROOM_MAX_SNAPSHOT_BYTES&&p<=MAX_ENCODED_BYTES,'Invalid packet size');
+    this.#buffer=Buffer.alloc(8+h+p);this.#prefix.copy(this.#buffer);
+   }
+   assert(this.#used+chunk.length-offset<=this.#buffer.length,'One packet per acknowledgement; no queued frames');
+   chunk.copy(this.#buffer,this.#used,offset);this.#used+=chunk.length-offset;
+   if(this.#used<this.#buffer.length)return null;
+   const h=this.#buffer.readUInt32BE(0),header=strictJSON(this.#buffer.subarray(8,8+h));
    assert(header&&typeof header==='object'&&!Array.isArray(header),'Object header required');
-   const payload=Buffer.from(this.#buffer.subarray(8+h));this.#buffer=Buffer.alloc(0);
+   const payload=this.#buffer.subarray(8+h);this.#buffer=null;this.#used=0;
    return {header,payload};
-  }catch(error){this.#failed=true;this.#buffer=Buffer.alloc(0);throw error;}
+  }catch(error){this.#failed=true;this.#buffer=null;this.#used=0;throw error;}
  }
- end(){this.#ended=true;assert(!this.#failed&&this.#buffer.length===0,'Failed or truncated transport');}
+ end(){this.#ended=true;assert(!this.#failed&&this.#used===0,'Failed or truncated transport');}
 }
 
 const videoFields=['schema','kind','sequence','pts_us','duration_us','keyframe','source_sha256','observation_sha256','payload_sha256'];

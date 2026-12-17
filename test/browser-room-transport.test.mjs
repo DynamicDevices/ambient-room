@@ -5,11 +5,45 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {LIVE_ROOM_CHANNELS,roomSource} from '../public/room-contract.js';
-import {clockBounds,remoteNowBounds,freshObservation,encodePacket,PacketDecoder,VideoAdmission,MAX_ENCODED_BYTES} from '../scripts/browser-room-transport.mjs';
+import {clockBounds,remoteNowBounds,freshObservation,encodePacket,PacketDecoder,VideoAdmission,MAX_ENCODED_BYTES,videoBatch} from '../scripts/browser-room-transport.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex'),source='a'.repeat(64),at=1700000000000;
 const bytes=Buffer.from(JSON.stringify({schema:1,records:Object.keys(LIVE_ROOM_CHANNELS).map(channel=>({schema:1,channel,value:'unknown',source:roomSource(channel),observed_at:new Date(at).toISOString(),expires_at:at+90000}))}));
 const now={earliest:at+100,latest:at+110},payload=Buffer.from([0,0,0,1,0x65]);
 const header=(sequence=0)=>({schema:1,kind:'video',sequence,pts_us:sequence*50000,duration_us:50000,keyframe:sequence===0,source_sha256:source,observation_sha256:sha(bytes),payload_sha256:sha(payload)});
+
+test('one/four-frame JavaScript batches round trip through Python with exact bounds',()=>{
+ const packets=[1,4].map(count=>{
+  const batch=videoBatch(Array.from({length:count},(_,i)=>({header:header(i),payload})));
+  return encodePacket(batch.header,batch.payload).toString('base64');
+ });
+ const code="import base64,io,json,sys\nfrom browser_room_transport import read_packet,video_batch\nresult=[]\nfor raw in json.load(sys.stdin):\n h,p=read_packet(io.BytesIO(base64.b64decode(raw)));rows=video_batch(h,p);result.append([[v['sequence'],b.hex()] for v,b in rows])\n for bad in [p+b'x',p[:-1]]:\n  try:video_batch(h,bad);raise AssertionError('bad length accepted')\n  except ValueError:pass\nprint(json.dumps(result))";
+ const actual=spawnSync('python3',['-B','-c',code],{cwd:new URL('../scripts/guest/',import.meta.url),input:JSON.stringify(packets),encoding:'utf8',timeout:10000,maxBuffer:4096});
+ assert.equal(actual.status,0,actual.stderr);assert.deepEqual(JSON.parse(actual.stdout),[1,4].map(count=>Array.from({length:count},(_,i)=>[i,payload.toString('hex')])));
+ for(const frames of [[],Array.from({length:5},()=>({header:header(),payload})),[{header:header(),payload:Buffer.alloc(MAX_ENCODED_BYTES+1)}]])assert.throws(()=>videoBatch(frames));
+});
+
+test('both parsers reject duplicate keys, escaped aliases and non-UTF8 JSON',()=>{
+ const raw=[Buffer.from('{"x":1,"x":2}'),Buffer.from('{"x":1,"\\u0078":2}'),Buffer.from('{"a":[{"x":1,"x":2}]}'),Buffer.from('{"x":NaN}'),Buffer.from('{"x":Infinity}'),Buffer.from('\ufeff{"x":1}'),Buffer.from('{"x":1}','utf16le'),Buffer.from([0xff,0xfe,0x7b,0,0x7d,0]),Buffer.from([0xff,0xfe,0,0,0x7b,0,0,0])];
+ const packed=raw.map(body=>{const sizes=Buffer.alloc(8);sizes.writeUInt32BE(body.length);return Buffer.concat([sizes,body]);});
+ for(const packet of packed)assert.throws(()=>new PacketDecoder().push(packet));
+ const duplicate=Buffer.from(bytes.toString().replace('"schema":1','"schema":1,"schema":1'));
+ assert.throws(()=>freshObservation(duplicate,now),/Duplicate/);
+ const code="import base64,io,json,sys\nfrom browser_room_transport import read_packet\nresult=[]\nfor packet in json.load(sys.stdin):\n try:read_packet(io.BytesIO(base64.b64decode(packet)));result.append(True)\n except (ValueError,UnicodeError):result.append(False)\nprint(json.dumps(result))";
+ const actual=spawnSync('python3',['-B','-c',code],{cwd:new URL('../scripts/guest/',import.meta.url),input:JSON.stringify(packed.map(p=>p.toString('base64'))),encoding:'utf8',timeout:10000,maxBuffer:4096});
+ assert.equal(actual.status,0,actual.stderr);assert.deepEqual(JSON.parse(actual.stdout),raw.map(()=>false));
+ const good=encodePacket({x:'literal braces {,} and quote "',a:[{x:1},{x:2}]});
+ assert.deepEqual(new PacketDecoder().push(good).header,{x:'literal braces {,} and quote "',a:[{x:1},{x:2}]});
+});
+
+test('large fragmented packets are copied into one bounded allocation',()=>{
+ const body=Buffer.alloc(2*1024*1024,65),packet=encodePacket({kind:'large'},body),parser=new PacketDecoder();
+ const concat=Buffer.concat;let copies=0,result;
+ try{
+  Buffer.concat=(...args)=>{copies++;return concat(...args);};
+  for(let offset=0;offset<packet.length;offset+=31){const value=parser.push(packet.subarray(offset,offset+31));if(value)result=value;}
+ }finally{Buffer.concat=concat;}
+ assert.equal(copies,0);assert(result.payload.equals(body));parser.end();
+});
 
 test('target rejects older and conflicting observations, retaining colour watermark across absence',()=>{
  const newer=JSON.parse(bytes);for(const row of newer.records){row.observed_at=new Date(at+1).toISOString();row.expires_at=at+90001;}

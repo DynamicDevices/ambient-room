@@ -33,6 +33,10 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def invalid_json_constant(value):
+    raise ValueError('nonfinite JSON constant refused')
+
+
 def digest(value):
     return isinstance(value, str) and len(value) == 64 and all(c in '0123456789abcdef' for c in value)
 
@@ -112,7 +116,8 @@ def read_packet(stream):
     header_bytes, payload_bytes = struct.unpack('!II', exact_read(stream, 8))
     require(0 < header_bytes <= MAX_SNAPSHOT_BYTES and payload_bytes <= MAX_ENCODED_BYTES,
             'packet size exceeds existing guards')
-    header = json.loads(exact_read(stream, header_bytes), object_pairs_hook=unique)
+    header = json.loads(exact_read(stream, header_bytes).decode('utf-8'), object_pairs_hook=unique,
+                        parse_constant=invalid_json_constant)
     require(type(header) is dict, 'object header required')
     return header, exact_read(stream, payload_bytes)
 
@@ -152,7 +157,7 @@ def video_batch(header, payload):
 def fresh_observation(raw, now_ms):
     require(type(raw) is bytes and 0 < len(raw) <= MAX_SNAPSHOT_BYTES and finite(now_ms),
             'bounded original observation required')
-    snapshot = json.loads(raw, object_pairs_hook=unique)
+    snapshot = json.loads(raw.decode('utf-8'), object_pairs_hook=unique, parse_constant=invalid_json_constant)
     require(type(snapshot) is dict and set(snapshot) == {'schema', 'records'}
             and type(snapshot['schema']) is int and snapshot['schema'] == 1
             and type(snapshot['records']) is list and len(snapshot['records']) in (len(TOPICS)-1, len(TOPICS)),

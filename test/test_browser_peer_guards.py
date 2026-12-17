@@ -4,6 +4,9 @@ import importlib.util
 import json
 import array
 import math
+import io
+import datetime
+from contextlib import ExitStack
 import os
 from fractions import Fraction
 from pathlib import Path
@@ -27,6 +30,108 @@ peer.sha=sha
 
 
 class PeerGuards(unittest.TestCase):
+    def test_frozen_loader_success_restores_test_module_bindings(self):
+        names=['lamp_state','room_state','lamp_mqtt','room_mqtt','browser_room_transport']
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp);stage=base/'stage';stage.mkdir(mode=0o711)
+            raw=b'FROZEN_BOUND_MARKER = True\n'
+            files={name+'.py':sha(raw) for name in names}
+            for name in files:
+                (stage/name).write_bytes(raw);(stage/name).chmod(0o644)
+            (stage/'closure.json').write_text(json.dumps({'proposal_sha256':'2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078',
+                'subject':'codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e','files':files}))
+            (stage/'closure.json').chmod(0o644)
+            lstat=Path.lstat
+            def owned(path,*args,**kwargs):
+                info=lstat(path,*args,**kwargs);return SimpleNamespace(st_uid=0,st_mode=info.st_mode)
+            with patch.object(peer,'Path',side_effect=lambda path:base if path=='/var/lib/ambient-room/diagnostics' else Path(path)),\
+                 patch.object(Path,'lstat',owned),patch.dict(sys.modules):
+                peer.load_frozen_modules(stage)
+                self.assertTrue(all(sys.modules[name].FROZEN_BOUND_MARKER for name in names))
+
+    def test_mocked_peer_command_reconnect_completion_and_start_failure(self):
+        # Unit orchestration only: no MQTT, credentials, cgroups or media access.
+        from room_state import TOPICS, source
+        from browser_room_transport import fresh_observation, video_batch, VIDEO_FIELDS
+        for invalid_start in [False,True]:
+            with self.subTest(invalid_start=invalid_start),tempfile.TemporaryDirectory() as tmp:
+                base=Path(tmp);stage=base/'stage';stage.mkdir();(stage/'results').mkdir()
+                ca=base/'ca';ca.write_bytes(b'fixture-ca')
+                config=base/'config';config_bytes=json.dumps({'host':'fixture','username':'fixture','topic':TOPICS['lights.tall'],'ca_file':str(ca)}).encode();config.write_bytes(config_bytes)
+                audio=b'fixture-audio';(stage/'accepted.m4a').write_bytes(audio);(stage/'accepted.m4a').chmod(0o644)
+                hashes={audio:'d914dff4eab0b5999af96974152581fbf35e524175a3f43630939cff02a93bef',
+                    config_bytes:'e2249975786a3c4f30878421f1dee30d162941150c9e6d37876600b0e22799d6',
+                    b'fixture-ca':'62e376f17588859bdeb4e90d28790dcf31beb5ef38d7c3a66eddd7d1064f6d51'}
+                closure={'proposal_sha256':'2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078',
+                    'subject':'codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e',
+                    'expires_at':datetime.datetime.fromtimestamp(time.time()+600,datetime.timezone.utc).isoformat(),
+                    'renderer_binding_sha256':'a'*64,'files':{'accepted.m4a':hashes[audio]}}
+                (stage/'closure.json').write_text(json.dumps(closure))
+                (stage/'closure.json').chmod(0o644)
+                credentials=base/'credentials';credentials.mkdir();(credentials/'mqtt-password').write_text('synthetic-fixture-only')
+                proc=base/'proc-cgroup';proc.write_text('0::/fixture\n');group=base/'cgroup/fixture';group.mkdir(parents=True)
+                for name,value in [('cpu.max','100000 100000'),('memory.max',str(512*1024*1024)),('memory.swap.max','0'),('pids.max','32')]:
+                    (group/name).write_text(value)
+                at=int(time.time()*1000)-100
+                records=[dict(schema=1,channel=channel,value='unknown',source=source(channel),
+                    observed_at=datetime.datetime.fromtimestamp(at/1000,datetime.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z'),expires_at=at+90000)
+                    for channel in TOPICS if channel!='cheerlights.color']
+                state=SimpleNamespace(lock=threading.RLock(),connected=False,current={},received={})
+                def connect(*_):state.connected=True;state.current.update({r['channel']:r for r in records});state.received.update({r['channel']:1 for r in records})
+                def disconnect(*_):state.connected=False;state.current.clear();state.received.clear()
+                client=SimpleNamespace(on_connect=connect,on_disconnect=disconnect,on_message=lambda *_:None,on_subscribe=lambda *_:None,_thread=None)
+                def reconnect(*_):client.on_disconnect();client.on_connect()
+                client.socket=lambda:SimpleNamespace(version=lambda:'TLSv1.3',shutdown=reconnect)
+                observer=SimpleNamespace(client=client,state=state,start=lambda:client.on_connect(),close=Mock(),snapshot=lambda:{'schema':1,'records':records if state.connected else []})
+                receiver=Mock();receiver.remember.return_value='b'*64
+                receiver.admit.side_effect=[{'sequence':0,'lag_ms':1},{'sequence':1,'lag_ms':1}]
+                receiver.finish.return_value={'frames':320,'bytes':2}
+                frame_header={key:0 for key in VIDEO_FIELDS};frame_header['kind']='video'
+                batch={'schema':1,'kind':'video_batch','frames':[{'header':frame_header,'bytes':1}]}
+                commands=[({'schema':True if invalid_start else 1,'kind':'start'},b''),
+                    ({'schema':1,'kind':'clock','nonce':'fixture'},b''),({'schema':1,'kind':'begin'},b''),({'schema':1,'kind':'state'},b''),
+                    (frame_header,b'x'),(batch,b'y'),({'schema':1,'kind':'finish','frames':320},b'')]
+                packets=[]
+                def write(output,header,payload=b''):
+                    if header['kind']=='complete':self.assertTrue(json.loads((stage/'results/result.json').read_text())['complete'])
+                    packets.append(header['kind'])
+                paths={'/var/lib/ambient-room/diagnostics':base,'/proc/self/cgroup':proc,'/sys/fs/cgroup':base/'cgroup','/opt/ambient-room/tall-lamp.json':config}
+                stat_original=Path.stat
+                def owned(path,*args,**kwargs):
+                    info=stat_original(path,*args,**kwargs);return SimpleNamespace(st_uid=0,st_mode=info.st_mode)
+                with ExitStack() as stack:
+                    stack.enter_context(patch.object(peer,'Path',side_effect=lambda path:paths.get(str(path),Path(path))))
+                    stack.enter_context(patch.object(Path,'stat',owned))
+                    stack.enter_context(patch.object(peer.os,'geteuid',return_value=1000))
+                    stack.enter_context(patch.object(peer.os,'umask'))
+                    stack.enter_context(patch.dict(os.environ,{'CREDENTIALS_DIRECTORY':str(credentials)}))
+                    stack.enter_context(patch.multiple(peer,validate_stage=Mock(),PeerDeadline=Mock(),
+                        RoomSubscriber=lambda **_:observer,TOPICS=TOPICS,sha=lambda raw:hashes.get(raw,sha(raw)),
+                        DeadlineFIFO=Mock(side_effect=lambda *_:io.BytesIO()),read_packet=Mock(side_effect=commands),
+                        write_packet=write,fresh_observation=fresh_observation,VideoReceiver=Mock(return_value=receiver),
+                        video_batch=video_batch,prepare_audio=Mock(return_value={}),mux_decode=Mock(return_value={'full_decode':True,'stereo':True}),
+                        resource_usage=Mock(return_value={}),create=True))
+                    status=peer.run(stage)
+                receipt=json.loads((stage/'results/result.json').read_text())
+                self.assertEqual(status,1 if invalid_start else 0);self.assertEqual(receipt['complete'],not invalid_start)
+                if invalid_start:self.assertNotIn('complete',packets)
+                else:
+                    self.assertEqual(packets,['ready','clock','state','state','ack','batch_ack','complete'])
+                    source_receipt=json.loads((stage/'results/source.json').read_text())
+                    self.assertTrue(source_receipt['disconnect_cleared']);self.assertEqual(source_receipt['connect_generation'],3)
+                    receiver.finish.assert_called_once_with(320);observer.close.assert_called_once()
+
+    def test_packet_copy_supports_existing_and_modern_pyav_without_reencoding(self):
+        source=object();copied=object()
+        modern=Mock(return_value=copied);legacy=Mock(return_value=copied)
+        self.assertIs(peer.copy_stream(SimpleNamespace(add_stream_from_template=modern,add_stream=legacy),source),copied)
+        modern.assert_called_once_with(source);legacy.assert_not_called()
+        self.assertIs(peer.copy_stream(SimpleNamespace(add_stream=legacy),source),copied)
+        legacy.assert_called_once_with(template=source)
+        with self.assertRaises(RuntimeError):
+            peer.copy_stream(SimpleNamespace(add_stream_from_template=Mock(side_effect=RuntimeError('copy failed')),add_stream=legacy),source)
+        self.assertEqual(legacy.call_count,1)  # No retry or re-encode fallback.
+
     def test_command_headers_reject_boolean_float_extra_and_wrong_fields(self):
         for kind,fields in [('start',{}),('begin',{}),('state',{}),('clock',{'nonce':'sample'}),('finish',{'frames':320})]:
             good={'schema':1,'kind':kind,**fields}
@@ -52,8 +157,9 @@ class PeerGuards(unittest.TestCase):
             path=Path(tmp)/'result.json';result={'complete':False,'phase':'decode'}
             with patch.object(peer,'write_packet',create=True,side_effect=BrokenPipeError):
                 with self.assertRaises(BrokenPipeError):peer.complete_result(None,path,result)
-            self.assertFalse(path.exists());self.assertFalse(result['complete'])
-            def ack(*_):self.assertFalse(path.exists())
+            self.assertFalse(json.loads(path.read_text())['complete']);self.assertFalse(result['complete'])
+            path.unlink()  # Discard only this test-owned receipt for a new case.
+            def ack(*_):self.assertTrue(json.loads(path.read_text())['complete'])
             with patch.object(peer,'write_packet',create=True,side_effect=ack):
                 peer.complete_result(None,path,result)
             self.assertTrue(json.loads(path.read_text())['complete'])
@@ -62,6 +168,13 @@ class PeerGuards(unittest.TestCase):
             self.assertFalse(json.loads(path.read_text())['complete'])
             link=Path(tmp)/'link';link.symlink_to(path)
             with self.assertRaises(OSError):peer.save(link,result,failure=True)
+
+    def test_completion_never_sends_ack_if_persistence_fails(self):
+        with patch.object(peer,'save',side_effect=OSError('disk full')), \
+             patch.object(peer,'write_packet',create=True) as send:
+            result={'complete':False}
+            with self.assertRaises(OSError):peer.complete_result(None,Path('/unused/result'),result)
+            send.assert_not_called();self.assertFalse(result['complete'])
 
     def test_mux_video_ticks_restore_exact_twenty_fps_not_annexb_vui(self):
         for ticks in [1,60000,1200000]:
@@ -178,7 +291,7 @@ class PeerMediaFixtures(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 stage=Path(tmp);(stage/'results').mkdir()
                 with av.open(str(stage/'accepted.m4a'),'w',format='ipod') as output:
-                    stream=output.add_stream('aac',rate=48000);stream.layout='stereo'
+                    stream=output.add_stream('aac',rate=48000);stream.codec_context.layout='stereo'
                     stream.codec_context.thread_count=1
                     for start in range(0,17*48000,1024):
                         frame=av.AudioFrame(format='fltp',layout='stereo',samples=1024)

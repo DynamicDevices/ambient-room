@@ -19,6 +19,7 @@ import signal
 import socket
 import stat
 import sys
+import tempfile
 import threading
 import time
 
@@ -119,16 +120,32 @@ def observer_cleared(observer):
 
 
 def save(path, value, *, failure=False):
-    flags=os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW|(os.O_TRUNC if failure else os.O_EXCL)
-    with os.fdopen(os.open(path,flags,0o600),'w') as output:
+    # Private, same-directory replacement: readers see a whole fsynced receipt,
+    # never partially truncated JSON. Do not follow an existing symlink.
+    if path.is_symlink():raise OSError('receipt symlink refused')
+    if not failure and path.exists():raise FileExistsError(path)
+    fd,pending=tempfile.mkstemp(prefix='.'+path.name+'-',dir=path.parent)
+    with os.fdopen(fd,'w') as output:
         json.dump(value, output, indent=2, allow_nan=False)
         output.flush();os.fsync(output.fileno())
+    if failure:os.replace(pending,path)
+    else:
+        # link is exclusive even if a target appears after the initial check.
+        os.link(pending,path);os.unlink(pending)
+    directory=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+    try:os.fsync(directory)
+    finally:os.close(directory)
 
 
 def complete_result(output, path, result):
-    write_packet(output,{'schema':1,'kind':'complete','frames':320,'full_decode':True,'stereo':True})
     result.update(complete=True,phase='complete')
-    save(path,result)
+    try:
+        save(path,result)
+        write_packet(output,{'schema':1,'kind':'complete','frames':320,'full_decode':True,'stereo':True})
+    except Exception:
+        result['complete']=False
+        save(path,result,failure=True)
+        raise
 
 
 def video_packet_timing(index, ticks):
@@ -189,6 +206,13 @@ def measured_levels(path, frames=320):
     return [[round(value,6) for value in row] for row in levels]
 
 
+def copy_stream(output, stream):
+    # Existing CT105 uses PyAV11; newer CI PyAV removed add_stream(template=).
+    # Both APIs copy codec parameters: never re-encode or guess a codec here.
+    modern=getattr(output,'add_stream_from_template',None)
+    return modern(stream) if callable(modern) else output.add_stream(template=stream)
+
+
 def prepare_audio(stage):
     import av
     target=stage/'results/audio-timeline.m4a'
@@ -200,7 +224,7 @@ def prepare_audio(stage):
         packets=[p for p in source.demux(stream) if p.size and p.dts is not None and p.pts is not None]
         timeline=audio_timeline(packets,16)
         with av.open(str(target),'w',format='ipod') as output:
-            audio=output.add_stream(template=stream)
+            audio=copy_stream(output,stream)
             for when,pts,dts,original in timeline:
                 # PyAV11 packet duration is read-only. Keep the original AAC
                 # packet (including duration/side data), changing only its origin.
@@ -230,7 +254,7 @@ def mux_decode(stage, frames):
         require(len(video_packets)==frames and audio_packets,'complete demux required')
         timeline=audio_timeline(audio_packets,seconds)
         with av.open(str(target),'w',format='mp4',options={'movflags':'+faststart'}) as output:
-            vo=output.add_stream(template=vi);ao=output.add_stream(template=ai)
+            vo=copy_stream(output,vi);ao=copy_stream(output,ai)
             vo.time_base=Fraction(1,20);schedule=[]
             for index,original in enumerate(video_packets):
                 # Raw AnnexB VUI can advertise1200000fps. The admitted chunks
