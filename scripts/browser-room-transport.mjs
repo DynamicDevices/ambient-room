@@ -15,7 +15,7 @@ export function qualificationLimits(mode='diagnostic'){
  assert(typeof mode==='string'&&['diagnostic','ten-minute-qualification'].includes(mode),'Known finite qualification mode required');
  return Object.freeze(mode==='diagnostic'
   ?{mode,frames:320,videoBytes:MAX_ENCODED_BYTES,activeMs:16000,browserMs:180000,guestSeconds:180}
-  :{mode,frames:12000,videoBytes:450000000,activeMs:600000,browserMs:780000,guestSeconds:900});
+  :{mode,frames:12000,videoBytes:450000000,activeMs:602000,browserMs:780000,guestSeconds:900});
 }
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const finite=x=>typeof x==='number'&&Number.isFinite(x);

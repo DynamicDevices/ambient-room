@@ -33,13 +33,22 @@ def validate_stage(stage):
         raise PermissionError('root-owned execute-only0711 diagnostic stage required')
 
 
+def admitted_grant(closure):
+    current='eb583eea32038786105da1bb2771077860da52265bf1c6c75056e690b2caf644'
+    legacy='2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078'
+    mode=closure.get('mode','diagnostic')
+    return (closure.get('subject')=='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e'
+            and (mode=='ten-minute-qualification' and closure.get('proposal_sha256')==current
+                 or mode=='diagnostic' and closure.get('proposal_sha256') in (legacy,current)))
+
+
 def load_frozen_modules(stage):
     validate_stage(stage)
     path=stage/'closure.json';info=path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
         raise PermissionError('protected closure required')
     closure=json.loads(path.read_bytes())
-    if closure['proposal_sha256']!='2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078' or closure['subject']!='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e':
+    if not admitted_grant(closure):
         raise PermissionError('exact diagnostic grant required')
     names=['lamp_state','room_state','lamp_mqtt','room_mqtt','browser_room_transport']
     if closure.get('mode')=='ten-minute-qualification':names.append('browser_qualification_media')
@@ -377,8 +386,7 @@ def run(stage):
         validate_stage(stage)
         info=(stage/'closure.json').stat();require(info.st_uid==0 and not info.st_mode&0o022,'protected closure required')
         closure=json.loads((stage/'closure.json').read_bytes())
-        require(closure['proposal_sha256']=='2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078'
-                and closure['subject']=='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e','wrong action-bound subject/grant')
+        require(admitted_grant(closure),'wrong action-bound subject/grant')
         from browser_room_transport import qualification_limits
         mode=closure.get('mode','diagnostic');limits=qualification_limits(mode);result['mode']=mode
         parsed_expiry=datetime.datetime.fromisoformat(closure['expires_at'].replace('Z','+00:00'))
@@ -463,8 +471,9 @@ def run(stage):
                         if kind=='begin':
                             require(receiver is None,'single video origin required')
                             result['video_resources_before']=resource_usage(group)
-                            if mode=='ten-minute-qualification':deadline.end=min(whole_end,time.monotonic()+600)
-                            receiver=VideoReceiver(closure['renderer_binding_sha256'],time.monotonic(),mode=mode)
+                            origin=time.monotonic()
+                            if mode=='ten-minute-qualification':deadline.end=min(whole_end,origin+limits['active_seconds'])
+                            receiver=VideoReceiver(closure['renderer_binding_sha256'],origin,mode=mode)
                         require(receiver is not None,'video origin required')
                         snapshot=observer.snapshot();raw=json.dumps(snapshot,separators=(',',':'),allow_nan=False).encode()
                         key=receiver.remember(raw,time.time()*1000)
@@ -476,7 +485,9 @@ def run(stage):
                         for frame_header,frame_payload in frames:
                             row=receiver.admit(frame_header,frame_payload,now_ms=time.time()*1000,mono=time.monotonic(),connected=observer.state.connected)
                             video.write(frame_payload);rows.append({**frame_header,**row});admitted.append(row)
-                        if kind=='video':write_packet(output,{'schema':1,'kind':'ack',**admitted[0]})
+                        if kind=='video':
+                            extra={'audio_levels':public_audio_metadata(audio_metadata,receiver.sequence)['levels']} if mode=='ten-minute-qualification' else {}
+                            write_packet(output,{'schema':1,'kind':'ack',**admitted[0],**extra})
                         else:
                             snapshot=observer.snapshot();raw=json.dumps(snapshot,separators=(',',':'),allow_nan=False).encode()
                             key=receiver.remember(raw,time.time()*1000)

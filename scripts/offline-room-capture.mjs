@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Assisted-by: Briar. h/t Hans Scharler — https://cheerlights.com/live/
 // Dedicated finite export session. No user profile, TCP debugger, home feed or
-// arbitrary served files. Retains the same browser sandbox and180s deadline.
+// arbitrary served files. Same sandbox; finite180s diagnostic/780s long deadline.
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile,mkdtemp,rm} from 'node:fs/promises';
@@ -19,6 +19,7 @@ import {qualificationLimits} from './browser-room-transport.mjs';
 
 export async function withOfflineRoomCapture(work,{signal,onTiming,sceneBundle,lampStatusLayerScene,lampStatusFloatRegion=false,lampStatusCubeRegion=false,lampStatusSampleMap=false,playerArtwork=false,renderBenchmark=false,observedDiagnostic=false,qualificationMode='diagnostic'}={}){
   const limits=qualificationLimits(qualificationMode);
+  const observedEncoders=new Set();
   assert.ok(qualificationMode==='diagnostic'||observedDiagnostic,'Long mode requires an explicit observed qualification');
   assert.ok(sceneBundle===undefined||Buffer.isBuffer(sceneBundle)&&sceneBundle.length>0,'Explicit scene bundle must be nonempty bytes');
   // Own the candidate before yielding; the caller cannot change served bytes.
@@ -292,7 +293,10 @@ export async function withOfflineRoomCapture(work,{signal,onTiming,sceneBundle,l
     const result=await work({capture,captureDisplay,capturePreparedMonitor,captureMonitorCube,captureMonitorTransfer,captureMonitorMip,captureMonitorWeights,capturePlayerArtwork,benchmarkFrame,benchmarkCPU,videoCodecSupport,encodeRoomVideo,
       playerSourceSha256:playerArtwork?createHash('sha256').update(assets.get('/room-player-display.js')).digest('hex'):null,
       sceneSha256,captureSha256,graphics,
-      openObservedEncoder:observedDiagnostic?({clockNow,rendererBindingSha256}={})=>observedEncoder({evaluate,sceneSha256,rendererBindingSha256,signal,clockNow,mode:qualificationMode,onActiveDeadline:()=>stop('SIGKILL')}):undefined});
+      openObservedEncoder:observedDiagnostic?async({clockNow,rendererBindingSha256}={})=>{
+        const encoder=await observedEncoder({evaluate,sceneSha256,rendererBindingSha256,signal,clockNow,mode:qualificationMode,onActiveDeadline:()=>stop('SIGKILL')});
+        observedEncoders.add(encoder);return encoder;
+      }:undefined});
     signal?.throwIfAborted();
     assert.deepEqual(await evaluate('exportErrors'),[]);
     return result;
@@ -300,6 +304,7 @@ export async function withOfflineRoomCapture(work,{signal,onTiming,sceneBundle,l
     if(signal?.aborted)throw new DOMException('Offline capture stopped','AbortError');
     throw error;
   }finally{
+    await Promise.allSettled([...observedEncoders].map(encoder=>encoder.close()));
     signal?.removeEventListener('abort',abort);
     if(browser.exitCode===null&&browser.signalCode===null){stop('SIGTERM');await once(browser,'exit');}
     clearTimeout(deadline);stop('SIGKILL');server.close();

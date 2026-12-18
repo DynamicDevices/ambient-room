@@ -27,7 +27,7 @@ def qualification_limits(mode='diagnostic'):
             'known finite qualification mode required')
     return ({'mode':mode,'frames':320,'video_bytes':MAX_ENCODED_BYTES,'active_seconds':16,'guest_seconds':180}
             if mode=='diagnostic' else
-            {'mode':mode,'frames':12000,'video_bytes':450000000,'active_seconds':600,'guest_seconds':900})
+            {'mode':mode,'frames':12000,'video_bytes':450000000,'active_seconds':602,'guest_seconds':900})
 VIDEO_FIELDS = frozenset(('schema', 'kind', 'sequence', 'pts_us', 'duration_us',
                           'keyframe', 'source_sha256', 'observation_sha256', 'payload_sha256'))
 

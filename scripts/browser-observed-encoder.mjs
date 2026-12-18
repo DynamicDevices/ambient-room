@@ -44,9 +44,13 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
  let next=0,total=0,busy=false,closed=false,failed=false,started=null,activeTimer=null;const previous=new Map();
  const close=async()=>{
   clearTimeout(activeTimer);
+  signal.removeEventListener('abort',abort);
   if(closed)return;closed=true;
   await evaluate(`(()=>{const s=window.__ambientObservedEncoder;if(s){s.canvas.removeEventListener('webglcontextlost',s.onContextLost);if(s.encoder.state!=='closed')s.encoder.close();}delete window.__ambientObservedEncoder;return true;})()`);
  };
+ const abort=()=>{failed=true;void close().catch(()=>{});};
+ signal.addEventListener('abort',abort,{once:true});
+ if(signal.aborted){await close();signal.throwIfAborted();}
  const check=bytes=>{
   signal.throwIfAborted();
   const bounds=clockNow(),original=freshObservation(bytes,bounds);
@@ -72,7 +76,10 @@ export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha25
     assert(next+inputs.length<=limits.frames,'Finite qualification frame bound required');
     if(started===null){
      started=performance.now();
-     if(mode==='ten-minute-qualification')activeTimer=setTimeout(()=>{failed=true;onActiveDeadline();},limits.activeMs);
+     if(mode==='ten-minute-qualification'){
+      activeTimer=setTimeout(()=>{failed=true;onActiveDeadline();},limits.activeMs);
+      activeTimer.unref?.();
+     }
     }
     const deadline=started+next*50,wait=deadline-performance.now();
     if(wait>0)await delay(wait,undefined,{signal});

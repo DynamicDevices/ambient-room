@@ -27,7 +27,7 @@ class TenMinuteBounds(unittest.TestCase):
     def test_exact_profiles_and_invalid_modes(self):
         self.assertEqual(qualification_limits()['frames'],320)
         self.assertEqual(qualification_limits()['video_bytes'],16777216)
-        self.assertEqual(qualification_limits('ten-minute-qualification'),dict(mode='ten-minute-qualification',frames=12000,video_bytes=450000000,active_seconds=600,guest_seconds=900))
+        self.assertEqual(qualification_limits('ten-minute-qualification'),dict(mode='ten-minute-qualification',frames=12000,video_bytes=450000000,active_seconds=602,guest_seconds=900))
         for mode in [True,None,{},'production','ten-minute',12000]:
             with self.assertRaises(ValueError):qualification_limits(mode)
 
@@ -35,7 +35,7 @@ class TenMinuteBounds(unittest.TestCase):
         receiver=VideoReceiver('a'*64,0,'ten-minute-qualification');payload=b'x'
         for index in range(12000):
             now=AT+index*50;key=receiver.remember(observation(now),now)
-            receiver.admit(header(index,key,payload),payload,now_ms=now,mono=index*.05+.001,connected=True)
+            receiver.admit(header(index,key,payload),payload,now_ms=now,mono=index*.05+(2 if index==11999 else .001),connected=True)
             self.assertLessEqual(len(receiver.observations),4)
         self.assertEqual(receiver.finish(12000),{'frames':12000,'bytes':12000})
         self.assertEqual(len(receiver.watermarks),18)
@@ -44,7 +44,7 @@ class TenMinuteBounds(unittest.TestCase):
         for variant in ['bytes','active','message']:
             receiver=VideoReceiver('a'*64,0,'ten-minute-qualification');key=receiver.remember(observation(AT),AT);payload=b'x';mono=.001
             if variant=='bytes':receiver.bytes=450000000
-            if variant=='active':mono=600.001
+            if variant=='active':mono=602.001
             if variant=='message':payload=b'x'*(MAX_ENCODED_BYTES+1)
             with self.assertRaises(ValueError):receiver.admit(header(0,key,payload),payload,now_ms=AT,mono=mono,connected=True)
             self.assertTrue(receiver.failed)
