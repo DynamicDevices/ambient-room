@@ -14,8 +14,9 @@ import {connectCapturePipe} from './capture-cdp.mjs';
 import {roomSnapshot,ROOM_MAX_SNAPSHOT_BYTES} from '../public/room-contract.js';
 import {validatedPlayerSnapshot} from '../public/room-player-display.js';
 import {withLampStatusLayer} from './lamp-status-layer.mjs';
+import {observedEncoder} from './browser-observed-encoder.mjs';
 
-export async function withOfflineRoomCapture(work,{signal,onTiming,sceneBundle,lampStatusLayerScene,lampStatusFloatRegion=false,lampStatusCubeRegion=false,lampStatusSampleMap=false,playerArtwork=false,renderBenchmark=false}={}){
+export async function withOfflineRoomCapture(work,{signal,onTiming,sceneBundle,lampStatusLayerScene,lampStatusFloatRegion=false,lampStatusCubeRegion=false,lampStatusSampleMap=false,playerArtwork=false,renderBenchmark=false,observedDiagnostic=false}={}){
   assert.ok(sceneBundle===undefined||Buffer.isBuffer(sceneBundle)&&sceneBundle.length>0,'Explicit scene bundle must be nonempty bytes');
   // Own the candidate before yielding; the caller cannot change served bytes.
   // Default exports retain the frozen baseline. Never overwrite it for a test.
@@ -27,6 +28,8 @@ export async function withOfflineRoomCapture(work,{signal,onTiming,sceneBundle,l
   assert.ok(typeof lampStatusSampleMap==='boolean'&&(!lampStatusSampleMap||lampStatusFloatRegion),'Sampling map needs float-region mode');
   assert.ok(typeof playerArtwork==='boolean'&&(!playerArtwork||candidate&&lampStatusLayerScene===undefined),'Artwork export needs an explicit uninstrumented candidate');
   assert.ok(typeof renderBenchmark==='boolean'&&(!renderBenchmark||candidate&&lampStatusLayerScene===undefined),'Render timing needs an explicit separate candidate');
+  assert.ok(typeof observedDiagnostic==='boolean'&&(!observedDiagnostic||candidate&&renderBenchmark&&lampStatusLayerScene===undefined),'Observed diagnostic needs explicit uninstrumented draw candidate');
+  assert.ok(!observedDiagnostic||signal instanceof AbortSignal,'Observed diagnostic needs a finite abort signal');
   signal?.throwIfAborted();
   const assets=new Map();
   for(const name of ['room3d.html','room3d.css'])assets.set('/'+name,await readFile(new URL('../public/'+name,import.meta.url)));
@@ -285,7 +288,8 @@ export async function withOfflineRoomCapture(work,{signal,onTiming,sceneBundle,l
     console.log(JSON.stringify({phase:'capture-ready',scene_sha256:sceneSha256,graphics}));
     const result=await work({capture,captureDisplay,capturePreparedMonitor,captureMonitorCube,captureMonitorTransfer,captureMonitorMip,captureMonitorWeights,capturePlayerArtwork,benchmarkFrame,benchmarkCPU,videoCodecSupport,encodeRoomVideo,
       playerSourceSha256:playerArtwork?createHash('sha256').update(assets.get('/room-player-display.js')).digest('hex'):null,
-      sceneSha256,captureSha256,graphics});
+      sceneSha256,captureSha256,graphics,
+      openObservedEncoder:observedDiagnostic?({clockNow,rendererBindingSha256}={})=>observedEncoder({evaluate,sceneSha256,rendererBindingSha256,signal,clockNow}):undefined});
     signal?.throwIfAborted();
     assert.deepEqual(await evaluate('exportErrors'),[]);
     return result;

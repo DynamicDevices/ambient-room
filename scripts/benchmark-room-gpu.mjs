@@ -6,7 +6,7 @@ import {readFile,mkdtemp,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
-import {withRenderBenchmark,benchmarkValues} from './room-render-benchmark.mjs';
+import {withRenderBenchmark,benchmarkValues,validateDrawCounters} from './room-render-benchmark.mjs';
 import {withOfflineRoomCapture} from './offline-room-capture.mjs';
 import {originalRoomFixture} from './room-export-fixtures.mjs';
 assert.ok(process.argv.length>=3&&process.argv.length<=5,'Usage: benchmark-room-gpu.mjs PRIVATE_OUTPUT_PARENT [512|1024 [profile]]');
@@ -29,7 +29,10 @@ const result=await withOfflineRoomCapture(async({capture,benchmarkFrame,benchmar
   for(let index=0;index<320;index+=20)await benchmarkFrame(benchmarkValues(index),index/20);
   const ms=[],draws=[],beforeCPU=await benchmarkCPU(),started=performance.now();
   for(let index=0;index<320;index+=profileOnly?20:1){
-    const frame=await benchmarkFrame(benchmarkValues(index),index/20);ms.push(frame.ms);draws.push({index,calls:frame.calls,triangles:frame.triangles,points:frame.points});
+    const frame=await benchmarkFrame(benchmarkValues(index),index/20);
+    assert.equal(frame.gpu_completion_barrier,true,'Completed GPU measurement required');
+    validateDrawCounters(frame);
+    ms.push(frame.ms);draws.push({index,calls:frame.calls,triangles:frame.triangles,points:frame.points});
     if(index===0||index===159)console.log(JSON.stringify({phase:'render-timing-advanced',frames:index+1}));
   }
   const wall=performance.now()-started,afterCPU=await benchmarkCPU(),sorted=[...ms].sort((a,b)=>a-b);
