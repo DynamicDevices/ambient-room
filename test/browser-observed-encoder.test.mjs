@@ -33,6 +33,18 @@ function mock({draw=()=>{},afterOutput=()=>{},supports=true,normalise=config=>co
 }
 const clockNow=()=>({earliest:Date.now()-1,latest:Date.now()+1});
 
+test('long mode requires and arms an independent600s cutoff, then clears it on finish',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ await assert.rejects(observedEncoder({...mock(),sceneSha256:source,clockNow,signal:new AbortController().signal,mode:'ten-minute-qualification'}),/Independent active/);
+ for(const finish of [false,true]){
+  let stopped=0;const encoder=await observedEncoder({...mock(),sceneSha256:source,clockNow,signal:new AbortController().signal,mode:'ten-minute-qualification',onActiveDeadline:()=>stopped++});
+  await encoder.frame(fixture());
+  if(finish)await encoder.finish(1);
+  t.mock.timers.tick(600000);assert.equal(stopped,finish?0:1);
+  if(!finish)await assert.rejects(encoder.finish(1),/failed/);
+ }
+});
+
 test('lost contexts and missing/zero/fractional draws cannot be encoded',async()=>{
  await assert.rejects(observedEncoder({...mock({initiallyLost:true}),sceneSha256:source,clockNow,signal:AbortSignal.timeout(2000)}),/Live room WebGL/);
  for(const drawn of [{calls:0},{triangles:0},{calls:.5},{triangles:.5},{gpu_completion_barrier:false}]){

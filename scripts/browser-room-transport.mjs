@@ -10,6 +10,13 @@ import {roomSnapshot,ROOM_MAX_SNAPSHOT_BYTES,LIVE_ROOM_CHANNELS,acceptRoomRecord
 export const MAX_ENCODED_BYTES=16*1024*1024;
 export const FRAME_US=50000;
 export const MAX_LAG_MS=2000;
+// Exact signed modes, never caller-selected frame/byte/deadline overrides.
+export function qualificationLimits(mode='diagnostic'){
+ assert(typeof mode==='string'&&['diagnostic','ten-minute-qualification'].includes(mode),'Known finite qualification mode required');
+ return Object.freeze(mode==='diagnostic'
+  ?{mode,frames:320,videoBytes:MAX_ENCODED_BYTES,activeMs:16000,browserMs:180000,guestSeconds:180}
+  :{mode,frames:12000,videoBytes:450000000,activeMs:600000,browserMs:780000,guestSeconds:900});
+}
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
 const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -130,24 +137,25 @@ export class PacketDecoder {
 
 const videoFields=['schema','kind','sequence','pts_us','duration_us','keyframe','source_sha256','observation_sha256','payload_sha256'];
 export class VideoAdmission {
- #source;#origin;#lastRender;#lastAdmitted;#next=0;#bytes=0;#failed=false;#ended=false;#watermarks=new Map();
- constructor(sourceSha,originMonoMs){
+ #source;#origin;#limits;#lastRender;#lastAdmitted;#next=0;#bytes=0;#failed=false;#ended=false;#watermarks=new Map();
+ constructor(sourceSha,originMonoMs,{mode='diagnostic'}={}){
   assert(digest(sourceSha),'Exact renderer/source digest required');
   assert(finite(originMonoMs),'Session monotonic origin required');
-  this.#source=sourceSha;this.#origin=originMonoMs;this.#lastRender=originMonoMs;this.#lastAdmitted=originMonoMs;
+  this.#limits=qualificationLimits(mode);this.#source=sourceSha;this.#origin=originMonoMs;this.#lastRender=originMonoMs;this.#lastAdmitted=originMonoMs;
  }
  accept({header:h,payload},observationBytes,nowBounds,{renderStartedMonoMs,admittedMonoMs}){
   assert(!this.#failed&&!this.#ended,'Video already failed or ended');
   try{
   assert(h&&Object.keys(h).length===videoFields.length&&videoFields.every(k=>Object.hasOwn(h,k)),'Exact video header required');
   assert(h.schema===1&&h.kind==='video'&&h.source_sha256===this.#source,'Wrong renderer/source');
-  assert(Number.isSafeInteger(h.sequence)&&h.sequence===this.#next&&this.#next<320,'Missing, reordered or excessive frame');
+  assert(Number.isSafeInteger(h.sequence)&&h.sequence===this.#next&&this.#next<this.#limits.frames,'Missing, reordered or excessive frame');
   assert(h.pts_us===this.#next*FRAME_US&&h.duration_us===FRAME_US,'Wrong20fps timestamps');
   assert(typeof h.keyframe==='boolean'&&(this.#next!==0||h.keyframe),'First frame must be a keyframe');
-  assert(Buffer.isBuffer(payload)&&payload.length>0&&this.#bytes+payload.length<=MAX_ENCODED_BYTES,'Encoded reply overflow');
+  assert(Buffer.isBuffer(payload)&&payload.length>0&&payload.length<=MAX_ENCODED_BYTES&&this.#bytes+payload.length<=this.#limits.videoBytes,'Encoded reply overflow');
   assert(digest(h.payload_sha256)&&sha(payload)===h.payload_sha256,'Encoded payload identity mismatch');
   assert(finite(renderStartedMonoMs)&&finite(admittedMonoMs)&&admittedMonoMs>=renderStartedMonoMs&&admittedMonoMs-renderStartedMonoMs<=MAX_LAG_MS,'Late or discontinuous frame');
   const lag=admittedMonoMs-this.#origin-this.#next*50;
+  assert(this.#limits.mode==='diagnostic'||admittedMonoMs-this.#origin<=this.#limits.activeMs,'Finite active deadline exceeded');
   assert(renderStartedMonoMs>=this.#lastRender&&admittedMonoMs>=this.#lastAdmitted
     &&lag>=0&&lag<=MAX_LAG_MS,'Out-of-cadence or backward frame');
   const {snapshot}=freshObservation(observationBytes,nowBounds,h.observation_sha256);
@@ -160,5 +168,5 @@ export class VideoAdmission {
   return {sequence:h.sequence,pts_us:h.pts_us};
   }catch(error){this.#failed=true;throw error;}
  }
- finish(expectedFrames){this.#ended=true;assert(!this.#failed&&Number.isSafeInteger(expectedFrames)&&expectedFrames>0&&expectedFrames<=320&&this.#next===expectedFrames,'Incomplete or failed video');return {frames:this.#next,bytes:this.#bytes};}
+ finish(expectedFrames){this.#ended=true;assert(!this.#failed&&Number.isSafeInteger(expectedFrames)&&expectedFrames>0&&expectedFrames<=this.#limits.frames&&this.#next===expectedFrames,'Incomplete or failed video');return {frames:this.#next,bytes:this.#bytes};}
 }
