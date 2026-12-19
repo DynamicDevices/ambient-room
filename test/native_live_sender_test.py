@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
+# CI regression coverage only. No credentials, source observer or networking.
+from fractions import Fraction
+import importlib.util
+import importlib.metadata
+import hashlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock,patch
+
+SOURCE=Path(__file__).resolve().parents[1]/'native/scene-port-20261219/native-live-sender.py'
+spec=importlib.util.spec_from_file_location('native_live_sender',SOURCE)
+sender=importlib.util.module_from_spec(spec);spec.loader.exec_module(sender)
+
+
+class ContractTests(unittest.TestCase):
+    def test_systemd_timespans(self):
+        self.assertEqual(sender.timespan('9min 50s'),590)
+        self.assertEqual(sender.timespan('1s 500ms 20us'),1.50002)
+        for value in ('infinity','-1s','1min ignored','NaNs',''):
+            with self.assertRaises(AssertionError):sender.timespan(value)
+
+    def test_configuration_must_be_regular(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target=Path(directory)/'data';target.write_bytes(b'123')
+            link=Path(directory)/'link';link.symlink_to(target)
+            self.assertEqual(sender.regular_bytes(target,3)[0],b'123')
+            with self.assertRaises(AssertionError):sender.regular_bytes(target,2)
+            with self.assertRaises(OSError):sender.regular_bytes(link,3)
+
+    def test_unsigned_launch_stops_before_credential_access(self):
+        with tempfile.TemporaryDirectory() as directory:
+            proposal=Path(directory)/'proposal.json';proposal.write_text('{}')
+            config=Path(directory)/'config.json';config.write_text(json.dumps({'live_production':{'proposal':str(proposal)}}))
+            with patch.object(sender.subprocess,'run',side_effect=PermissionError('not signed')) as verifier:
+                with self.assertRaises(PermissionError):sender.authorise(str(config))
+                self.assertEqual(verifier.call_count,1)
+
+
+class AdmissionAckTests(unittest.TestCase):
+    def exercise(self,after_write,admit_error=False,stale_after=False):
+        peer_spec=importlib.util.spec_from_file_location('local_media_peer_for_ci',SOURCE.with_name('local-media-peer.py'))
+        peer=importlib.util.module_from_spec(peer_spec);peer_spec.loader.exec_module(peer)
+        now={'mono':1.,'wall':100.};sent=[];remembered=[]
+        writer=SimpleNamespace(write_frame=Mock())
+        def write_frame(*_):after_write(now);return 2
+        writer.write_frame.side_effect=write_frame
+        class Context:
+            def __enter__(self):return writer
+            def __exit__(self,*_):pass
+        class Receiver:
+            sequence=0;limits={'frames':12000}
+            def remember(self,*_):
+                remembered.append(True)
+                if stale_after and len(remembered)>1:raise ValueError('expired')
+                return 'observation-digest'
+            def admit(self,*_,**__):
+                if admit_error:raise ValueError('rejected')
+                self.sequence+=1
+                return {'sequence':0,'pts_us':0,'lag_ms':100.}
+        packets=iter([({'kind':'begin','origin_us':'1000000'},b''),
+                      ({'kind':'local_video','observation_bytes':2,'video':{'sequence':0,'pts_us':0,'observation_sha256':'observation-digest'},'connected':True},b'{}ab')])
+        transport=SimpleNamespace(VideoReceiver=lambda *a,**k:Receiver(),read_packet=lambda *_:next(packets),
+                                  write_packet=lambda _,header:sent.append(header))
+        config={'renderer_binding_sha256':'source','mode':'ten-minute-qualification','local_deadline_us':str(10**30)}
+        with patch.object(peer,'check_deadline'),patch.object(peer.signal,'setitimer'), \
+             patch.object(peer.time,'time',side_effect=lambda:now['wall']),patch.object(peer.time,'monotonic',side_effect=lambda:now['mono']), \
+             self.assertRaises((AssertionError,ValueError)):
+            peer.accept(config,SimpleNamespace(),transport,Path('/unused'),writer_factory=Context)
+        self.assertNotIn('local_ack',[p['kind'] for p in sent])
+        return writer,len(remembered)
+
+    def test_original_receiver_refusal_never_calls_live_writer(self):
+        writer,_=self.exercise(lambda _:None,admit_error=True)
+        writer.write_frame.assert_not_called()
+
+    def test_network_delay_is_checked_before_ack(self):
+        def delayed(now):now['mono']+=2.2;now['wall']+=2.2
+        writer,_=self.exercise(delayed)
+        writer.write_frame.assert_called_once()
+
+    def test_clock_slew_after_mux_is_not_acked(self):
+        def slew(now):now['wall']+=.01
+        self.exercise(slew)
+
+    def test_source_is_rechecked_after_network_write(self):
+        _,count=self.exercise(lambda _:None,stale_after=True)
+        self.assertEqual(count,2)
+
+
+try:
+    import av
+except ImportError:
+    av=None
+
+
+@unittest.skipIf(av is None,'PyAV supplied by the existing required CI environment')
+class RealMuxTests(unittest.TestCase):
+    def test_two_real_access_units_and_stereo_aac_are_packet_copied(self):
+        # A real codec/mux boundary with an in-memory output. This is not a
+        # native-GPU, sustained-source, YouTube or listening acceptance proof.
+        real_open=av.open
+        codec=av.CodecContext.create('libx264','w')
+        codec.width=1920;codec.height=1080;codec.pix_fmt='yuv420p'
+        codec.time_base=Fraction(1,20);codec.framerate=Fraction(20)
+        codec.thread_count=1;codec.options={'preset':'ultrafast','tune':'zerolatency','bf':'0'}
+        video=[]
+        for index in range(2):
+            frame=av.VideoFrame(1920,1080,'yuv420p')
+            for plane,value in zip(frame.planes,(16,128,128)):plane.update(bytes([value])*plane.buffer_size)
+            frame.pts=index
+            video.extend(codec.encode(frame))
+        video.extend(codec.encode(None))
+        self.assertEqual(len(video),2)
+        class RetainedBytes(io.BytesIO):
+            def close(self):pass
+        target=RetainedBytes()
+        with tempfile.TemporaryDirectory() as directory:
+            stage=Path(directory);(stage/'results').mkdir()
+            with real_open(str(stage/'results/audio-timeline.m4a'),'w',format='ipod') as audio:
+                stream=audio.add_stream('aac',rate=48000);stream.layout='stereo';stream.codec_context.thread_count=1
+                encoded=[]
+                for index in range(8):
+                    frame=av.AudioFrame(format='fltp',layout='stereo',samples=1024)
+                    frame.sample_rate=48000;frame.time_base=Fraction(1,48000);frame.pts=index*1024
+                    for plane in frame.planes:plane.update(bytes(plane.buffer_size))
+                    encoded.extend(stream.encode(frame))
+                encoded.extend(stream.encode(None))
+                # The production prepared timeline also starts at zero; keep
+                # priming separate from this mux boundary fixture.
+                for packet in encoded:
+                    packet.pts+=1024;packet.dts+=1024;audio.mux(packet)
+            outputs=[]
+            def controlled_open(value,*args,**kwargs):
+                if isinstance(value,str) and value.startswith('rtmps://'):
+                    self.assertEqual(kwargs['options']['tls_verify'],'1')
+                    self.assertEqual(kwargs['options']['ca_file'],sender.CA_FILE)
+                    outputs.append(value)
+                    return real_open(target,'w',format='flv',options={'flush_packets':'1'})
+                return real_open(value,*args,**kwargs)
+            original=SimpleNamespace(copy_stream=lambda output,stream:output.add_stream_from_template(stream))
+            distribution=importlib.metadata.distribution('av')
+            sources={str(Path(distribution.locate_file(p)).resolve()):hashlib.sha256(Path(distribution.locate_file(p)).read_bytes()).hexdigest()
+                     for p in distribution.files if Path(distribution.locate_file(p)).is_file()}
+            config={'media_stage':str(stage),'sources':sources,'_live_pyav':{'version':'19.1.0','module':{'path':av.__file__}}}
+            trial={'credential':{'path':'/fixture-credentials/fixture-key','name':'fixture-key','destination_event_id':'fixture-event'},'destination':{'event_id':'fixture-event'}}
+            fake_info=SimpleNamespace(st_uid=1000,st_mode=0o100400)
+            guest=str(SOURCE.parents[2]/'scripts/guest')
+            with patch.dict(sender.os.environ,{'CREDENTIALS_DIRECTORY':'/fixture-credentials'}),patch.object(sys,'path',[guest,*sys.path]),patch.object(av,'open',side_effect=controlled_open),patch.object(sender,'regular_bytes',return_value=(b'fixture-not-a-stream-key',fake_info)):
+                with sender.LiveWriter(config,trial,original) as writer:
+                    for index,packet in enumerate(video):
+                        payload=bytes(packet)
+                        self.assertEqual(writer.write_frame({'sequence':index,'pts_us':index*50000,'duration_us':50000,'keyframe':packet.is_keyframe},payload),len(payload))
+                    self.assertEqual(writer.sequence,2)
+                    with self.assertRaises(AssertionError):writer.write_frame({'sequence':3,'pts_us':150000,'duration_us':50000,'keyframe':False},b'bad')
+            self.assertEqual(len(outputs),1)
+            with real_open(io.BytesIO(target.getvalue())) as combined:
+                self.assertEqual(combined.streams.audio[0].codec_context.channels,2)
+                decoded=list(combined.decode(video=0))
+                self.assertEqual(len(decoded),2)
+                self.assertTrue(all((f.width,f.height)==(1920,1080) for f in decoded))
+
+
+if __name__=='__main__':unittest.main()

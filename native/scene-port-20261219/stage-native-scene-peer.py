@@ -1,0 +1,111 @@
+"""Stage/start only the named new finite peer; no sender or broker changes.
+Assisted-by: Briar. h/t Hans Scharler — CheerLights Live. GPL-3.0-or-later.
+"""
+import datetime
+import hashlib
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+PROPOSAL=Path('/home/ajlennon/.cursor/config/action-proposals/ambient-room-live-workflow-20261219.json')
+DIGEST='0374c98751d04108ac45670565aa81b1be19f22ef4989a949cc347a54ab5bcd9'
+proof=subprocess.run(['/home/ajlennon/.agents/skills/ops-security/scripts/action-approval-gui','--verify',str(PROPOSAL)],capture_output=True,timeout=20)
+assert proof.returncode==0 and ('VERIFIED_PROPOSAL_SHA256='+DIGEST).encode() in proof.stdout
+import socket,os
+assert socket.gethostname()=='Framework' and os.getuid()==os.stat('/home/ajlennon').st_uid
+g=json.loads(PROPOSAL.read_bytes());assert g['authority']['subject']=='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e'
+assert datetime.datetime.now(datetime.timezone.utc).timestamp()+920<datetime.datetime.fromisoformat(g['authority']['expires_at'].replace('Z','+00:00')).timestamp()
+def bound_hashes(x):
+ if isinstance(x,dict):
+  if 'path' in x and 'sha256' in x:assert hashlib.sha256(Path(x['path']).read_bytes()).hexdigest()==x['sha256']
+  for v in x.values():bound_hashes(v)
+ elif isinstance(x,list):
+  for v in x:bound_hashes(v)
+bound_hashes(g)
+route=dict(line.split(' ',1) for line in subprocess.check_output(['ssh','-G','proxmox-host'],text=True,stderr=subprocess.DEVNULL).splitlines() if ' ' in line)
+assert route['hostname']=='192.168.68.52' and route['user']=='root'
+known=subprocess.check_output(['ssh-keygen','-F','192.168.68.52'],timeout=5)
+ed=b'\n'.join(line for line in known.splitlines() if not line.startswith(b'#') and len(line.split())>=3 and line.split()[1]==b'ssh-ed25519')+b'\n'
+assert b'SHA256:WJqLsrnY/ZAnJxyJVlH1xniBU7xl7qSgK8SAVsUKZFM' in subprocess.check_output(['ssh-keygen','-lf','-','-E','sha256'],input=ed,timeout=5)
+GUEST=r'''
+import base64,hashlib,json,os,pathlib,pwd,re,stat,subprocess,sys,tempfile,time
+def validate_startup(unit,stage):
+ end=time.monotonic()+2
+ while True:
+  actual=dict(line.split('=',1) for line in subprocess.check_output(['systemctl','show',unit+'.service','-pActiveState','-pSubState','-pMainPID','-pInvocationID','-pRuntimeMaxUSec','-pTimeoutStopUSec','-pMemoryMax','-pMemorySwapMax','-pTasksMax','-pCPUQuotaPerSecUSec','-pNoNewPrivileges','-pCapabilityBoundingSet','-pKillMode'],text=True,timeout=2).splitlines())
+  assert actual['ActiveState'] in ['activating','active'],'owned peer did not enter startup'
+  assert actual['MemoryMax']==str(512*1024*1024) and actual['MemorySwapMax']=='0' and actual['TasksMax']=='32' and actual['CPUQuotaPerSecUSec']=='1s','owned peer resource bounds changed'
+  assert actual['RuntimeMaxUSec']=='14min 50s' and actual['TimeoutStopUSec']=='10s','owned peer whole deadline changed'
+  assert actual['NoNewPrivileges']=='yes' and actual['CapabilityBoundingSet']=='' and actual['KillMode']=='control-group','owned peer security controls changed'
+  if actual['ActiveState']=='active' and actual['SubState']=='running' and int(actual['MainPID'])>0:
+   try:cmdline=pathlib.Path('/proc/'+actual['MainPID']+'/cmdline').read_bytes()
+   except FileNotFoundError:cmdline=b''
+   if cmdline.split(b'\0')==[b'/usr/bin/python3',b'-B',str(stage/'browser-room-peer.py').encode(),b'']:
+    return actual
+  if time.monotonic()>=end:raise TimeoutError('owned peer executable not observed during bounded startup')
+  time.sleep(.025)
+request=json.load(sys.stdin);closure=request['closure'];assert closure['mode']=='ten-minute-qualification'
+assert closure['proposal_sha256']=='442e3bb6d2d42ea2359d030a1710b6593b836ea84be13f9cca7b465e08cd004c'
+unitraw=subprocess.check_output(['systemctl','cat','ambient-room.service'])
+assert hashlib.sha256(unitraw).hexdigest()=='ffcc3a156d528853c47d0b57b7e5ce835da5c32996f653fb1c52b35c5952e24f'
+state=dict(line.split('=',1) for line in subprocess.check_output(['systemctl','show','ambient-room.service','-pActiveState','-pMainPID','-pControlGroup'],text=True).splitlines())
+assert state['MainPID']=='0' and state['ActiveState'] in ['failed','inactive']
+if state['ControlGroup']:
+ p=pathlib.Path('/sys/fs/cgroup')/state['ControlGroup'].lstrip('/')/'cgroup.procs';assert not p.exists() or not p.read_text().strip()
+for proc in pathlib.Path('/proc').iterdir():
+ if not proc.name.isdigit() or proc.name==str(os.getpid()):continue
+ try:cmd=(proc/'cmdline').read_bytes()
+ except (FileNotFoundError,ProcessLookupError):continue
+ assert not (b'/opt/ambient-room/' in cmd or b'/var/lib/ambient-room/diagnostics/' in cmd),'Another ambient workload active'
+mem=dict(line.split(':',1) for line in pathlib.Path('/proc/meminfo').read_text().splitlines());assert int(mem['MemAvailable'].split()[0])*1024>=512*1024*1024
+payload={}
+assert set(request['files'])==set(closure['files'])
+for name,value in request['files'].items():
+ assert re.fullmatch(r'[A-Za-z0-9._-]+',name) and name not in ['.','..','closure.json']
+ raw=base64.b64decode(value,validate=True);assert hashlib.sha256(raw).hexdigest()==closure['files'][name];payload[name]=raw
+assert hashlib.sha256(payload['accepted.m4a']).hexdigest()=='d914dff4eab0b5999af96974152581fbf35e524175a3f43630939cff02a93bef'
+base=pathlib.Path('/var/lib/ambient-room/diagnostics');v=os.statvfs(base)
+video_reserve=0 if closure.get('role')=='original-source-only' else 2*450000000
+assert v.f_bavail*v.f_frsize>sum(map(len,payload.values()))+video_reserve+8*1024*1024
+stage=pathlib.Path(tempfile.mkdtemp(prefix='browser-ten-minute-20261218-',dir=base));os.chmod(stage,0o711)
+user=pwd.getpwnam('ambient');assert user.pw_uid!=0
+results=stage/'results';results.mkdir(mode=0o700);os.chown(results,user.pw_uid,user.pw_gid)
+for name,raw in payload.items():
+ fd=os.open(stage/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o644)
+ with os.fdopen(fd,'wb') as output:output.write(raw);output.flush();os.fsync(output.fileno())
+fd=os.open(stage/'closure.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o644)
+with os.fdopen(fd,'w') as output:json.dump(closure,output);output.flush();os.fsync(output.fileno())
+for name in ['in.fifo','out.fifo']:os.mkfifo(stage/name,0o600);os.chown(stage/name,user.pw_uid,user.pw_gid)
+unit='ambient-'+stage.name
+args=['systemd-run','--unit='+unit,'--collect','--property=User=ambient','--property=Group=ambient','--property=CPUQuota=100%','--property=MemoryMax=512M','--property=MemorySwapMax=0','--property=TasksMax=32','--property=RuntimeMaxSec=890','--property=TimeoutStopSec=10','--property=KillMode=control-group','--property=NoNewPrivileges=yes','--property=CapabilityBoundingSet=','--property=UMask=0077','--property=LoadCredentialEncrypted=mqtt-password:/etc/ambient-room/mqtt-password.cred','--setenv=PYTHONDONTWRITEBYTECODE=1','/usr/bin/python3','-B',str(stage/'browser-room-peer.py')]
+code=1;actual={};failure=None
+try:
+ run=subprocess.run(args,capture_output=True,timeout=15)
+ if run.stderr:sys.stderr.buffer.write(run.stderr)
+ if run.returncode==0:actual=validate_startup(unit,stage);code=0
+ else:failure='systemd-run exit '+str(run.returncode)
+except Exception as error:
+ failure=type(error).__name__+': '+str(error)
+finally:
+ # Even failed/ambiguous startup returns the exact owned identity, so the
+ # caller can reconcile/stop it rather than orphaning a finite guest unit.
+ print(json.dumps({'stage':str(stage),'unit':unit+'.service','launch_exit_code':code,'startup':actual,'startup_error':failure}),flush=True)
+raise SystemExit(code)
+'''
+HOST=r'''
+import json,socket,subprocess,sys
+request=json.load(sys.stdin);assert socket.gethostname()=='ai'
+config=dict(line.split(': ',1) for line in subprocess.check_output(['pct','config','105'],text=True).splitlines() if ': ' in line)
+assert all(config.get(k)==v for k,v in {'unprivileged':'1','cores':'2','memory':'768','swap':'0'}.items())
+run=subprocess.run(['pct','exec','105','--','python3','-c',request['code']],input=json.dumps(request['package']).encode(),capture_output=True,timeout=40)
+assert len(run.stdout)<=4096;sys.stdout.buffer.write(run.stdout);sys.stderr.buffer.write(run.stderr);raise SystemExit(run.returncode)
+'''
+package=json.loads(Path(sys.argv[1]).read_bytes())
+args=['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias=192.168.68.52','proxmox-host','python3 -c '+shlex.quote(HOST)]
+run=subprocess.run(args,input=json.dumps({'code':GUEST,'package':package}).encode(),capture_output=True,timeout=50)
+assert len(run.stdout)<=4096
+if run.stdout:print(run.stdout.decode(),end='')
+if run.stderr:sys.stderr.buffer.write(run.stderr)
+if run.returncode:raise SystemExit('Finite peer staging/launch failed; reconcile stage/unit, no automatic retry')

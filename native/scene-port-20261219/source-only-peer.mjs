@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {digest} from './guarded-unit.mjs';
+export async function sourceOnlyPeer(original){
+ const marker='def run(stage):',footer="if __name__=='__main__':";
+ assert.equal(original.split(marker).length,2);assert.equal(original.split(footer).length,2);
+ const body=await readFile(import.meta.dirname+'/native-source-peer-body.py','utf8');
+ const old='eb583eea32038786105da1bb2771077860da52265bf1c6c75056e690b2caf644';
+ assert.equal(original.split(old).length,2);
+ return original.slice(0,original.indexOf(marker)).replace(old,digest)+body+'\n\n'+original.slice(original.indexOf(footer));
+}
+export function sourceOnlyTransport(original){
+ const marker="    for data in [struct.pack('!II', len(raw), len(payload)),raw,payload]:";
+ assert.equal(original.split(marker).length,2);
+ return original.replace(marker,"    parts=[struct.pack('!II', len(raw), len(payload)),raw,payload]\n    if len(payload)<=MAX_SNAPSHOT_BYTES:parts=[b''.join(parts)]\n    for data in parts:");
+}

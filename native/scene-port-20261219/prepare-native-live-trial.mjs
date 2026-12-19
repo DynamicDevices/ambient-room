@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
+// Freeze offline inputs for ONE later signed live trial. No source connection,
+// renderer run, qualification, credential read, event operation or broadcaster.
+import assert from 'node:assert/strict';
+import {readFile,writeFile,mkdtemp,access} from 'node:fs/promises';
+import {verify,sha,digest,guardedUnit} from './guarded-unit.mjs';
+import {prepareLocalNative} from './prepare-local-native.mjs';
+import {sourceOnlyPeer,sourceOnlyTransport} from './source-only-peer.mjs';
+export async function prepareNativeLiveTrial(productionProposal){
+ assert(typeof productionProposal==='string'&&productionProposal.startsWith('/home/ajlennon/.cursor/config/action-proposals/'));
+ await assert.rejects(access(productionProposal),e=>e.code==='ENOENT');
+ const grant=await verify(),root=grant.resources.private_evidence,work=grant.resources.source_worktree;
+ const out=await mkdtemp(root+'/native-live-trial-'),save=(name,value)=>writeFile(out+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
+ const config=await prepareLocalNative({out,mode:'ten-minute-qualification',synthetic:false});
+ const files={};
+ for(const name of ['browser-room-peer.py','browser_room_transport.py','browser_qualification_media.py','room_state.py','room_mqtt.py','lamp_state.py','lamp_mqtt.py']){
+  const path=work+'/scripts/guest/'+name,raw=await readFile(path);config.sources[path]=sha(raw);
+  files[name]=name==='browser-room-peer.py'?Buffer.from(await sourceOnlyPeer(raw.toString())):name==='browser_room_transport.py'?Buffer.from(sourceOnlyTransport(raw.toString())):raw;
+ }
+ const generated=out+'/source-peer.py';await writeFile(generated,files['browser-room-peer.py'],{flag:'wx',mode:0o600});config.sources[generated]=sha(files['browser-room-peer.py']);
+ const body=import.meta.dirname+'/native-source-peer-body.py';config.sources[body]=sha(await readFile(body));
+ files['accepted.m4a']=await readFile(config.media_stage+'/accepted.m4a');
+ // Audio is a packet-copy preparation step, not a paced qualification run.
+ const deadline=Number(BigInt(config.local_deadline_us))/1000;
+ await writeFile(out+'/worker-config.json',JSON.stringify(config,null,2)+'\n',{mode:0o600});
+ await guardedUnit({out,name:'live-audio-prepare',tool:grant.resources.local_media_placement.installed_pyav.python.path,
+  args:['-B',import.meta.dirname+'/local-media-peer.py','--prepare',out+'/worker-config.json'],seconds:150,
+  wholeDeadlineMonoMs:deadline,outputPath:out+'/audio-prepare.json'});
+ const audio=JSON.parse(await readFile(config.media_stage+'/results/audio.json'));
+ assert.equal(audio.accepted_audio_sha256,sha(files['accepted.m4a']));assert.equal(audio.cycle_sample_rate,48000);
+ assert(audio.cycle_samples%1024===0&&Math.abs(audio.duration_seconds-audio.cycle_samples/48000)<.1);
+ assert(audio.levels.length===12000&&audio.levels.every(row=>row.length===2&&row.every(v=>Number.isFinite(v)&&v>=0&&v<=1)));
+ for(const name of ['audio-timeline.m4a','audio.json']){const path=config.media_stage+'/results/'+name;config.sources[path]=sha(await readFile(path));}
+ const manifest={schema:1,mode:config.mode,grant:digest,backend:'native-egl-vaapi-live-original-receiver',sources:config.sources,
+  guest_peer_sha256:sha(files['browser-room-peer.py']),audio_sha256:sha(files['accepted.m4a']),fps:20,frames:12000,width:1920,height:1080};
+ config.renderer_binding_sha256=sha(JSON.stringify(manifest));
+ const closure={schema:1,mode:config.mode,role:'original-source-only',proposal_sha256:digest,subject:grant.authority.subject,
+  expires_at:grant.authority.expires_at,renderer_binding_sha256:config.renderer_binding_sha256,manifest,
+  files:Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)]))};
+ config.live_production={proposal:productionProposal};
+ await writeFile(out+'/worker-config.json',JSON.stringify(config,null,2)+'\n',{mode:0o600});
+ await save('stage-request.private.json',{closure,files:Object.fromEntries(Object.entries(files).map(([k,v])=>[k,v.toString('base64')]))});
+ await save('live-manifest.json',manifest);
+ await save('prepared.json',{prepared:true,broadcast:false,output:out,configuration_sha256:sha(await readFile(out+'/worker-config.json')),
+  source_stage_request_sha256:sha(await readFile(out+'/stage-request.private.json')),production_proposal:productionProposal,
+  local_deadline_us:config.local_deadline_us,source_connection_started:false,credential_accessed:false});
+ return {out,config};
+}
+if(process.argv[1]===import.meta.filename){const {out}=await prepareNativeLiveTrial(process.argv[2]);console.log(JSON.stringify({prepared:true,output:out,broadcast:false,credential_accessed:false}));}

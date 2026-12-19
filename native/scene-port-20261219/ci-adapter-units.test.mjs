@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
+// Portable adapter coverage. Private actual-scene fixture tests remain separate;
+// these units do not establish renderer, source or audience acceptance.
+import './aac-copy-timeline.test.mjs';
+import './clean-rug.test.mjs';
+import './local-frame-window.test.mjs';
+import './native-clock-sample.test.mjs';
+import './native-live-admission.test.mjs';
+import './native-private-source-scope.test.mjs';

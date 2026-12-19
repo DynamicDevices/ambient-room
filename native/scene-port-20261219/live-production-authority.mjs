@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
+// Select a complete EXACT production grant. Never derive broadcast rights from
+// the development grant, a configuration flag, a GUI click or a cached verdict.
+import assert from 'node:assert/strict';
+import {readFile,lstat} from 'node:fs/promises';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {hostname,userInfo} from 'node:os';
+const verifier='/home/ajlennon/.agents/skills/ops-security/scripts/action-approval-gui';
+const subject='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e';
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+export async function verifyLiveProduction(configPath){
+ const info=await lstat(configPath);assert(info.isFile()&&info.size<=1048576);
+ const raw=await readFile(configPath),config=JSON.parse(raw),path=config.live_production?.proposal;
+ assert(typeof path==='string'&&path.startsWith('/home/ajlennon/.cursor/config/action-proposals/'));
+ const before=await readFile(path);assert(before.length<=1048576);
+ const v=spawnSync(verifier,['--verify',path],{encoding:'utf8',timeout:20000,maxBuffer:4096});assert.equal(v.status,0,'Exact production signature required');
+ const digest=v.stdout.match(/^VERIFIED_PROPOSAL_SHA256=([0-9a-f]{64})$/m)?.[1];assert(digest);
+ assert((await readFile(path)).equals(before),'Proposal changed after verification');
+ const canonical=spawnSync('/usr/bin/jq',['-S','.proposal_sha256="'+('0'.repeat(64))+'"'],{input:before,timeout:5000,maxBuffer:1048576});
+ assert.equal(canonical.status,0);assert.equal(hash(canonical.stdout),digest);
+ const grant=JSON.parse(before),trial=grant.resources.native_live_trial;
+ assert.equal(grant.proposal_sha256,digest);assert.equal(grant.authority.subject,subject);
+ assert.equal(grant.authority.signature_namespace,'briar-ambient-native-live-trial');
+ assert.equal(hostname(),'Framework');assert.equal(userInfo().username,'ajlennon');assert.equal(process.getuid(),1000);
+ assert.deepEqual(trial.actor,{host:'Framework',user:'ajlennon',uid:1000,subject});
+ assert.deepEqual(trial.configuration,{path:configPath,sha256:hash(raw)});
+ assert.deepEqual(trial.source_closure,config.sources);
+ assert.equal(trial.maximum_seconds_including_shutdown,600);assert.equal(trial.automatic_restart,false);
+ assert.equal(trial.source_review_and_required_ci_passed,true);assert.equal(trial.protected_integration_complete,true);
+ assert.equal(trial.network_change_approved,true);assert(trial.posture_review?.path&&trial.posture_review.sha256);
+ assert.equal(trial.destination.ingestion_host,'a.rtmps.youtube.com');assert.equal(trial.destination.port,443);
+ assert.equal(trial.destination.visibility,'unlisted');assert(trial.destination.channel_id&&trial.destination.event_id);
+ assert.equal(trial.accepted_content_and_privacy_preserved,true);
+ assert.equal(trial.audience_credit,'h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk: https://cheerlights.com/live/');
+ assert.deepEqual(trial.machine_id,{path:'/etc/machine-id',sha256:'c731ed1899632af3b13df6c325ae388f4d9e90b1b9b3a7e29952d929263cf093'});
+ async function bound(x){if(x&&typeof x==='object'){if(x.path&&x.sha256)assert.equal(hash(await readFile(x.path)),x.sha256,x.path);for(const v of Object.values(x))await bound(v);}}
+ await bound(grant);for(const [p,h]of Object.entries(config.sources))assert.equal(hash(await readFile(p)),h,p);
+ const start=Date.parse(trial.start_not_before_utc),cutoff=Date.parse(trial.cutoff_utc),now=Date.now();
+ assert(Number.isFinite(start)&&Number.isFinite(cutoff)&&start<=now&&now<cutoff);
+ assert(cutoff<=Date.parse(grant.authority.expires_at)&&cutoff-start<=600000);
+ const unit=trial.unit;assert(/^ambient-room-native-live-[a-zA-Z0-9-]+\.service$/.test(unit.name));
+ const credential=trial.credential;
+ assert(/^[a-zA-Z0-9_-]+$/.test(credential.name));
+ assert.equal(credential.destination_event_id,trial.destination.event_id);
+ assert.equal(credential.path,'/run/user/1000/credentials/'+unit.name+'/'+credential.name);
+ assert(credential.encrypted_blob?.path&&credential.encrypted_blob.sha256);
+ assert(/^\/[a-zA-Z0-9_./-]+$/.test(credential.encrypted_blob.path)&&!credential.encrypted_blob.path.split('/').includes('..'));
+ // Static settings are signed. Active/monotonic invocation facts are checked
+ // independently at startup and again by the credential-bearing child.
+ const p=unit.properties;
+ for(const [k,v]of Object.entries({ActiveState:'active',SubState:'running',CPUQuotaPerSecUSec:'1s',MemoryMax:'536870912',MemorySwapMax:'0',TasksMax:'32',KillMode:'control-group',Restart:'no',LimitCORE:'0'}))assert.equal(p[k],v,k);
+ assert.deepEqual(new Set(p.RestrictAddressFamilies.split(' ')),new Set(['AF_UNIX','AF_INET','AF_INET6']));
+ assert.equal(unit.stop_seconds,10);assert(Number.isSafeInteger(unit.runtime_seconds)&&unit.runtime_seconds>0&&unit.runtime_seconds+10<=600);
+ assert((unit.runtime_seconds+11)*1000<=cutoff-now,'Insufficient independent cutoff margin');
+ return {grant,trial,config,digest,cutoffMonoMs:Number(process.hrtime.bigint()/1000n)/1000+cutoff-now};
+}

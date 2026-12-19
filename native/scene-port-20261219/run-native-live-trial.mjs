@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
+// h/t Hans Scharler — CheerLights Live / Dial-Up Dusk.
+// ONE exact signed finite live workload; never a qualification/retry loop.
+import assert from 'node:assert/strict';
+import {readFile,writeFile} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
+import {verifyLiveProduction} from './live-production-authority.mjs';
+import {processProof,sha} from './guarded-unit.mjs';
+import {withNativeSceneWorker} from './native-worker-client.mjs';
+import {sourceConnection,verifySourceWindow} from './local-source-connection.mjs';
+import {localFrameWindow} from './local-frame-window.mjs';
+import {playerSnapshot} from '../../public/room-player-display.js';
+process.umask(0o077);
+const configuration=process.argv[2],selected=await verifyLiveProduction(configuration);
+const {grant,trial,config,digest}=selected,out=config.output;
+assert.equal(configuration,out+'/worker-config.json');
+assert.equal(trial.controller.path,import.meta.filename);assert.equal(trial.controller.sha256,sha(await readFile(import.meta.filename)));
+const result={schema:1,complete:false,broadcast_attempted:false,viewer_playback_verified:false,listener_acceptance:false,
+ sustained_media_complete:false,finite_stop_requested:false,
+ proposal_sha256:digest,output:out,frames:0,channel_id:trial.destination.channel_id,event_id:trial.destination.event_id};
+const save=(name,value)=>writeFile(out+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
+let source,workerIdentity,abortError,child;
+const stop=(reason='operator-stop')=>{
+ result.finite_stop_requested=true;result.stop_reason??=reason;
+ abortError??=Error('Finite live stop requested');
+ if(workerIdentity?.unit&&!child){child=spawn('/usr/bin/systemctl',['--user','stop',workerIdentity.unit],{stdio:'ignore'});child.on('error',()=>{result.stop_command_failed=true;});}
+};
+const interrupt=()=>stop('operator-stop');
+process.once('SIGINT',interrupt);process.once('SIGTERM',interrupt);
+// Reserve the signed stop interval inside the absolute trial cutoff. This
+// intentional finite trial stop is NOT a successful 12000-frame qualification.
+const cutoff=setTimeout(()=>stop('signed-trial-cutoff'),Math.max(1,selected.cutoffMonoMs-Number(process.hrtime.bigint()/1000n)/1000-(trial.unit.stop_seconds+1)*1000));
+try{
+ // The source observation uses the original admitted read-only observer and
+ // credential boundary. No activation/guard/installation is replayed.
+ result.source_window=await verifySourceWindow(grant);
+ const staged=await readFile(out+'/stage-request.private.json');
+ assert.deepEqual(trial.source_stage_request,{path:out+'/stage-request.private.json',sha256:sha(staged)});
+ source=await sourceConnection(out);result.source_registration=source.remote;
+ const audio=JSON.parse(await readFile(config.media_stage+'/results/audio.json'));
+ result.execution=await withNativeSceneWorker({out,onReady:async({identity})=>{workerIdentity=identity;if(abortError)throw abortError;}},async encoder=>{
+  if(abortError)throw abortError;source.feed.current();
+  const origin=process.hrtime.bigint()/1000n;
+  await encoder.begin({originUs:origin,clock:source.clock,rendererBindingSha256:config.renderer_binding_sha256});
+  await localFrameWindow({total:12000,submit:async index=>{
+   if(abortError)throw abortError;
+   const state=source.feed.current(),snapshot=JSON.parse(state.payload),music=snapshot.records.find(r=>r.channel==='monitors.soldering').value==='music';
+   const playback=music?playerSnapshot({playlist:[{id:'after-the-workbench',title:'After the Workbench',durationSeconds:audio.duration_seconds}],positionSeconds:(index/20)%audio.duration_seconds,playing:true,levels:audio.levels[index]}):null;
+   return encoder.frame(state.payload,playback);
+  },onAccepted:async(frame,index)=>{
+   source.feed.current();assert(frame.local_ack);await encoder.targetAck(frame.local_ack);
+   result.broadcast_attempted=true;result.frames=index+1;result.max_local_lag_ms=Math.max(result.max_local_lag_ms??0,frame.local_ack.lag_ms);
+   if(index===0){
+    // One immediate independent startup validation. This is not YouTube viewer
+    // acceptance, a background heartbeat or a repeated status read.
+    await verifyLiveProduction(configuration);
+    const local=JSON.parse(await readFile(out+'/local-admission-process.json'));
+    const py=grant.resources.local_media_placement.installed_pyav.python;
+    await processProof(local.pid,py.path,py.sha256);
+    const cgroup=await readFile('/proc/'+local.pid+'/cgroup','utf8');
+    assert(cgroup.includes(encoder.identity.state.ControlGroup));
+    await save('live-startup.json',{validated:true,proposal_sha256:digest,controller_pid:process.pid,worker:encoder.identity,
+     local_sender:local,source:source.remote,clock:source.clock,first_ack:frame.local_ack,
+     viewer_playback_verified:false,listener_acceptance:false});
+    console.log(JSON.stringify({phase:'first-live-packet-accepted',output:out,event_id:trial.destination.event_id,
+     viewer_url:'https://www.youtube.com/watch?v='+trial.destination.event_id,viewer_playback_verified:false}));
+   }
+  }});
+  return encoder.finish();
+ });
+ result.complete=true;result.sustained_media_complete=true;
+}catch(error){
+ // Source/codec/library errors can carry private values. Keep fixed phase and
+ // numeric progress only; detailed native diagnostics have their own bounded
+ // private artifacts and must never contain a credential-bearing URL.
+ result.complete=false;result.stopped=true;result.error='refused-or-stopped';
+ result.cutoff_reached=Date.now()>=Date.parse(trial.cutoff_utc);
+}finally{
+ clearTimeout(cutoff);process.removeListener('SIGINT',interrupt);process.removeListener('SIGTERM',interrupt);
+ if(child)await new Promise(resolve=>{if(child.exitCode!==null)resolve();else child.once('close',resolve);});
+ try{
+  const native=JSON.parse(await readFile(out+'/live-shared-native-worker-result.json'));
+  result.native_cleanup=native.unit===trial.unit.name&&native.proposal_sha256===digest&&native.cleanup_accepted===true;
+ }catch{result.native_cleanup=false;}
+ if(!result.native_cleanup)result.complete=false;
+ if(source)try{
+  if(result.complete)result.source=await source.finish();
+  await source.close();const cleanup=JSON.parse(await readFile(out+'/source-cleanup.json'));
+  assert(['inactive','failed'].includes(cleanup.ActiveState)&&cleanup.MainPID==='0');result.source_cleanup=true;
+ }catch{result.source_cleanup=false;result.complete=false;}
+ result.finished_at=new Date().toISOString();await save('live-result.json',result);
+}
+console.log(JSON.stringify({output:out,complete:result.complete,frames:result.frames,broadcast_attempted:result.broadcast_attempted,
+ viewer_playback_verified:false,source_cleanup:result.source_cleanup??false}));
+process.exitCode=result.complete?0:1;

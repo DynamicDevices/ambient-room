@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
+// Original local receiver handoff, inside the native worker's SAME cgroup.
+import assert from 'node:assert/strict';
+import {readFile,writeFile} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {processProof,sha} from './guarded-unit.mjs';
+import {PacketDecoder,encodePacket} from '../../scripts/browser-room-transport.mjs';
+import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
+export async function localMediaClient(config,grant){
+ const tool=grant.resources.local_media_placement.installed_pyav.python;
+ const live=config.live_production;
+ // The live entrypoint independently verifies its exact production signature,
+ // unit, cutoff, source closure and credential boundary before any connection.
+ // Mere presence of this config flag never grants production authority.
+ const entry=import.meta.dirname+(live?'/native-live-sender.py':'/local-media-peer.py');
+ assert.equal(config.sources[entry],sha(await readFile(entry)),'Exact media entrypoint binding required');
+ const args=live?['-B',entry,config.output+'/worker-config.json']:['-B',entry,'--accept',config.output+'/worker-config.json'];
+ const child=spawn(tool.path,args,{stdio:['pipe','pipe','pipe']}),closed=once(child,'close'),inbox=new FourReplyInbox(new PacketDecoder());
+ let done=false,stderr='';child.stdout.on('data',x=>inbox.push(x));child.stderr.on('data',x=>{stderr=(stderr+x.toString()).slice(-8192);});child.once('error',e=>inbox.fail(e));child.stdin.on('error',e=>inbox.fail(e));child.once('close',()=>{if(!done)inbox.fail(Error('Original local receiver exited: '+stderr.slice(-1000)));});
+ const write=async(h,p=Buffer.alloc(0))=>{if(!child.stdin.write(encodePacket(h,p)))await once(child.stdin,'drain');};
+ const ready=await inbox.next();assert.equal(ready.header.kind,'local_ready');assert.equal(ready.header.pid,child.pid);
+ const identity=await processProof(child.pid,tool.path,tool.sha256);
+ assert.equal(await readFile('/proc/'+child.pid+'/cgroup','utf8'),await readFile('/proc/self/cgroup','utf8'));
+ await writeFile(config.output+'/local-admission-process.json',JSON.stringify(identity,null,2)+'\n',{flag:'wx',mode:0o600});
+ return {
+  identity,
+  async begin(origin){const reply=inbox.next();await write({schema:1,kind:'begin',origin_us:String(origin)});const r=await reply;assert.equal(r.header.kind,'local_begun');assert.equal(r.header.origin_us,String(origin));},
+  async admit(frame){
+   const reply=inbox.next(),observation=frame.observationBytes;
+   await write({schema:1,kind:'local_video',video:frame.header,connected:true,observation_bytes:observation.length},Buffer.concat([observation,frame.payload]));
+   const r=await reply;assert.equal(r.header.kind,'local_ack');const ack=r.header.ack;
+   assert.equal(ack.sequence,frame.header.sequence);assert.equal(ack.pts_us,frame.header.pts_us);assert(Number.isFinite(ack.lag_ms)&&ack.lag_ms>=0&&ack.lag_ms<=2000);return ack;
+  },
+  async finish(frames){const reply=inbox.next();await write({schema:1,kind:'finish',frames});const r=await reply;assert.equal(r.header.kind,'local_complete');assert.equal(r.header.result.frames,frames);done=true;child.stdin.end();const[code]=await closed;assert.equal(code,0,stderr);return r.header.result;},
+  async close(){if(child.exitCode===null&&child.signalCode===null){child.kill('SIGTERM');await closed;}await writeFile(config.output+'/local-admission.stderr',stderr,{flag:'wx',mode:0o600});}
+ };
+}
