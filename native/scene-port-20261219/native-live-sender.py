@@ -24,6 +24,8 @@ import stat
 import subprocess
 import sys
 import time
+if sys.flags.optimize:
+    raise RuntimeError('Python optimisation is forbidden for live admission')
 
 VERIFIER=str(Path(pwd.getpwuid(os.getuid()).pw_dir)/'.agents/skills/ops-security/scripts/action-approval-gui')
 INGEST='a.rtmps.youtube.com'

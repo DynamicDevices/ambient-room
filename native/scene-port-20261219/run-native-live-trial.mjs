@@ -13,6 +13,7 @@ import {playerSnapshot} from '../../public/room-player-display.js';
 import {deadlineSignal} from './finite-io.mjs';
 import {readBroadcastAttempt} from './broadcast-attempt.mjs';
 import {startupGate} from './startup-gate.mjs';
+import {liveShutdownReserveMs} from './live-shutdown-budget.mjs';
 process.umask(0o077);
 const configuration=process.argv[2],selected=await verifyLiveProduction(configuration);
 const {grant,trial,config,digest}=selected,out=config.output;
@@ -32,9 +33,9 @@ const stop=(reason='operator-stop')=>{
 };
 const interrupt=()=>stop('operator-stop');
 process.once('SIGINT',interrupt);process.once('SIGTERM',interrupt);
-// Reserve BOTH sequential stop intervals inside the absolute trial cutoff. This
+// Reserve the complete sequential shutdown path inside the absolute cutoff. This
 // intentional finite trial stop is NOT a successful 12000-frame qualification.
-const cutoff=setTimeout(()=>stop('signed-trial-cutoff'),Math.max(1,selected.cutoffMonoMs-Number(process.hrtime.bigint()/1000n)/1000-(2*trial.unit.stop_seconds+2)*1000));
+const cutoff=setTimeout(()=>stop('signed-trial-cutoff'),Math.max(1,selected.cutoffMonoMs-Number(process.hrtime.bigint()/1000n)/1000-liveShutdownReserveMs(trial.unit.stop_seconds)));
 const startup=startupGate(Math.min(Number(process.hrtime.bigint()/1000n)/1000+150000,Number(BigInt(config.live_startup_deadline_us))/1000),()=>stop('startup-deadline'));
 try{
  // The source observation uses the original admitted read-only observer and

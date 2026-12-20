@@ -70,7 +70,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 stopped=[]
 def shown(args,**kw):
- if '-pExecStart' in args:return 'ActiveState=active\\nMainPID=1\\nInvocationID='+'a'*32+'\\nExecStart={ argv[]=/usr/bin/python3 -B '+sys.argv[1]+'/browser-room-peer.py ; }\\n'
+ if '-pExecStart' in args:return 'ActiveState=active\\nMainPID=1\\nInvocationID='+'a'*32+'\\nExecStart={ argv[]=/usr/bin/python3 -E -B '+sys.argv[1]+'/browser-room-peer.py ; }\\n'
  return 'ActiveState=inactive\\nMainPID=0\\nControlGroup=\\n'
 def stop(args,**kw):
  assert args[:2]==['systemctl','stop'];stopped.append(args)

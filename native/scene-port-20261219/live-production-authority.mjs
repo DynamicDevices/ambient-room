@@ -7,6 +7,7 @@ import {runCommand} from './finite-io.mjs';
 import {createHash} from 'node:crypto';
 import {hostname,userInfo} from 'node:os';
 import {liveDeadlines} from './live-deadline.mjs';
+import {requireContainedPath} from './contained-path.mjs';
 import {authorityVerifier as verifier,proposalDirectory} from './runtime-selection.mjs';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 export function requireSignedCa(trial,sources){
@@ -18,7 +19,7 @@ export async function verifyLiveProduction(configPath,{insideUnit=false,signal}=
  signal?.throwIfAborted();
  const info=await lstat(configPath);assert(info.isFile()&&info.size<=1048576);
  const raw=await readFile(configPath),config=JSON.parse(raw),path=config.live_production?.proposal;
- assert(typeof path==='string'&&path.startsWith(proposalDirectory));
+ requireContainedPath(path,proposalDirectory);
  const before=await readFile(path);assert(before.length<=1048576);
  const v=await runCommand(verifier,['--verify',path],{signal,timeout:20000,maxBuffer:4096});assert.equal(v.status,0,'Exact production signature required');
  const digest=v.stdout.toString().match(/^VERIFIED_PROPOSAL_SHA256=([0-9a-f]{64})$/m)?.[1];assert(digest);

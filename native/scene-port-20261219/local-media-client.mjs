@@ -19,7 +19,7 @@ export async function localMediaClient(config,grant,{signal}={}){
  assert.equal(config.sources[entry],sha(await readFile(entry)),'Exact media entrypoint binding required');
  // /proc's root cannot contain this cache directory. -X takes precedence
  // over inherited PYTHONPYCACHEPREFIX; -B alone would still READ old caches.
- const pythonArgs=['-B','-X','pycache_prefix=/proc/ambient-room-no-bytecode'];
+ const pythonArgs=['-E','-B','-X','pycache_prefix=/proc/ambient-room-no-bytecode'];
  const args=live?[...pythonArgs,entry,config.output+'/worker-config.json']:[...pythonArgs,entry,'--accept',config.output+'/worker-config.json'];
  signal?.throwIfAborted();
  const child=spawn(tool.path,args,{stdio:['pipe','pipe','pipe']}),closed=once(child,'close'),inbox=new FourReplyInbox(new PacketDecoder());closed.catch(()=>{});

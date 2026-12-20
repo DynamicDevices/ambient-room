@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {userInfo} from 'node:os';
 import {join} from 'node:path';
+import {requireContainedPath} from './contained-path.mjs';
 export const runtimeProfilePath=join(userInfo().homedir,'.config/ambient-room/runtime.json');
 export const proposalDirectory=join(userInfo().homedir,'.cursor/config/action-proposals')+'/';
 export const authorityVerifier=join(userInfo().homedir,'.agents/skills/ops-security/scripts/action-approval-gui');
@@ -16,6 +17,6 @@ export const developmentProposal=profile.development_proposal??'';
 export const developmentDigest=profile.development_digest??'';
 export const executionSubject=profile.execution_subject??'';
 export function requireRuntimeSelection(){
- assert(developmentProposal.startsWith(proposalDirectory));assert(/^[a-f0-9]{64}$/.test(developmentDigest));
+ requireContainedPath(developmentProposal,proposalDirectory);assert(/^[a-f0-9]{64}$/.test(developmentDigest));
  assert(/^codex-thread:[a-f0-9-]+$/.test(executionSubject));
 }

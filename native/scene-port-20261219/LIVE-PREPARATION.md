@@ -1,5 +1,29 @@
 # Offline native live preparation
 
+## Latest release-review disposition
+
+The two blocking findings are corrected: Python entrypoints and generated
+authority/cleanup snippets explicitly refuse optimisation, and launchers ignore
+inherited Python settings; the live cutoff reserves the complete bounded worker
+stop, fresh authority verification, source stop and failure-receipt sequence.
+That reserve is inside the original cutoff, not extra broadcast time. Required
+CI includes optimisation, shutdown-budget and canonical-path regressions.
+
+Proposal/proof paths now reject traversal and symlink escapes. Preparation,
+source admission and the stager consistently require at least920 seconds of
+development authority; this is conservative admission, not a longer workload.
+The AAC short-loop claim does not match the existing `loop_plan` check: it
+already refuses cycles shorter than one second or longer than120 seconds.
+
+Remaining LOW findings stay explicit: hosted parser compilation is not full
+renderer-build evidence; final exact-source preparation still requires the
+existing full renderer build, without installing new SDKs. Raster/font and
+source-generator portable coverage remains incomplete. Neither gap is a claim
+of actual live acceptance. Before production approval, independently verify
+the exact YouTube event's audience-visible Hans credit; a signed credit string
+alone is not evidence that viewers see it. No credentialed sender may start
+under the development grant.
+
 Preparation does not launch a sender, observer or standalone qualification and
 never supplies broadcast authority. Genuine review, required CI, protected
 integration and a separate exact production approval remain mandatory.

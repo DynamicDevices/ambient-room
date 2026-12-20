@@ -9,6 +9,8 @@ from pathlib import Path
 import signal
 import sys
 import time
+if sys.flags.optimize:
+ raise RuntimeError('Python optimisation is forbidden for media admission')
 
 
 def load(config):

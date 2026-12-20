@@ -22,6 +22,8 @@ import sys
 import tempfile
 import threading
 import time
+if sys.flags.optimize:
+    raise RuntimeError('Python optimisation is forbidden for source admission')
 
 # The protected stage deliberately has no directory-list permission for the
 # worker (0711). FileFinder scans directory names, so normal sibling imports

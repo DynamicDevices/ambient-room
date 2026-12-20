@@ -33,7 +33,7 @@ test('late-phase verification preserves fresh full verification and checks budge
  assert.equal(verifier.match(/requireAuthorityWindow\(grant.authority.expires_at,minimumRemainingMs\)/g).length,2);
  assert.match(verifier,/await bound\(grant\);[\s\S]*requireAuthorityWindow/);
  for(const text of ['authorityVerifier','--verify','executionSubject','await bound(grant)'])assert(verifier.includes(text));
- assert.match(source,/verify\(\{signal:cleanupSignal,minimumRemainingMs:40000\}\)/);
+ assert.match(source,/minimumRemainingMs:SOURCE_VERIFY_MS\+SOURCE_STOP_MS/);
  assert.match(source,/verify\(\{signal,minimumRemainingMs:60000\}\)/);
 });
 test('missing retained proof gives the documented prerequisite error',async()=>{
@@ -65,7 +65,7 @@ test('live source staging independently verifies production cutoff and reserves 
  assert.match(stager,/RuntimeMaxSec='\+str\(runtime\)/);
  assert.match(body,/whole_end=min\(whole_end,time.monotonic\(\)\+cutoff-time.time\(\)-12\)/);
  assert.match(body,/deadline.end=min\(deadline.end,whole_end\)/);
- assert.match(controller,/2\*trial.unit.stop_seconds\+2/);
+ assert.match(controller,/liveShutdownReserveMs\(trial.unit.stop_seconds\)/);
 });
 test('live preparation validates proof before mkdir and CLI forwards the explicit argument',async()=>{
  const live=await code('prepare-native-live-trial.mjs');

@@ -11,19 +11,20 @@ import {WorkerWireBudget} from './worker-wire-budget.mjs';
 import {abortable,onAbort,writeBytes,runCommand,terminateChild,deadlineSignal} from './finite-io.mjs';
 import {developmentProposal,developmentDigest,executionSubject,authorityVerifier,requireRuntimeSelection} from './runtime-selection.mjs';
 import {requireAuthorityWindow} from './authority-window.mjs';
+import {WORKER_SHOW_MS,WORKER_STOP_MS} from './live-shutdown-budget.mjs';
 export const proposal=developmentProposal;
 export const digest=developmentDigest;
 export const sha=x=>createHash('sha256').update(x).digest('hex');
 export async function verify({signal,minimumRemainingMs=780000}={}){
  requireRuntimeSelection();
- const before=await readFile(proposal),v=await runCommand(authorityVerifier,['--verify',proposal],{signal,timeout:20000,maxBuffer:4096});assert.equal(v.status,0);assert(v.stdout.includes('VERIFIED_PROPOSAL_SHA256='+digest));assert((await readFile(proposal)).equals(before));
+ const before=await readFile(proposal,{signal}),v=await runCommand(authorityVerifier,['--verify',proposal],{signal,timeout:20000,maxBuffer:4096});assert.equal(v.status,0);assert(v.stdout.includes('VERIFIED_PROPOSAL_SHA256='+digest));assert((await readFile(proposal,{signal})).equals(before));
  const grant=JSON.parse(before),actor=grant.resources.live_trial_workflow.actor;assert.equal(grant.proposal_sha256,digest);
  assert.deepEqual(actor,{host:hostname(),user:userInfo().username,uid:process.getuid(),subject:executionSubject});
  assert.equal(grant.authority.subject,executionSubject);requireAuthorityWindow(grant.authority.expires_at,minimumRemainingMs);
- async function bound(x){signal?.throwIfAborted();if(x&&typeof x==='object'){if(x.path&&x.sha256)assert.equal(sha(await readFile(x.path)),x.sha256,x.path);for(const v of Object.values(x))await bound(v);}}await bound(grant);
+ async function bound(x){signal?.throwIfAborted();if(x&&typeof x==='object'){if(x.path&&x.sha256)assert.equal(sha(await readFile(x.path,{signal})),x.sha256,x.path);for(const v of Object.values(x))await bound(v);}}await bound(grant);
  signal?.throwIfAborted();requireAuthorityWindow(grant.authority.expires_at,minimumRemainingMs);return grant;
 }
-async function show(unit,names,signal){const x=await runCommand('/usr/bin/systemctl',['--user','show',unit,...names.map(x=>'-p'+x)],{signal,timeout:5000,maxBuffer:65536});assert.equal(x.status,0);return Object.fromEntries(x.stdout.toString().trim().split('\n').map(s=>{const i=s.indexOf('=');return [s.slice(0,i),s.slice(i+1)];}));}
+async function show(unit,names,signal){const x=await runCommand('/usr/bin/systemctl',['--user','show',unit,...names.map(x=>'-p'+x)],{signal,timeout:WORKER_SHOW_MS,maxBuffer:65536});assert.equal(x.status,0);return Object.fromEntries(x.stdout.toString().trim().split('\n').map(s=>{const i=s.indexOf('=');return [s.slice(0,i),s.slice(i+1)];}));}
 export async function processProof(pid,tool,expectedHash){
  const text=await readFile('/proc/'+pid+'/status','utf8'),fields=Object.fromEntries(text.split('\n').filter(l=>/^(Uid|PPid|NoNewPrivs|Seccomp|Seccomp_filters|CapEff|CapPrm|CapInh|CapAmb|CapBnd):/.test(l)).map(l=>{const i=l.indexOf(':');return [l.slice(0,i),l.slice(i+1).trim()];}));
  const exe=await readlink('/proc/'+pid+'/exe');assert.equal(exe,await realpath(tool));assert.equal(sha(await readFile('/proc/'+pid+'/exe')),expectedHash);
@@ -123,7 +124,7 @@ export async function guardedUnit({out,name,tool,args,seconds=170,wholeDeadlineM
   const closingSignal=cleanupSignal?AbortSignal.any([cleanupSignal,cleanupDeadline.signal]):cleanupDeadline.signal;
   if(!receipt.complete){
    cancellation.abort(Error('Native unit closing'));
-   try{const stop=await runCommand('/usr/bin/systemctl',['--user','stop',unit],{signal:closingSignal,timeout:11000,maxBuffer:4096});assert.equal(stop.status,0);}
+   try{const stop=await runCommand('/usr/bin/systemctl',['--user','stop',unit],{signal:closingSignal,timeout:WORKER_STOP_MS,maxBuffer:4096});assert.equal(stop.status,0);}
    catch{receipt.stop_failed=true;}
    await terminateChild(child);
   }

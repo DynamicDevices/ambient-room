@@ -10,6 +10,7 @@ import {sourceOnlyPeer,sourceOnlyTransport,sourceClosure} from './source-only-pe
 import {proposalDirectory} from './runtime-selection.mjs';
 import {rendererBuildBinding} from './renderer-build-binding.mjs';
 import {resolve} from 'node:path';
+import {requireContainedPath} from './contained-path.mjs';
 export async function readRetainedProof(priorProofPath){
  const raw=await readFile(priorProofPath).catch(()=>{throw Error('Required priorProofPath is unavailable; supply a retained completed native packet proof, never launch a replacement test');});
  const prior=JSON.parse(raw);
@@ -17,10 +18,11 @@ export async function readRetainedProof(priorProofPath){
  return prior;
 }
 export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}={}){
- assert(typeof productionProposal==='string'&&productionProposal.startsWith(proposalDirectory));
+ requireContainedPath(productionProposal,proposalDirectory,{future:true});
  await assert.rejects(access(productionProposal),e=>e.code==='ENOENT');
- const grant=await verify(),root=grant.resources.private_evidence,work=grant.resources.source_worktree;
+ const grant=await verify({minimumRemainingMs:920000}),root=grant.resources.private_evidence,work=grant.resources.source_worktree;
  assert(typeof priorProofPath==='string'&&resolve(priorProofPath)===priorProofPath&&priorProofPath.startsWith(root+'/')&&priorProofPath.endsWith('/result.json'),'Supply the retained priorProofPath as the second CLI argument');
+ requireContainedPath(priorProofPath,root,{nested:true});
  await readRetainedProof(priorProofPath);
  const out=await mkdtemp(root+'/native-live-trial-'),save=(name,value)=>writeFile(out+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
  const config=await prepareLocalNative({out,mode:'ten-minute-qualification',synthetic:false,priorProofPath});
@@ -36,7 +38,7 @@ export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}
  const deadline=Number(BigInt(config.local_deadline_us))/1000;
  await writeFile(out+'/worker-config.json',JSON.stringify(config,null,2)+'\n',{mode:0o600});
  await guardedUnit({out,name:'live-audio-prepare',tool:grant.resources.local_media_placement.installed_pyav.python.path,
-  args:['-B','-X','pycache_prefix=/proc/ambient-room-no-bytecode',import.meta.dirname+'/local-media-peer.py','--prepare',out+'/worker-config.json'],seconds:150,
+  args:['-E','-B','-X','pycache_prefix=/proc/ambient-room-no-bytecode',import.meta.dirname+'/local-media-peer.py','--prepare',out+'/worker-config.json'],seconds:150,
   wholeDeadlineMonoMs:deadline,outputPath:out+'/audio-prepare.json'});
  const audio=JSON.parse(await readFile(config.media_stage+'/results/audio.json'));
  assert.equal(audio.accepted_audio_sha256,sha(files['accepted.m4a']));assert.equal(audio.cycle_sample_rate,48000);
