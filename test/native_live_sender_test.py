@@ -4,10 +4,14 @@ from fractions import Fraction
 import importlib.util
 import importlib.metadata
 import hashlib
+import ast
 import io
 import json
 from pathlib import Path
 import tempfile
+import os
+import py_compile
+import subprocess
 import sys
 from types import SimpleNamespace
 import unittest
@@ -19,6 +23,36 @@ sender=importlib.util.module_from_spec(spec);spec.loader.exec_module(sender)
 
 
 class ContractTests(unittest.TestCase):
+    def test_native_stderr_is_discarded_but_fixed_failure_record_survives(self):
+        tree=ast.parse(SOURCE.read_text())
+        helper=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='quiet_native_stderr')
+        code='import os\n'+ast.unparse(helper)+"\nfd=quiet_native_stderr()\nos.write(2,b'rtmps://invalid/PRIVATE-KEY')\nos.write(fd,b'fixed-refusal\\n')\nos.close(fd)\n"
+        result=subprocess.run([sys.executable,'-B','-c',code],capture_output=True,timeout=5)
+        self.assertEqual(result.returncode,0);self.assertEqual(result.stderr,b'fixed-refusal\n')
+        self.assertNotIn(b'PRIVATE-KEY',result.stdout+result.stderr)
+
+    def test_existing_timestamp_valid_pyc_cannot_replace_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'bound.py';path.write_text("VALUE='CACHE'\n")
+            with patch.object(sys,'pycache_prefix',None):py_compile.compile(str(path),doraise=True)
+            info=path.stat()
+            path.write_text("VALUE='BOUND'\n") # Same byte length and timestamp: cache would be admitted.
+            os.utime(path,ns=(info.st_atime_ns,info.st_mtime_ns))
+            code="import sys;sys.path.insert(0,sys.argv[1]);import bound;print(bound.VALUE)"
+            result=subprocess.run([sys.executable,'-B','-X','pycache_prefix=/proc/ambient-room-no-bytecode','-c',code,directory],capture_output=True,timeout=5)
+            self.assertEqual(result.returncode,0,result.stderr);self.assertEqual(result.stdout.strip(),b'BOUND')
+
+    def test_source_unit_runtime_consumes_staging_and_reserves_shutdown(self):
+        tree=ast.parse(SOURCE.with_name('stage-native-scene-peer.py').read_text())
+        guest=next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='GUEST' for t in n.targets))
+        helper=next(n for n in ast.parse(guest).body if isinstance(n,ast.FunctionDef) and n.name=='source_runtime')
+        scope={'math':__import__('math')};exec(compile(ast.Module(body=[helper],type_ignores=[]),'source-runtime','exec'),scope)
+        runtime=scope['source_runtime'];initial=runtime(1600,1000)
+        self.assertEqual(initial,588);later=runtime(1600,1020,initial)
+        self.assertEqual(later,568);self.assertLessEqual(1020+later+10,1598)
+        self.assertLessEqual(runtime(1600,1010,later),later) # Never reset the earlier budget.
+        with self.assertRaises(AssertionError):runtime(1600,1590)
+
     def test_ca_requires_signed_hash_and_identical_source_closure(self):
         path=sender.CA_FILE;digest='a'*64
         sender.require_signed_ca({'ca_file':{'path':path,'sha256':digest}},{path:digest})

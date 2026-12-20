@@ -192,11 +192,17 @@ def record_broadcast_attempt(config,trial):
     finally:os.close(directory)
 
 
+def quiet_native_stderr():
+    failure_fd=os.dup(2)
+    with open(os.devnull,'wb') as sink:os.dup2(sink.fileno(),2)
+    return failure_fd
+
+
 class LiveWriter:
     """One video access unit and one AAC lookahead; synchronous real mux ACK."""
     def __init__(self,config,trial,original):
         import av
-        av.logging.set_level(av.logging.PANIC)
+        av.logging.set_level(-8) # AV_LOG_QUIET, including PyAV without a QUIET constant.
         self.av=av;self.config=config;self.trial=trial;self.original=original
         self.output=None;self.audio=None;self.sequence=0;self.audio_count=0
         self.audio_digest=hashlib.sha256();self.pending=None
@@ -214,6 +220,9 @@ class LiveWriter:
             assert str(Path(self.av.__file__).resolve())==str(Path(installed['module']['path']).resolve())
             paths={str(Path(module.__file__).resolve()) for name,module in tuple(sys.modules.items())
                    if (name=='av' or name.startswith('av.')) and getattr(module,'__file__',None)}
+            for module in tuple(sys.modules.values()):
+                cached=getattr(module,'__cached__',None)
+                assert not cached or not Path(cached).exists(), 'bytecode cache outside frozen source closure'
             for line in Path('/proc/self/maps').read_text().splitlines():
                 fields=line.split(maxsplit=5)
                 if len(fields)!=6 or not fields[5].startswith('/'):continue
@@ -315,6 +324,8 @@ def arm_startup_deadline(config):
 
 
 def main():
+    assert sys.dont_write_bytecode and sys.pycache_prefix=='/proc/ambient-room-no-bytecode'
+    assert not Path(sys.pycache_prefix).exists()
     config,trial=authorise(sys.argv[1])
     assert config['mode']=='ten-minute-qualification' and config['local_admission'] is True
     def interrupted(*_):raise TimeoutError('finite live stop')
@@ -327,8 +338,13 @@ def main():
 
 
 if __name__=='__main__':
+    # Suppress the actual native fd BEFORE any libav import/open. Python's
+    # logging level alone cannot prevent a library from printing a secret URL.
+    # Only the fixed error record may use the retained descriptor.
+    failure_fd=quiet_native_stderr()
     try:main()
     except BaseException:
         # Fixed text only: neither credential-bearing PyAV errors nor traceback.
-        print('{"complete":false,"phase":"native-live-sender","error":"refused-or-stopped"}',file=sys.stderr,flush=True)
+        os.write(failure_fd,b'{"complete":false,"phase":"native-live-sender","error":"refused-or-stopped"}\n')
         raise SystemExit(1)
+    finally:os.close(failure_fd)

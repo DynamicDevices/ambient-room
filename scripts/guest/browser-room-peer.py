@@ -256,7 +256,9 @@ def measured_levels(path, frames=320):
                     if 0<=bucket<frames:levels[bucket][channel]=max(levels[bucket][channel],abs(value))
     require(any(max(row)>0 for row in levels),'actual measured music missing')
     # Explicit measurement quantisation, not synthetic motion or a pass tolerance.
-    return [[round(value,6) for value in row] for row in levels]
+    # AAC reconstruction can overshoot digital full scale. Display meters
+    # saturate at1; this does not change the decoded or transmitted soundtrack.
+    return [[round(min(1.,value),6) for value in row] for row in levels]
 
 
 def copy_stream(output, stream):

@@ -10,6 +10,32 @@ import {NativePacketInbox} from './native-packet-inbox-10fps-20261218.mjs';
 import {finishAndCloseSource} from './source-cleanup.mjs';
 const code=name=>readFile(new URL('./'+name,import.meta.url),'utf8');
 
+test('live source staging independently verifies production cutoff and reserves both stop intervals',async()=>{
+ const stager=await code('stage-native-scene-peer.py'),body=await code('native-source-peer-body.py'),controller=await code('run-native-live-trial.mjs');
+ assert.match(stager,/verifyLiveProduction\(process.argv\[1\]\)/);
+ assert.match(stager,/checked\['stage'\]==/);
+ assert.match(stager,/production_cutoff_utc.*checked\['cutoff'\]/);
+ assert.match(stager,/runtime=source_runtime\(cutoff,time.time\(\),runtime\)/);
+ assert.match(stager,/RuntimeMaxSec='\+str\(runtime\)/);
+ assert.match(body,/whole_end=min\(whole_end,time.monotonic\(\)\+cutoff-time.time\(\)-12\)/);
+ assert.match(body,/deadline.end=min\(deadline.end,whole_end\)/);
+ assert.match(controller,/2\*trial.unit.stop_seconds\+2/);
+});
+test('live preparation validates proof before mkdir and CLI forwards the explicit argument',async()=>{
+ const live=await code('prepare-native-live-trial.mjs');
+ assert(live.indexOf('const prior=JSON.parse')<live.indexOf('const out=await mkdtemp'));
+ assert.match(live,/prepareNativeLiveTrial\(process.argv\[2\],\{priorProofPath:process.argv\[3\]\}\)/);
+});
+test('media helpers block cache reads as well as writes and suppress native credential logging',async()=>{
+ for(const name of ['local-media-client.mjs','prepare-native-live-trial.mjs'])assert.match(await code(name),/pycache_prefix=\/proc\/ambient-room-no-bytecode/);
+ const sender=await code('native-live-sender.py'),peer=await code('local-media-peer.py');
+ assert.match(peer,/sys.pycache_prefix=='\/proc\/ambient-room-no-bytecode'/);
+ assert.match(sender,/getattr\(module,'__cached__',None\)/);
+ assert.match(sender,/av.logging.set_level\(-8\)/);
+ assert(sender.indexOf('failure_fd=quiet_native_stderr()')<sender.indexOf('try:main()'));
+ assert.match(sender,/os.write\(failure_fd,b'/);
+});
+
 test('ready-before-BEGIN stalls expire at the original unit-entry +150s',()=>{
  for(const phase of ['worker_ready','local_media_begin','native_BEGIN_write','controller_begin_ack']){
   const entered=1000,deadline=entered+150000;let now=entered+130000,fire,delay,cleared=false,failure;

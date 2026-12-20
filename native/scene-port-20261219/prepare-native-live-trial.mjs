@@ -9,10 +9,14 @@ import {prepareLocalNative} from './prepare-local-native.mjs';
 import {sourceOnlyPeer,sourceOnlyTransport,sourceClosure} from './source-only-peer.mjs';
 import {proposalDirectory} from './runtime-selection.mjs';
 import {rendererBuildBinding} from './renderer-build-binding.mjs';
+import {resolve} from 'node:path';
 export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}={}){
  assert(typeof productionProposal==='string'&&productionProposal.startsWith(proposalDirectory));
  await assert.rejects(access(productionProposal),e=>e.code==='ENOENT');
  const grant=await verify(),root=grant.resources.private_evidence,work=grant.resources.source_worktree;
+ assert(typeof priorProofPath==='string'&&resolve(priorProofPath)===priorProofPath&&priorProofPath.startsWith(root+'/')&&priorProofPath.endsWith('/result.json'),'Supply the retained priorProofPath as the second CLI argument');
+ const prior=JSON.parse(await readFile(priorProofPath));
+ assert(prior.complete&&prior.build.cleanup_accepted&&prior.native.cleanup_accepted&&prior.decode.cleanup_accepted,'Completed retained native proof required before creating output');
  const out=await mkdtemp(root+'/native-live-trial-'),save=(name,value)=>writeFile(out+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
  const config=await prepareLocalNative({out,mode:'ten-minute-qualification',synthetic:false,priorProofPath});
  const files={};
@@ -27,7 +31,7 @@ export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}
  const deadline=Number(BigInt(config.local_deadline_us))/1000;
  await writeFile(out+'/worker-config.json',JSON.stringify(config,null,2)+'\n',{mode:0o600});
  await guardedUnit({out,name:'live-audio-prepare',tool:grant.resources.local_media_placement.installed_pyav.python.path,
-  args:['-B',import.meta.dirname+'/local-media-peer.py','--prepare',out+'/worker-config.json'],seconds:150,
+  args:['-B','-X','pycache_prefix=/proc/ambient-room-no-bytecode',import.meta.dirname+'/local-media-peer.py','--prepare',out+'/worker-config.json'],seconds:150,
   wholeDeadlineMonoMs:deadline,outputPath:out+'/audio-prepare.json'});
  const audio=JSON.parse(await readFile(config.media_stage+'/results/audio.json'));
  assert.equal(audio.accepted_audio_sha256,sha(files['accepted.m4a']));assert.equal(audio.cycle_sample_rate,48000);
@@ -55,4 +59,4 @@ export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}
   deadline_origin:'verified-production-cutoff-and-unit-entry',source_connection_started:false,credential_accessed:false});
  return {out,config};
 }
-if(process.argv[1]===import.meta.filename){const {out}=await prepareNativeLiveTrial(process.argv[2]);console.log(JSON.stringify({prepared:true,output:out,broadcast:false,credential_accessed:false}));}
+if(process.argv[1]===import.meta.filename){const {out}=await prepareNativeLiveTrial(process.argv[2],{priorProofPath:process.argv[3]});console.log(JSON.stringify({prepared:true,output:out,broadcast:false,credential_accessed:false}));}

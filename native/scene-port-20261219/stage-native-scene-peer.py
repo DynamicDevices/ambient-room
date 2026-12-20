@@ -35,14 +35,19 @@ known=subprocess.check_output(['ssh-keygen','-F',target['address']],timeout=5)
 ed=b'\n'.join(line for line in known.splitlines() if not line.startswith(b'#') and len(line.split())>=3 and line.split()[1]==b'ssh-ed25519')+b'\n'
 assert target['ed25519'].encode() in subprocess.check_output(['ssh-keygen','-lf','-','-E','sha256'],input=ed,timeout=5)
 GUEST=r'''
-import base64,fcntl,hashlib,json,os,pathlib,pwd,re,stat,subprocess,sys,tempfile,time
-def validate_startup(unit,stage):
+import base64,datetime,fcntl,hashlib,json,math,os,pathlib,pwd,re,stat,subprocess,sys,tempfile,time
+def source_runtime(cutoff,now,previous=890):
+ runtime=min(previous,math.floor(cutoff-now-12))
+ assert 0<runtime<=590
+ return runtime
+def validate_startup(unit,stage,runtime):
  end=time.monotonic()+2
  while True:
   actual=dict(line.split('=',1) for line in subprocess.check_output(['systemctl','show',unit+'.service','-pActiveState','-pSubState','-pMainPID','-pInvocationID','-pRuntimeMaxUSec','-pTimeoutStopUSec','-pMemoryMax','-pMemorySwapMax','-pTasksMax','-pCPUQuotaPerSecUSec','-pNoNewPrivileges','-pCapabilityBoundingSet','-pKillMode'],text=True,timeout=2).splitlines())
   assert actual['ActiveState'] in ['activating','active'],'owned peer did not enter startup'
   assert actual['MemoryMax']==str(512*1024*1024) and actual['MemorySwapMax']=='0' and actual['TasksMax']=='32' and actual['CPUQuotaPerSecUSec']=='1s','owned peer resource bounds changed'
-  assert actual['RuntimeMaxUSec']=='14min 50s' and actual['TimeoutStopUSec']=='10s','owned peer whole deadline changed'
+  span=sum(float(n)*{'min':60,'s':1}[u] for n,u in re.findall(r'([0-9.]+)(min|s)',actual['RuntimeMaxUSec']))
+  assert span==runtime and actual['TimeoutStopUSec']=='10s','owned peer whole deadline changed'
   assert actual['NoNewPrivileges']=='yes' and actual['CapabilityBoundingSet']=='' and actual['KillMode']=='control-group','owned peer security controls changed'
   if actual['ActiveState']=='active' and actual['SubState']=='running' and int(actual['MainPID'])>0:
    try:cmdline=pathlib.Path('/proc/'+actual['MainPID']+'/cmdline').read_bytes()
@@ -52,6 +57,11 @@ def validate_startup(unit,stage):
   if time.monotonic()>=end:raise TimeoutError('owned peer executable not observed during bounded startup')
   time.sleep(.025)
 request=json.load(sys.stdin);closure=request['closure'];assert closure['mode']=='ten-minute-qualification'
+runtime=890
+if 'production_cutoff_utc' in closure:
+ cutoff=datetime.datetime.fromisoformat(closure['production_cutoff_utc'].replace('Z','+00:00')).timestamp()
+ # Independent guest systemd deadline includes its10s stop and2s clock margin.
+ runtime=source_runtime(cutoff,time.time(),runtime)
 assert closure['proposal_sha256']==EXPECTED_DIGEST
 unitraw=subprocess.check_output(['systemctl','cat','ambient-room.service'])
 assert hashlib.sha256(unitraw).hexdigest()=='ffcc3a156d528853c47d0b57b7e5ce835da5c32996f653fb1c52b35c5952e24f'
@@ -90,7 +100,7 @@ fd=os.open(stage/'closure.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o644)
 with os.fdopen(fd,'w') as output:json.dump(closure,output);output.flush();os.fsync(output.fileno())
 for name in ['in.fifo','out.fifo']:os.mkfifo(stage/name,0o600);os.chown(stage/name,user.pw_uid,user.pw_gid)
 unit='ambient-'+stage.name
-args=['systemd-run','--unit='+unit,'--collect','--property=User=ambient','--property=Group=ambient','--property=CPUQuota=100%','--property=MemoryMax=512M','--property=MemorySwapMax=0','--property=TasksMax=32','--property=RuntimeMaxSec=890','--property=TimeoutStopSec=10','--property=KillMode=control-group','--property=NoNewPrivileges=yes','--property=CapabilityBoundingSet=','--property=UMask=0077','--property=LoadCredentialEncrypted=mqtt-password:/etc/ambient-room/mqtt-password.cred','--setenv=PYTHONDONTWRITEBYTECODE=1','/usr/bin/python3','-B',str(stage/'browser-room-peer.py')]
+args=['systemd-run','--unit='+unit,'--collect','--property=User=ambient','--property=Group=ambient','--property=CPUQuota=100%','--property=MemoryMax=512M','--property=MemorySwapMax=0','--property=TasksMax=32','--property=RuntimeMaxSec='+str(runtime),'--property=TimeoutStopSec=10','--property=KillMode=control-group','--property=NoNewPrivileges=yes','--property=CapabilityBoundingSet=','--property=UMask=0077','--property=LoadCredentialEncrypted=mqtt-password:/etc/ambient-room/mqtt-password.cred','--setenv=PYTHONDONTWRITEBYTECODE=1','/usr/bin/python3','-B',str(stage/'browser-room-peer.py')]
 code=1;actual={};failure=None
 # Share launch/cancel ordering with exact-owned cleanup. Once cancelled this
 # reserved stage can never launch, even if an SSH request arrives late.
@@ -98,9 +108,13 @@ launch_lock=os.open(stage/'launch.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600
 fcntl.flock(launch_lock,fcntl.LOCK_EX)
 assert not (stage/'.cancelled').exists(), 'Reserved source launch cancelled'
 try:
+ if 'production_cutoff_utc' in closure:
+  # Filesystem staging must consume, never reset, the absolute allowance.
+  runtime=source_runtime(cutoff,time.time(),runtime)
+  args=[('--property=RuntimeMaxSec='+str(runtime)) if a.startswith('--property=RuntimeMaxSec=') else a for a in args]
  run=subprocess.run(args,capture_output=True,timeout=15)
  if run.stderr:sys.stderr.buffer.write(run.stderr)
- if run.returncode==0:actual=validate_startup(unit,stage);code=0
+ if run.returncode==0:actual=validate_startup(unit,stage,runtime);code=0
  else:failure='systemd-run exit '+str(run.returncode)
 except Exception as error:
  failure=type(error).__name__+': '+str(error)
@@ -131,6 +145,22 @@ run=subprocess.run(['pct','exec',ct,'--','python3','-c',request['code']],input=j
 assert len(run.stdout)<=4096;sys.stdout.buffer.write(run.stdout);sys.stderr.buffer.write(run.stderr);raise SystemExit(run.returncode)
 '''
 package=json.loads(Path(sys.argv[1]).read_bytes())
+if len(sys.argv)>3:
+ # Reverify the EXACT production approval locally, without running a sender,
+ # consuming its attempt receipt or reading its stream key. The verifier also
+ # binds the original stage-request hash; only a stricter cutoff is added here.
+ config_path=str(Path(sys.argv[3]).absolute());node=sys.argv[4]
+ def admitted_node(x):
+  if isinstance(x,dict):
+   if x.get('path')==node and x.get('sha256')==hashlib.sha256(Path(node).read_bytes()).hexdigest():return True
+   return any(admitted_node(v) for v in x.values())
+  return isinstance(x,list) and any(admitted_node(v) for v in x)
+ assert admitted_node(g)
+ verifier=(Path(__file__).parent/'live-production-authority.mjs').as_uri()
+ code="import {verifyLiveProduction} from "+json.dumps(verifier)+";const x=await verifyLiveProduction(process.argv[1]);console.log(JSON.stringify({cutoff:x.trial.cutoff_utc,stage:x.trial.source_stage_request}));"
+ checked=json.loads(subprocess.check_output([node,'--input-type=module','-e',code,config_path],timeout=30))
+ assert checked['stage']=={'path':str(Path(sys.argv[1]).absolute()),'sha256':hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()}
+ package['closure']['production_cutoff_utc']=checked['cutoff']
 if len(sys.argv)>2:
  stage=sys.argv[2];registration={'stage':stage,'unit':'ambient-'+stage.rsplit('/',1)[-1]+'.service'}
  assert 'registration' not in package or package['registration']==registration

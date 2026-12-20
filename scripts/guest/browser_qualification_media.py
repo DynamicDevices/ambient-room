@@ -21,6 +21,14 @@ def packet_digest(digest, packet):
     raw=bytes(packet);digest.update(len(raw).to_bytes(4,'big'));digest.update(raw)
 
 
+def padded_aac_packet(av, packet, position, stream):
+    # Packet(bytes) has no container-trim duration or skip-samples side data.
+    # AAC's frame_size and consecutive PTS determine the full sample duration.
+    padded=av.Packet(bytes(packet))
+    padded.pts=padded.dts=position;padded.time_base=Fraction(1,48000);padded.stream=stream
+    return padded
+
+
 def loop_plan(packets, rate, frame_size):
     """Account explicitly for AAC encoder preroll and final packet padding.
 
@@ -72,9 +80,12 @@ def prepare_long_audio(stage, save, copy_stream, measured_levels):
                         packet_digest(digest,p)
                         # Every decoded AAC-LC frame occupies1024samples,
                         # including the source's final container-trimmed frame.
-                        # Retain this packet's payload/side data; align its MP4
-                        # sample duration with the explicitly padded cycle.
-                        p.pts=p.dts=position;p.duration=1024;p.time_base=Fraction(1,48000);p.stream=audio;output.mux(p)
+                        # Reconstruct the unchanged AAC access unit without
+                        # container trim/skip side data. PyAV11's duration is
+                        # read-only: the AAC codec and consecutive timestamps
+                        # supply the full1024-sample mux duration, including
+                        # the final packet. Never copy the source's short trim.
+                        output.mux(padded_aac_packet(av,p,position,audio))
                         count+=1
                 if count*1024>=600*48000:break
         require(count==28125,'exact600second AAC coverage required')

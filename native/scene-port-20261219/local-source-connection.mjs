@@ -46,7 +46,7 @@ export async function sourceConnection(out,{signal,cleanupSignal}={}){
   return (await run('ssh',[...sshBase,'pct exec '+ct+' -- python3 -c '+quote(code)],{signal:cleanupSignal,timeout:20000})).toString();
  };
  try{
-  const staged=await runCommand('/usr/bin/python3',['-B',import.meta.dirname+'/stage-native-scene-peer.py',out+'/stage-request.private.json',expected.stage],{signal,timeout:60000,maxBuffer:65536});
+  const staged=await runCommand('/usr/bin/python3',['-B',import.meta.dirname+'/stage-native-scene-peer.py',out+'/stage-request.private.json',expected.stage,...(config.live_production?[out+'/worker-config.json',process.execPath]:[])],{signal,timeout:60000,maxBuffer:65536});
   const reply=staged.stdout?.length?JSON.parse(staged.stdout):null;
   assert(reply&&reply.stage===expected.stage&&reply.unit===expected.unit,'Source response identity changed');
   remote=reply;ownedSourceStopCode(remote);

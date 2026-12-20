@@ -42,5 +42,5 @@ jobs:
           cargo build --release --locked --manifest-path native/room-compositor/Cargo.toml
       - name: Test Python state, native adapters and writer
         run: |
-          python -m unittest discover -s test -p '*test*.py'
-          python -m unittest discover -s scripts -p 'test_*.py'
+          python -B -X pycache_prefix=/proc/ambient-room-no-bytecode -m unittest discover -s test -p '*test*.py'
+          python -B -X pycache_prefix=/proc/ambient-room-no-bytecode -m unittest discover -s scripts -p 'test_*.py'

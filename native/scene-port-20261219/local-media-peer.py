@@ -13,6 +13,8 @@ import time
 
 def load(config):
     assert os.getuid()==1000
+    assert sys.dont_write_bytecode and sys.pycache_prefix=='/proc/ambient-room-no-bytecode', 'bytecode cache lookup must be disabled before imports'
+    assert not Path(sys.pycache_prefix).exists(), 'unexpected bytecode cache directory'
     assert config['local_admission'] is True
     for path, digest in config['sources'].items():
         assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==digest, path

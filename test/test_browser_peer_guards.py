@@ -6,12 +6,13 @@ import array
 import math
 import io
 import datetime
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import os
 from fractions import Fraction
 from pathlib import Path
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -30,6 +31,30 @@ peer.sha=sha
 
 
 class PeerGuards(unittest.TestCase):
+    def test_padded_aac_packet_supports_pyav11_read_only_duration(self):
+        from browser_qualification_media import padded_aac_packet
+        class Packet:
+            def __init__(self,raw):self.raw=raw
+            @property
+            def duration(self):return 0
+            def __bytes__(self):return self.raw
+        original=Packet(b'unchanged-aac-access-unit')
+        result=padded_aac_packet(SimpleNamespace(Packet=Packet),original,1024,'audio-stream')
+        self.assertEqual(bytes(result),bytes(original));self.assertIsNot(result,original)
+        self.assertEqual((result.pts,result.dts,result.time_base,result.stream),(1024,1024,Fraction(1,48000),'audio-stream'))
+        self.assertEqual(result.duration,0) # Let the codec/muxer derive1024.
+
+    def test_decoded_audio_meter_saturates_overshoot_without_changing_samples(self):
+        values=array.array('f',[1.25,-1.5,.1])
+        frame=SimpleNamespace(layout=SimpleNamespace(name='stereo'),format=SimpleNamespace(name='fltp'),
+                              pts=0,time_base=Fraction(1,48000),sample_rate=48000,samples=3,
+                              planes=[values.tobytes(),values.tobytes()])
+        audio=SimpleNamespace(codec_context=SimpleNamespace(thread_count=0))
+        media=SimpleNamespace(streams=SimpleNamespace(audio=[audio]),decode=lambda _:iter([frame]))
+        with patch.dict(sys.modules,{'av':SimpleNamespace(open=lambda _:nullcontext(media))}):
+            self.assertEqual(peer.measured_levels('unused',1),[[1.,1.]])
+        self.assertEqual(values[0],1.25);self.assertEqual(values[1],-1.5)
+
     def test_observer_shutdown_joins_captured_real_thread_with_remaining_deadline(self):
         stop=threading.Event()
         thread=threading.Thread(target=lambda:(stop.wait(),time.sleep(.02)))
@@ -343,18 +368,13 @@ class PeerMediaFixtures(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 stage=Path(tmp);(stage/'results').mkdir()
-                with av.open(str(stage/'accepted.m4a'),'w',format='ipod') as output:
-                    stream=output.add_stream('aac',rate=48000);stream.codec_context.layout='stereo';stream.codec_context.thread_count=1
-                    total_samples=800*1024+512
-                    for start in range(0,total_samples,1024):
-                        samples=min(1024,total_samples-start)
-                        frame=av.AudioFrame(format='fltp',layout='stereo',samples=samples)
-                        frame.sample_rate=48000;frame.time_base=Fraction(1,48000);frame.pts=start
-                        for channel,frequency in enumerate([220,330]):
-                            values=array.array('f',(.1*math.sin(2*math.pi*frequency*(start+i)/48000) for i in range(samples)))
-                            frame.planes[channel].update(values.tobytes())
-                        for packet in stream.encode(frame):output.mux(packet)
-                    for packet in stream.encode():output.mux(packet)
+                # The existing CI ffmpeg encoder explicitly trims by sample
+                # count. PyAV19's encoder/mux combination padded this fixture
+                # itself, so it never exercised the claimed short final packet.
+                subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i',
+                    'aevalsrc=0.1*sin(2*PI*220*t)|0.1*sin(2*PI*330*t):s=48000',
+                    '-af','atrim=end_sample='+str(800*1024+512),'-c:a','aac','-threads','1',
+                    str(stage/'accepted.m4a')],check=True,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
                 with av.open(str(stage/'accepted.m4a')) as source:
                     original_packets=[p for p in source.demux(source.streams.audio[0]) if p.size]
                     self.assertEqual(original_packets[-1].duration,512)

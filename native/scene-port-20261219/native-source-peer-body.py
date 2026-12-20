@@ -18,7 +18,12 @@ def run(stage):
             require(stat.S_ISREG(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022 and sha(path.read_bytes())==digest,'source closure drift')
         expiry=datetime.datetime.fromisoformat(closure['expires_at'].replace('Z','+00:00')).timestamp()
         whole_end=min(started+900,time.monotonic()+expiry-time.time()-2)
+        if 'production_cutoff_utc' in closure:
+            cutoff=datetime.datetime.fromisoformat(closure['production_cutoff_utc'].replace('Z','+00:00')).timestamp()
+            require(time.time()<cutoff<=expiry,'production source cutoff required')
+            whole_end=min(whole_end,time.monotonic()+cutoff-time.time()-12)
         deadline=PeerDeadline(expiry,150);deadline.arm()
+        deadline.end=min(deadline.end,whole_end);deadline.remaining()
         config_path=Path('/opt/ambient-room/tall-lamp.json')
         require(sha(config_path.read_bytes())=='e2249975786a3c4f30878421f1dee30d162941150c9e6d37876600b0e22799d6','original reader config binding')
         config=json.loads(config_path.read_bytes())

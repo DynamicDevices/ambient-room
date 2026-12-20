@@ -17,7 +17,10 @@ export async function localMediaClient(config,grant,{signal}={}){
  // Mere presence of this config flag never grants production authority.
  const entry=import.meta.dirname+(live?'/native-live-sender.py':'/local-media-peer.py');
  assert.equal(config.sources[entry],sha(await readFile(entry)),'Exact media entrypoint binding required');
- const args=live?['-B',entry,config.output+'/worker-config.json']:['-B',entry,'--accept',config.output+'/worker-config.json'];
+ // /proc's root cannot contain this cache directory. -X takes precedence
+ // over inherited PYTHONPYCACHEPREFIX; -B alone would still READ old caches.
+ const pythonArgs=['-B','-X','pycache_prefix=/proc/ambient-room-no-bytecode'];
+ const args=live?[...pythonArgs,entry,config.output+'/worker-config.json']:[...pythonArgs,entry,'--accept',config.output+'/worker-config.json'];
  signal?.throwIfAborted();
  const child=spawn(tool.path,args,{stdio:['pipe','pipe','pipe']}),closed=once(child,'close'),inbox=new FourReplyInbox(new PacketDecoder());closed.catch(()=>{});
  let done=false,stderr='';child.stdout.on('data',x=>inbox.push(x));child.stderr.on('data',x=>{stderr=(stderr+x.toString()).slice(-8192);});child.once('error',e=>inbox.fail(e));child.stdin.on('error',e=>inbox.fail(e));child.once('close',()=>{if(!done)inbox.fail(Error('Original local receiver exited: '+stderr.slice(-1000)));});
