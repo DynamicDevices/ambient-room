@@ -27,5 +27,5 @@ test('slow supervisor verification completes before media origin or begin',async
 test('real Paho imports under the exact isolated no-site source flags',async()=>{
  const path=new URL('./test-source-paho-loader.py',import.meta.url).pathname;
  const r=await runCommand('python3',['-I','-S','-E','-B',path],{timeout:10000});
- assert.equal(r.status,0,r.stderr.toString());assert.match(r.stderr.toString(),/Ran 3 tests/);
+ assert.equal(r.status,0,r.stderr.toString());assert.match(r.stderr.toString(),/Ran 4 tests/);
 });

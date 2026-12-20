@@ -21,13 +21,31 @@ class PahoTests(unittest.TestCase):
 
     def test_real_installed_paho_imports_without_site_or_bytecode(self):
         self.assertTrue(sys.flags.isolated and sys.flags.no_site and sys.flags.ignore_environment and sys.dont_write_bytecode)
-        root=Path(sysconfig.get_paths()['purelib'])/'paho'
-        owner=root.stat().st_uid
-        manifest=loader.snapshot_paho(root,owner)
-        loader.install_paho(manifest,root,owner)
-        import paho.mqtt.client as mqtt
-        self.assertTrue(callable(mqtt.Client));self.assertEqual(mqtt.__file__,str(root/'mqtt/client.py'))
-        self.assertNotIn(str(root.parent),sys.path);self.assertNotIn('site',sys.modules)
+        installed=Path(sysconfig.get_paths()['purelib'])/'paho'
+        # CI's shared tool-cache permissions are not the production package
+        # contract. Copy real installed SOURCE BYTES into a protected fixture;
+        # never chmod the installed package or relax the production loader.
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)/'paho';root.mkdir(mode=0o700)
+            for source in installed.rglob('*.py'):
+                target=root/source.relative_to(installed)
+                target.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+                raw=source.read_bytes();target.write_bytes(raw);target.chmod(0o600)
+                self.assertEqual(target.read_bytes(),raw)
+            manifest=loader.snapshot_paho(root,os.getuid())
+            loader.install_paho(manifest,root,os.getuid())
+            import paho.mqtt.client as mqtt
+            self.assertTrue(callable(mqtt.Client));self.assertEqual(mqtt.__file__,str(root/'mqtt/client.py'))
+            self.assertNotIn(str(root.parent),sys.path);self.assertNotIn('site',sys.modules)
+
+    def test_writable_package_directory_is_still_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);package=root/'mqtt';package.mkdir(mode=0o700)
+            (package/'client.py').write_text('value=1\n')
+            manifest=loader.snapshot_paho(root,os.getuid())
+            package.chmod(0o770)
+            with self.assertRaisesRegex(ValueError,'unprotected Paho directory'):
+                loader.install_paho(manifest,root,os.getuid())
 
     def test_changed_source_refuses_before_import(self):
         with tempfile.TemporaryDirectory() as directory:

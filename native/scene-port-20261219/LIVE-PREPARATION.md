@@ -155,6 +155,29 @@ Mandatory CI covers isolated real-Paho import and deferred supervisor admission.
 The full-renderer hosted-CI limitation above remains explicitly deferred; the
 matching retained full-build receipt is checked again during final preparation.
 
+Review16e1fd3 returned a pass with five LOW observations. They are retained,
+not treated as fixed by the CI fixture correction:
+
+- Top-level completion does not require the separate broadcast-attempt receipt.
+  Do not accept `complete:true` alone as transmission or audience proof; actual
+  validated receipt and supervised viewer/listening evidence remain necessary.
+- The generated peer retains the original execution subject. The currently
+  admitted subject is that exact original; other-subject portability is deferred,
+  not permission to reuse this grant under another executor.
+- Near-expiry source admission can exhaust its staging margin and refuse.
+  Preserve that refusal; the existing floors do not promise a successful launch
+  near expiry and must never be relaxed or retried unchanged.
+- Stager/guard SSH calls do not all disable connection multiplexing explicitly.
+  This consistency hardening remains deferred; no fresh SSH-session proof is
+  claimed for those calls, and authentication alone never grants authority.
+- Hosted full-renderer/raster/font coverage remains deferred as described above;
+  the exact-source full host build is still a preparation prerequisite.
+
+CI's isolated Paho import now uses an unchanged source-byte copy of the real
+installed CI dependency in a private, owned fixture. It does not chmod the
+shared tool cache or weaken the production ownership/permission checks. CI also
+requires the loader to reject a group-writable package directory.
+
 GPL-3.0-or-later. Assisted-by: Briar.
 h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk:
 https://cheerlights.com/live/
