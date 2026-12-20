@@ -67,7 +67,7 @@ try{
    if(index===0){
     // One immediate independent startup validation. This is not YouTube viewer
     // acceptance, a background heartbeat or a repeated status read.
-    await verifyLiveProduction(configuration,{signal});
+    await verifyLiveProduction(configuration,{phase:'supervisor',invocation:encoder.identity.state.InvocationID,signal});
     const local=JSON.parse(await readFile(out+'/local-admission-process.json'));
     const py=grant.resources.local_media_placement.installed_pyav.python;
     await processProof(local.pid,py.path,py.sha256);

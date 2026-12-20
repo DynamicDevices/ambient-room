@@ -52,6 +52,7 @@ export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}
  await writeFile(launcher,await readFile(import.meta.dirname+'/pre-import-launcher.py'),{flag:'wx',mode:0o444});
  for(const path of [launcher,controller,process.execPath])config.sources[path]=sha(await readFile(path));
  config.live_launcher={path:launcher,sha256:config.sources[launcher],controller,node:process.execPath,receipt:out+'/pre-import-verified.json'};
+ config.shutdown_budget=import.meta.dirname+'/live-shutdown-budget.json';
  const manifest={schema:1,mode:config.mode,grant:digest,backend:'native-egl-vaapi-live-original-receiver',sources:config.sources,build:rendererBuildBinding(config),
   guest_peer_sha256:sha(files['browser-room-peer.py']),audio_sha256:sha(files['accepted.m4a']),fps:20,frames:12000,width:1920,height:1080};
  config.renderer_binding_sha256=sha(JSON.stringify(manifest));

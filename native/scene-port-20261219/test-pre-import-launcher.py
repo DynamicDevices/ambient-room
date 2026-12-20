@@ -15,6 +15,16 @@ bootstrap=importlib.util.module_from_spec(spec);spec.loader.exec_module(bootstra
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_bootstrap_and_sender_share_hash_bound_shutdown_paths(self):
+        path=Path(__file__).with_name('live-shutdown-budget.json')
+        config={'shutdown_budget':str(path),'sources':{str(path):hashlib.sha256(path.read_bytes()).hexdigest()}}
+        spec=importlib.util.spec_from_file_location('sender_ci',Path(__file__).with_name('native-live-sender.py'))
+        sender=importlib.util.module_from_spec(spec);spec.loader.exec_module(sender)
+        for module in [bootstrap,sender]:
+            self.assertEqual(module.shutdown_reserve(config),149)
+            with self.assertRaises((ValueError,AssertionError)):
+                module.shutdown_reserve({**config,'sources':{str(path):'0'*64}})
+
     def test_changed_import_refuses_before_marker_execution(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory);module=path/'module.py';marker=path/'ran'

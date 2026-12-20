@@ -8,7 +8,8 @@ import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {requireContainedPath} from './contained-path.mjs';
 import {ownedSourceStopCode} from './source-cleanup.mjs';
-import {liveShutdownReserveMs,SOURCE_VERIFY_MS,SOURCE_STOP_MS,SOURCE_FAILURE_READ_MS,WORKER_SHOW_MS,CLEANUP_REAP_MARGIN_MS} from './live-shutdown-budget.mjs';
+import {liveShutdownReserveMs,CLEANUP_REAP_MARGIN_MS} from './live-shutdown-budget.mjs';
+import budget from './live-shutdown-budget.json' with {type:'json'};
 const code=name=>readFile(new URL(name,import.meta.url),'utf8');
 
 test('all authority entrypoints refuse optimised Python before any runtime operations',async()=>{
@@ -30,13 +31,17 @@ test('all authority entrypoints refuse optimised Python before any runtime opera
  }
 });
 test('slow sequential worker and source cleanup finish inside the original cutoff',()=>{
- const cutoff=600000,reserve=liveShutdownReserveMs(10);let now=cutoff-reserve;
- // Fake monotonic clock with every operation taking its complete bound.
- for(const duration of [11000,WORKER_SHOW_MS,SOURCE_VERIFY_MS,SOURCE_STOP_MS,SOURCE_FAILURE_READ_MS]){
-  now+=duration;assert(now<cutoff);
+ const cutoff=600000,reserve=liveShutdownReserveMs(10);
+ // Include finish's handshake, authority verification and BOTH reads, then
+ // close's separate verification/stop. Failed finish takes the other path.
+ for(const path of ['success','failure']){
+  let now=cutoff-reserve;
+  for(const key of budget[path].filter(key=>key!=='reap_margin_ms')){
+   now+=budget[key];assert(now<cutoff);
+  }
+  assert(now+CLEANUP_REAP_MARGIN_MS<=cutoff);
  }
- assert.equal(now+CLEANUP_REAP_MARGIN_MS,cutoff);
- assert(reserve>22000);assert.throws(()=>liveShutdownReserveMs(NaN));
+ assert.equal(reserve,149000);assert(reserve<=150000);assert.throws(()=>liveShutdownReserveMs(NaN));
 });
 test('proposal and retained-proof paths reject traversal, sibling prefixes and symlinks',async()=>{
  const base=await mkdtemp(join(tmpdir(),'ambient-contained-ci-')),root=join(base,'proposals');await mkdir(root);

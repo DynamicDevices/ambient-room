@@ -33,6 +33,19 @@ CA_FILE='/etc/ssl/certs/ca-certificates.crt'
 CREDIT='h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk: https://cheerlights.com/live/'
 
 
+def shutdown_reserve(config):
+    path=config['shutdown_budget'];raw=Path(path).read_bytes()
+    assert hashlib.sha256(raw).hexdigest()==config['sources'][path], 'shutdown budget changed'
+    budget=json.loads(raw);assert budget['schema']==1
+    totals=[]
+    for branch in ['success','failure']:
+        values=[budget[key] for key in budget[branch]]
+        assert values and all(type(value) is int and value>0 for value in values)
+        totals.append(sum(values))
+    reserve=max(totals);assert 0<reserve<=150000
+    return reserve/1000
+
+
 def require_signed_ca(trial,sources):
     ca=trial['ca_file']
     assert ca['path']==CA_FILE
@@ -122,7 +135,7 @@ def authorise(config_path):
     assert utc(trial['start_not_before_utc'])<=now<cutoff<=utc(authority['expires_at'])
     assert cutoff-utc(trial['start_not_before_utc'])<=600
     window=grant['resources']['source_window']['current_window']
-    assert now<utc(window['restore_start_at'])<=utc(window['expires_at']) and cutoff+84<utc(window['restore_start_at']), 'source restoration overlaps trial'
+    assert now<utc(window['restore_start_at'])<=utc(window['expires_at']) and cutoff+shutdown_reserve(config)<utc(window['restore_start_at']), 'source restoration overlaps trial'
     # Every signed file binding is checked, not just the entrypoint. This also
     # pins the current CA store, review, CI/integration and containment review.
     def bound(value):

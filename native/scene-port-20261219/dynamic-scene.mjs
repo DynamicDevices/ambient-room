@@ -3,7 +3,7 @@
 // Bounded native draw asset + incremental scene-state messages. No GPU/network.
 import assert from 'node:assert/strict';
 import {sha} from './guarded-unit.mjs';
-import {cleanRugPart,averageRugColour} from './clean-rug.mjs';
+import {cleanRugPart,averageRugColour,requireNativeBumpPolicy} from './clean-rug.mjs';
 import {rasterTexture} from './texture-raster.mjs';
 import {lightBytes} from './scene-lights.mjs';
 import {primitiveFlags,validPrimitiveCount,SPRITE} from './scene-primitives.mjs';
@@ -45,6 +45,7 @@ export function dynamicScene(engine,fonts,{cacheNodeTransforms=true}={}){
    const transform=matrix.elements,normal=matrix.clone().invert().transpose().elements;
    for(const group of g.groups.length?g.groups:[{start:0,count,materialIndex:0}]){
     const m=Array.isArray(object.material)?object.material[group.materialIndex]:object.material;
+    requireNativeBumpPolicy(object,m); // No silently discarded authored bump maps.
     const first=Math.max(group.start,g.drawRange.start),last=Math.min(group.start+group.count,g.drawRange.start+g.drawRange.count,count);if(first>=last)continue;
     validPrimitiveCount(primitive,last-first);const map=rug==='smooth-texture-average'?null:m.map;
     if(map){assert(uv);map.updateMatrix();}if(m.emissiveMap&&rug!=='smooth-texture-average')assert.equal(m.emissiveMap,map);

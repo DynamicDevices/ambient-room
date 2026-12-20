@@ -2,6 +2,27 @@
 
 ## Latest release-review disposition
 
+Review6430459872 on dc29460: the supervisor stays OUTSIDE the production
+unit. Pre-launch verification checks the signed contract and proves the unit
+name is unused; only guardedUnit creates that unit. The worker verifies the
+running signed properties and its own cgroup. The supervisor's first-frame
+readback verifies the worker's exact invocation instead of requiring itself to
+be in that cgroup. No second unit or containment exception is introduced.
+
+The source finalisation budget is now shared hash-bound data in
+live-shutdown-budget.json. Its149s worst-case path includes worker stop/readback,
+bounded source completion/drain, verification, BOTH result reads, then a second
+verification and source stop, plus margin. The incomplete-source branch includes
+its failure read instead. Both paths remain within the original150s finalisation
+cap and absolute cutoff; no clock or runtime guard is relaxed. Bootstrap, JS and
+credential entrypoint consume the same versioned data, not separate84s constants.
+
+The rug LOW is an intentional accepted presentation override, not missing
+shading to reintroduce: Alex rejected the messy pile and accepted the smooth
+native rug. The exact named backing/texture/.002 bump definition is checked
+before applying that override. Any other authored bump map now refuses scene
+preparation rather than being silently lost. Required CI covers those refusals.
+
 The current batch addresses review6430275833 on53b1408. Before importing project
 JavaScript, a stdlib-only Python bootstrap verifies the separate production
 signature, actor, configuration, recursive grant bindings and complete source
@@ -23,7 +44,7 @@ the trusted bootstrap/OS/verifier itself is outside that accepted boundary.
 Python media/source/staging/cleanup launches use isolated no-site startup; only
 after complete hash verification is the explicitly bound PyAV directory added
 without processing `.pth`, sitecustomize or usercustomize. The source window must
-remain available beyond trial cutoff plus the84s cleanup reserve, using the
+remain available beyond trial cutoff plus the shared cleanup reserve, using the
 earlier restoration START, not restoration completion. Retained proof requires
 actual successful nested build/native/decode receipts and matching executable.
 

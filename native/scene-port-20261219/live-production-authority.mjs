@@ -10,6 +10,7 @@ import {liveDeadlines} from './live-deadline.mjs';
 import {requireContainedPath} from './contained-path.mjs';
 import {verifierEnvironment} from './verifier-environment.mjs';
 import {requireSourceWindow} from './source-window.mjs';
+import {requireUnusedLiveUnit,requireRunningLiveUnit} from './live-unit-contract.mjs';
 import {authorityVerifier as verifier,proposalDirectory} from './runtime-selection.mjs';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 export function requireSignedCa(trial,sources){
@@ -17,7 +18,9 @@ export function requireSignedCa(trial,sources){
  assert(/^[a-f0-9]{64}$/.test(trial.ca_file.sha256),'CA bytes must be explicitly signed');
  assert.equal(sources[trial.ca_file.path],trial.ca_file.sha256,'CA must be in the signed source closure');
 }
-export async function verifyLiveProduction(configPath,{insideUnit=false,signal}={}){
+export async function verifyLiveProduction(configPath,{phase='pre-launch',insideUnit=false,invocation=null,signal}={}){
+ if(insideUnit)phase='in-unit';
+ assert(['pre-launch','in-unit','supervisor'].includes(phase));
  signal?.throwIfAborted();
  const info=await lstat(configPath);assert(info.isFile()&&info.size<=1048576);
  const raw=await readFile(configPath),config=JSON.parse(raw),path=config.live_production?.proposal;
@@ -49,6 +52,7 @@ export async function verifyLiveProduction(configPath,{insideUnit=false,signal}=
  assert.equal(trial.machine_id.path,'/etc/machine-id');assert(/^[a-f0-9]{64}$/.test(trial.machine_id.sha256));
  async function bound(x){signal?.throwIfAborted();if(x&&typeof x==='object'){if(x.path&&x.sha256)assert.equal(hash(await readFile(x.path)),x.sha256,x.path);for(const v of Object.values(x))await bound(v);}}
  await bound(grant);for(const [p,h]of Object.entries(config.sources))assert.equal(hash(await readFile(p)),h,p);
+ assert.equal(config.shutdown_budget,import.meta.dirname+'/live-shutdown-budget.json');
  const start=Date.parse(trial.start_not_before_utc),cutoff=Date.parse(trial.cutoff_utc),now=Date.now();
  assert(Number.isFinite(start)&&Number.isFinite(cutoff)&&start<=now&&now<cutoff);
  assert(cutoff<=Date.parse(grant.authority.expires_at)&&cutoff-start<=600000);
@@ -67,11 +71,17 @@ export async function verifyLiveProduction(configPath,{insideUnit=false,signal}=
  assert.deepEqual(new Set(p.RestrictAddressFamilies.split(' ')),new Set(['AF_UNIX','AF_INET','AF_INET6']));
  assert.equal(unit.stop_seconds,10);assert(Number.isSafeInteger(unit.runtime_seconds)&&unit.runtime_seconds>0&&unit.runtime_seconds+10<=600);
  let unitEnteredUs=null;
- if(insideUnit){
-  const shown=await runCommand('/usr/bin/systemctl',['--user','show',unit.name,'-pActiveEnterTimestampMonotonic','-pControlGroup','-pInvocationID'],{signal,timeout:5000,maxBuffer:4096});assert.equal(shown.status,0);
+ if(phase==='pre-launch'){
+  // The supervisor stays outside. guardedUnit creates the signed unit ONCE;
+  // neither preflight nor the worker creates another unit with this name.
+  const shown=await runCommand('/usr/bin/systemctl',['--user','show',unit.name,'-pLoadState','-pActiveState','-pMainPID','-pControlGroup','-pInvocationID'],{signal,timeout:5000,maxBuffer:4096});
+  assert([0,4].includes(shown.status));
+  requireUnusedLiveUnit(Object.fromEntries(shown.stdout.toString().trim().split('\n').map(l=>{const i=l.indexOf('=');return[l.slice(0,i),l.slice(i+1)];})));
+ }else{
+  const keys=new Set([...Object.keys(p),'ActiveState','SubState','MainPID','ActiveEnterTimestampMonotonic','ControlGroup','InvocationID']);
+  const shown=await runCommand('/usr/bin/systemctl',['--user','show',unit.name,...[...keys].map(k=>'-p'+k)],{signal,timeout:5000,maxBuffer:4096});assert.equal(shown.status,0);
   const state=Object.fromEntries(shown.stdout.toString().trim().split('\n').map(l=>{const i=l.indexOf('=');return[l.slice(0,i),l.slice(i+1)];}));
-  assert(state.ControlGroup&&/^[a-f0-9]{32}$/.test(state.InvocationID));
-  assert((await readFile('/proc/self/cgroup','utf8')).split('\n').includes('0::'+state.ControlGroup));
+  requireRunningLiveUnit(state,unit,{insideUnit:phase==='in-unit',invocation,cgroup:phase==='in-unit'?await readFile('/proc/self/cgroup','utf8'):null});
   unitEnteredUs=BigInt(state.ActiveEnterTimestampMonotonic);
  }
  const clock=liveDeadlines(trial,grant.authority,{unitEnteredUs});

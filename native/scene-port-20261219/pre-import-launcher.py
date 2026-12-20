@@ -71,6 +71,22 @@ def verify_closure(sources):
         if sha(path)!=digest:raise ValueError('source closure changed before imports')
 
 
+def shutdown_reserve(config):
+    # Data only, hash-checked before parsing; never import project code here.
+    path=config['shutdown_budget'];raw=Path(path).read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=config['sources'][path]:raise ValueError('shutdown budget changed')
+    budget=json.loads(raw)
+    if budget['schema']!=1:raise ValueError('unsupported shutdown budget')
+    totals=[]
+    for branch in ['success','failure']:
+        values=[budget[key] for key in budget[branch]]
+        if not values or any(type(value) is not int or value<=0 for value in values):raise ValueError('invalid shutdown operation')
+        totals.append(sum(values))
+    reserve=max(totals)
+    if not 0<reserve<=150000:raise ValueError('shutdown exceeds finalisation limit')
+    return reserve/1000
+
+
 def main():
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
         raise RuntimeError('isolated no-site non-optimised bootstrap required')
@@ -91,7 +107,10 @@ def main():
     if grant['proposal_sha256']!=digest or grant['authority']['signature_namespace']!='briar-ambient-native-live-trial':raise ValueError('exact production grant required')
     actor={'host':socket.gethostname(),'user':pwd.getpwuid(os.getuid()).pw_name,'uid':os.getuid(),'subject':config['execution_subject']}
     if trial['actor']!=actor or grant['authority']['subject']!=actor['subject']:raise ValueError('wrong production actor')
-    preflight_end=time.monotonic()+min(150,utc(trial['cutoff_utc'])-time.time()-84)
+    if trial['configuration']!={'path':str(config_path),'sha256':hashlib.sha256(raw).hexdigest()}:raise ValueError('configuration changed')
+    if trial['source_closure']!=config['sources']:raise ValueError('exact source closure required')
+    reserve=shutdown_reserve(config)
+    preflight_end=time.monotonic()+min(150,utc(trial['cutoff_utc'])-time.time()-reserve)
     def expired(*_):raise TimeoutError('production preflight whole deadline')
     remaining=preflight_end-time.monotonic()
     if remaining<=0:raise ValueError('insufficient preflight and shutdown window')
@@ -118,7 +137,7 @@ def main():
     if trial['source_review_and_required_ci_passed'] is not True or trial['protected_integration_complete'] is not True:raise ValueError('final delivery gates required')
     if trial['network_change_approved'] is not True or not trial.get('posture_review'):raise ValueError('exact production network review required')
     window=grant['resources']['source_window']['current_window']
-    if not time.time()<utc(window['restore_start_at'])<=utc(window['expires_at']) or utc(trial['cutoff_utc'])+84>=utc(window['restore_start_at']):raise ValueError('source restoration overlaps trial')
+    if not time.time()<utc(window['restore_start_at'])<=utc(window['expires_at']) or utc(trial['cutoff_utc'])+reserve>=utc(window['restore_start_at']):raise ValueError('source restoration overlaps trial')
     remaining=min(10,preflight_end-time.monotonic())
     if remaining<=0:raise ValueError('insufficient preflight and shutdown window')
     signal.signal(signal.SIGALRM,expired);signal.setitimer(signal.ITIMER_REAL,remaining)

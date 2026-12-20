@@ -27,7 +27,7 @@ export async function prepareNativeWorker({out,mode,synthetic,priorProofPath}){
  }
  // Enumerate the present source set, not just files known to an old proof.
  // A newly included header must both invalidate the binary and be signed.
- for(const name of (await readdir(port,{recursive:true})).filter(n=>/\.(cpp|hpp|h|mjs)$/.test(n)||n==='stage-native-scene-peer.py')){
+ for(const name of (await readdir(port,{recursive:true})).filter(n=>/\.(cpp|hpp|h|mjs)$/.test(n)||n==='live-shutdown-budget.json'||n==='stage-native-scene-peer.py')){
   const path=port+'/'+name,actual=sha(await readFile(path));
   if(/\.(cpp|hpp|h)$/.test(name))nativeChanged||=actual!==proof.sources[path];
   sources[path]=actual;

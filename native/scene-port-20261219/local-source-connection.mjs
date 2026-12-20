@@ -13,7 +13,7 @@ import {PacketDecoder,encodePacket,clockBounds,remoteNowBounds} from '../../scri
 import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
 import {ownedSourceStopCode} from './source-cleanup.mjs';
 import {abortable,onAbort,writeBytes,runCommand,terminateChild,deadlineSignal} from './finite-io.mjs';
-import {SOURCE_VERIFY_MS,SOURCE_STOP_MS,SOURCE_FAILURE_READ_MS} from './live-shutdown-budget.mjs';
+import {SOURCE_VERIFY_MS,SOURCE_STOP_MS,SOURCE_FAILURE_READ_MS,SOURCE_FINISH_MS} from './live-shutdown-budget.mjs';
 import {knownHostName} from './ssh-known-host.mjs';
 import {requireSourceWindow} from './source-window.mjs';
 export const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
@@ -103,9 +103,14 @@ export async function sourceConnection(out,{signal,cleanupSignal}={}){
   }}catch(e){feed.failed??=e;firstReject(e);finishReject(e);}})();
   await abortable(first,signal);
   return {remote,ready:ready.header,clock,feed,
-   async finish(){stopping=true;const receipt=await abortable(finished,signal);pipe.stdin.end();const[code]=await abortable(closed,signal);assert.equal(code,0);await consuming;inbox.end();
+   async finish(){stopping=true;const ending=deadlineSignal(Number(process.hrtime.bigint()/1000n)/1000+SOURCE_FINISH_MS);
+    let receipt;
+    try{const finalSignal=AbortSignal.any([signal,ending.signal]);receipt=await abortable(finished,finalSignal);pipe.stdin.end();const[code]=await abortable(closed,finalSignal);assert.equal(code,0);await abortable(consuming,finalSignal);inbox.end();}
+    finally{ending.close();}
     // Two20s bounded reads, not another780s workload reservation.
-    await verify({signal,minimumRemainingMs:60000});const raw=await read('result.json');const saved=JSON.parse(raw);assert.deepEqual(saved,receipt);
+    const verification=deadlineSignal(Number(process.hrtime.bigint()/1000n)/1000+SOURCE_VERIFY_MS);
+    try{await verify({signal:AbortSignal.any([signal,verification.signal]),minimumRemainingMs:SOURCE_VERIFY_MS+2*SOURCE_FAILURE_READ_MS});}finally{verification.close();}
+    const raw=await read('result.json');const saved=JSON.parse(raw);assert.deepEqual(saved,receipt);
     await writeFile(out+'/source-result.json',raw,{flag:'wx',mode:0o600});await writeFile(out+'/source-startup.private.json',await read('source.json'),{flag:'wx',mode:0o600});
     return saved;
    },

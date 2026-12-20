@@ -29,5 +29,5 @@ test('retained proof requires successful nested work and an exact executable/too
 test('bootstrap, startup-hook and public-credit fixtures run without credentials or network',async()=>{
  const path=new URL('./test-pre-import-launcher.py',import.meta.url).pathname;
  const result=await runCommand('python3',['-I','-S','-B',path],{timeout:10000});
- assert.equal(result.status,0,result.stderr.toString());assert.match(result.stderr.toString(),/Ran 3 tests/);
+ assert.equal(result.status,0,result.stderr.toString());assert.match(result.stderr.toString(),/Ran 4 tests/);
 });

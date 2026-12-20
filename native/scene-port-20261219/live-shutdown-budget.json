@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "source_verify_ms": 25000,
+  "source_stop_ms": 20000,
+  "source_read_ms": 20000,
+  "source_finish_ms": 20000,
+  "worker_show_ms": 5000,
+  "worker_stop_ms": 11000,
+  "reap_margin_ms": 3000,
+  "success": ["worker_stop_ms", "worker_show_ms", "source_finish_ms", "source_verify_ms", "source_read_ms", "source_read_ms", "source_verify_ms", "source_stop_ms", "reap_margin_ms"],
+  "failure": ["worker_stop_ms", "worker_show_ms", "source_finish_ms", "source_verify_ms", "source_stop_ms", "source_read_ms", "reap_margin_ms"]
+}
