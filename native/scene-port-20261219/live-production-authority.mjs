@@ -7,13 +7,17 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {hostname,userInfo} from 'node:os';
 import {liveDeadlines} from './live-deadline.mjs';
-const verifier='/home/ajlennon/.agents/skills/ops-security/scripts/action-approval-gui';
-const subject='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e';
+import {authorityVerifier as verifier,proposalDirectory} from './runtime-selection.mjs';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+export function requireSignedCa(trial,sources){
+ assert.equal(trial.ca_file?.path,'/etc/ssl/certs/ca-certificates.crt');
+ assert(/^[a-f0-9]{64}$/.test(trial.ca_file.sha256),'CA bytes must be explicitly signed');
+ assert.equal(sources[trial.ca_file.path],trial.ca_file.sha256,'CA must be in the signed source closure');
+}
 export async function verifyLiveProduction(configPath,{insideUnit=false}={}){
  const info=await lstat(configPath);assert(info.isFile()&&info.size<=1048576);
  const raw=await readFile(configPath),config=JSON.parse(raw),path=config.live_production?.proposal;
- assert(typeof path==='string'&&path.startsWith('/home/ajlennon/.cursor/config/action-proposals/'));
+ assert(typeof path==='string'&&path.startsWith(proposalDirectory));
  const before=await readFile(path);assert(before.length<=1048576);
  const v=spawnSync(verifier,['--verify',path],{encoding:'utf8',timeout:20000,maxBuffer:4096});assert.equal(v.status,0,'Exact production signature required');
  const digest=v.stdout.match(/^VERIFIED_PROPOSAL_SHA256=([0-9a-f]{64})$/m)?.[1];assert(digest);
@@ -21,10 +25,10 @@ export async function verifyLiveProduction(configPath,{insideUnit=false}={}){
  const canonical=spawnSync('/usr/bin/jq',['-S','.proposal_sha256="'+('0'.repeat(64))+'"'],{input:before,timeout:5000,maxBuffer:1048576});
  assert.equal(canonical.status,0);assert.equal(hash(canonical.stdout),digest);
  const grant=JSON.parse(before),trial=grant.resources.native_live_trial;
+ const subject=config.execution_subject;assert(/^codex-thread:[a-f0-9-]+$/.test(subject));
  assert.equal(grant.proposal_sha256,digest);assert.equal(grant.authority.subject,subject);
  assert.equal(grant.authority.signature_namespace,'briar-ambient-native-live-trial');
- assert.equal(hostname(),'Framework');assert.equal(userInfo().username,'ajlennon');assert.equal(process.getuid(),1000);
- assert.deepEqual(trial.actor,{host:'Framework',user:'ajlennon',uid:1000,subject});
+ assert.deepEqual(trial.actor,{host:hostname(),user:userInfo().username,uid:process.getuid(),subject});
  assert.deepEqual(trial.configuration,{path:configPath,sha256:hash(raw)});
  assert.deepEqual(trial.source_closure,config.sources);
  assert.equal(trial.maximum_seconds_including_shutdown,600);assert.equal(trial.automatic_restart,false);
@@ -34,7 +38,8 @@ export async function verifyLiveProduction(configPath,{insideUnit=false}={}){
  assert.equal(trial.destination.visibility,'unlisted');assert(trial.destination.channel_id&&trial.destination.event_id);
  assert.equal(trial.accepted_content_and_privacy_preserved,true);
  assert.equal(trial.audience_credit,'h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk: https://cheerlights.com/live/');
- assert.deepEqual(trial.machine_id,{path:'/etc/machine-id',sha256:'c731ed1899632af3b13df6c325ae388f4d9e90b1b9b3a7e29952d929263cf093'});
+ requireSignedCa(trial,config.sources);
+ assert.equal(trial.machine_id.path,'/etc/machine-id');assert(/^[a-f0-9]{64}$/.test(trial.machine_id.sha256));
  async function bound(x){if(x&&typeof x==='object'){if(x.path&&x.sha256)assert.equal(hash(await readFile(x.path)),x.sha256,x.path);for(const v of Object.values(x))await bound(v);}}
  await bound(grant);for(const [p,h]of Object.entries(config.sources))assert.equal(hash(await readFile(p)),h,p);
  const start=Date.parse(trial.start_not_before_utc),cutoff=Date.parse(trial.cutoff_utc),now=Date.now();

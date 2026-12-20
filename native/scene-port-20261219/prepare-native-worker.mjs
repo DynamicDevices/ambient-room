@@ -4,18 +4,28 @@
 import assert from 'node:assert/strict';
 import {readFile,writeFile,readdir} from 'node:fs/promises';
 import {verify,sha,guardedUnit} from './guarded-unit.mjs';
+import {freezeSceneInputs} from './scene-inputs.mjs';
+import {runtimeProfilePath,executionSubject} from './runtime-selection.mjs';
 export async function prepareNativeWorker({out,mode,synthetic}){
  const grant=await verify(),port=import.meta.dirname,root=grant.resources.private_evidence,work=grant.resources.native_renderer.source_worktree;
  const prior=root+'/native-live-packet-proof-KBvGse',proof=JSON.parse(await readFile(prior+'/result.json'));
  assert(proof.complete&&proof.build.cleanup_accepted&&proof.native.cleanup_accepted&&proof.decode.cleanup_accepted);
  const sources={...proof.sources};
+ Object.assign(sources,await freezeSceneInputs(grant.resources.renderer_assets.archive));
+ sources[runtimeProfilePath]=sha(await readFile(runtimeProfilePath));
  let nativeChanged=false;
  for(const [path,hash]of Object.entries(proof.sources))if(/\.(cpp|hpp|h|so(?:\.[0-9.]+)?)$/.test(path)){
   const actual=sha(await readFile(path));
-  if(path.startsWith(port+'/')&&/\.(cpp|hpp)$/.test(path)){nativeChanged||=actual!==hash;sources[path]=actual;}
+  if(path.startsWith(port+'/')&&/\.(cpp|hpp|h)$/.test(path)){nativeChanged||=actual!==hash;sources[path]=actual;}
   else assert.equal(actual,hash,path);
  }
- for(const name of (await readdir(port)).filter(n=>n.endsWith('.mjs')||n==='stage-native-scene-peer.py'))sources[port+'/'+name]=sha(await readFile(port+'/'+name));
+ // Enumerate the present source set, not just files known to an old proof.
+ // A newly included header must both invalidate the binary and be signed.
+ for(const name of (await readdir(port,{recursive:true})).filter(n=>/\.(cpp|hpp|h|mjs)$/.test(n)||n==='stage-native-scene-peer.py')){
+  const path=port+'/'+name,actual=sha(await readFile(path));
+  if(/\.(cpp|hpp|h)$/.test(name))nativeChanged||=actual!==proof.sources[path];
+  sources[path]=actual;
+ }
  for(const path of [work+'/scripts/browser-room-transport.mjs',work+'/public/room-contract.js',work+'/public/room-player-display.js',root+'/four-reply-inbox-20261218.mjs',root+'/four-frame-batch-window-20261218.mjs'])sources[path]=sha(await readFile(path));
  let binary=prior+'/geometry-diagnostic',build=proof.build;
  if(nativeChanged){
@@ -26,6 +36,6 @@ export async function prepareNativeWorker({out,mode,synthetic}){
   build.candidate_sha256=sha(await readFile(binary));build.sources={...sources};build.runtime_acceptance=false;
   for(const [path,hash]of Object.entries(sources))if(/\.(cpp|hpp|h|so(?:\.[0-9.]+)?)$/.test(path))assert.equal(sha(await readFile(path)),hash,path);
  }
- const config={output:out,mode,synthetic,binary,build,sources};
+ const config={output:out,mode,synthetic,binary,build,sources,execution_subject:executionSubject};
  await writeFile(out+'/worker-config.json',JSON.stringify(config,null,2)+'\n',{flag:'wx',mode:0o600});return config;
 }

@@ -14,7 +14,7 @@ export async function withNativeSceneWorker({out,onReady=async()=>{}},body){
  let result;
  const deadline=config.local_deadline_us?Number(BigInt(config.local_deadline_us))/1000:null;
  const seconds=deadline===null?(config.mode==='diagnostic'?170:770):Math.min(config.mode==='diagnostic'?170:770,Math.floor((deadline-nativeMonoMs())/1000)-12);
- const unit=await guardedUnit({out,name:'live-shared-native-worker',tool:'/home/ajlennon/.nvm/versions/node/v24.22.1/bin/node',args:['--max-old-space-size=256',import.meta.dirname+'/native-scene-worker.mjs',out+'/worker-config.json'],sharedWorker:true,encodedVideo:true,outputPath:out+'/worker-wire.bin',seconds,wholeDeadlineMonoMs:deadline,feed:async(child,identity,acceptCompletion)=>{
+ const unit=await guardedUnit({out,name:'live-shared-native-worker',tool:process.execPath,args:['--max-old-space-size=256',import.meta.dirname+'/native-scene-worker.mjs',out+'/worker-config.json'],sharedWorker:true,encodedVideo:true,outputPath:out+'/worker-wire.bin',seconds,wholeDeadlineMonoMs:deadline,feed:async(child,identity,acceptCompletion)=>{
   const inbox=new FourReplyInbox(new PacketDecoder()),rows=new Map();let sequence=0,ack=0,begun=false,finished=false;
   const fail=e=>inbox.fail(e),write=async(header,payload)=>{if(!child.stdin.write(encodePacket(header,payload)))await once(child.stdin,'drain');};
   child.stdout.on('data',bytes=>inbox.push(bytes));child.once('error',fail);child.once('close',()=>{if(!finished)fail(Error('Native worker exited before controller acceptance'));});

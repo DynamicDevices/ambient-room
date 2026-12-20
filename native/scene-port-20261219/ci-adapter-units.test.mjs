@@ -8,3 +8,6 @@ import './native-clock-sample.test.mjs';
 import './native-live-admission.test.mjs';
 import './native-private-source-scope.test.mjs';
 import './live-release-fixes.test.mjs';
+import './native-cpp.test.mjs';
+import './worker-wire-budget.test.mjs';
+import './scene-inputs.test.mjs';

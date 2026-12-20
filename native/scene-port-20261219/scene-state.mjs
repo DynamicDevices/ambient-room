@@ -6,14 +6,18 @@ import {readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {sha,verify} from './guarded-unit.mjs';
 import {sceneLights} from './scene-lights.mjs';
+import {boundInput,verifySceneInputs} from './scene-inputs.mjs';
+import {verifyLiveProduction} from './live-production-authority.mjs';
 
-const archive='/data_drive/dd/personal/ambient-room/artifacts/review-ten-minute-sender-20261218/artifacts/ten-minute-review-602-nuXtne';
 const bundleHash='9550960b77d827514fb4b35786615b694b0d1674566857513baef126ea67fa86';
 let active=false,generation=0;
 
-export async function sceneState(){
+export async function sceneState(expectedSources=null,{productionConfigPath=null}={}){
  assert(!active,'One offline scene-state owner per process');
- await verify();
+ const grant=productionConfigPath?(await verifyLiveProduction(productionConfigPath,{insideUnit:true})).grant:await verify();
+ const archive=grant.resources.renderer_assets.archive;
+ if(productionConfigPath)assert(expectedSources,'Production scene requires signed input closure');
+ if(expectedSources)await verifySceneInputs(archive,expectedSources);
  active=true;
  const saved=new Map(),canvases=[],sources={};
  const install=(key,value)=>{saved.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});};
@@ -48,7 +52,7 @@ export async function sceneState(){
   const built=await build({absWorkingDir:archive,entryPoints:['public/room3d.js'],bundle:true,format:'esm',platform:'node',write:false,logLevel:'silent',legalComments:'inline',plugins:[{name:'native-state-math',setup(builder){
    builder.onLoad({filter:/OrbitControls\.js$/},()=>({contents:'export class OrbitControls {constructor(){this.target={set(){}};} update(){} dispose(){}}',loader:'js'}));
    builder.onLoad({filter:/room-panorama\.js$/},()=>({contents:'export function makePanorama(renderer,scene){globalThis.__nativeStateScene=scene;return {render(){},dispose(){}};}',loader:'js'}));
-   builder.onLoad({filter:/\.js$/},async args=>{let source=await readFile(args.path,'utf8');sources[args.path]=sha(source);if(args.path===archive+'/public/room3d.js'){const marker='new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })';assert.equal(source.split(marker).length,2);source=source.replace(marker,'globalThis.__nativeStateRenderer');const key='const shadowKey=roomShadowStateKey(roomState,seconds,shadowDoors.map(door=>door.rotation.y));';assert.equal(source.split(key).length,2);source=source.replace(key,key+'globalThis.__nativeShadowKey=shadowKey;');}return {contents:source,loader:'js'};});
+   builder.onLoad({filter:/\.js$/},async args=>{const bytes=expectedSources?await boundInput(args.path,expectedSources):await readFile(args.path);let source=bytes.toString('utf8');sources[args.path]=sha(bytes);if(args.path===archive+'/public/room3d.js'){const marker='new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })';assert.equal(source.split(marker).length,2);source=source.replace(marker,'globalThis.__nativeStateRenderer');const key='const shadowKey=roomShadowStateKey(roomState,seconds,shadowDoors.map(door=>door.rotation.y));';assert.equal(source.split(key).length,2);source=source.replace(key,key+'globalThis.__nativeShadowKey=shadowKey;');}return {contents:source,loader:'js'};});
   }}]});
   // No compiler service remains in the renderer's shared task/memory budget.
   await stop();

@@ -6,6 +6,7 @@ import {sha} from './guarded-unit.mjs';
 import {cleanRugPart,averageRugColour} from './clean-rug.mjs';
 import {rasterTexture} from './texture-raster.mjs';
 import {lightBytes} from './scene-lights.mjs';
+import {primitiveFlags,validPrimitiveCount,SPRITE} from './scene-primitives.mjs';
 const linear=c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4;
 const u32=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n);return b;};
 const floats=values=>{const b=Buffer.alloc(values.length*4);values.forEach((v,i)=>{assert(Number.isFinite(v));b.writeFloatLE(v,i*4);});return b;};
@@ -34,9 +35,9 @@ export function dynamicScene(engine,fonts,{cacheNodeTransforms=true}={}){
  }
  // Include initially hidden meshes: later state must be able to reveal them.
  for(const object of nodes){
-  if(!object.isMesh)continue;const rug=cleanRugPart(object);
+  const primitive=primitiveFlags(object);if(primitive===null)continue;const rug=object.isMesh?cleanRugPart(object):null;
   if(rug==='omit-raised-pile'){assert(object.isInstancedMesh&&object.count===1800);omitted+=object.count;continue;}
-  assert(!object.isSkinnedMesh);const g=object.geometry,p=g.getAttribute('position');if(!g.getAttribute('normal'))g.computeVertexNormals();const n=g.getAttribute('normal'),uv=g.getAttribute('uv'),count=g.index?g.index.count:p.count;
+  assert(!object.isSkinnedMesh);const g=object.geometry,p=g.getAttribute('position');if(!g.getAttribute('normal')&&primitive===0)g.computeVertexNormals();const n=g.getAttribute('normal'),uv=g.getAttribute('uv'),count=g.index?g.index.count:p.count;
   for(let instance=0;instance<(object.isInstancedMesh?object.count:1);instance++){
    const matrix=object.matrix.clone().identity();let tint=[1,1,1];
    if(object.isInstancedMesh){object.getMatrixAt(instance,matrix);if(object.instanceColor){const color=object.material.color.clone();object.getColorAt(instance,color);tint=color.toArray();}}
@@ -44,13 +45,13 @@ export function dynamicScene(engine,fonts,{cacheNodeTransforms=true}={}){
    for(const group of g.groups.length?g.groups:[{start:0,count,materialIndex:0}]){
     const m=Array.isArray(object.material)?object.material[group.materialIndex]:object.material;
     const first=Math.max(group.start,g.drawRange.start),last=Math.min(group.start+group.count,g.drawRange.start+g.drawRange.count,count);if(first>=last)continue;
-    assert((last-first)%3===0);const map=rug==='smooth-texture-average'?null:m.map;
+    validPrimitiveCount(primitive,last-first);const map=rug==='smooth-texture-average'?null:m.map;
     if(map){assert(uv);map.updateMatrix();}if(m.emissiveMap&&rug!=='smooth-texture-average')assert.equal(m.emissiveMap,map);
-    const draw={node:ids.get(object),material:m,tint,rug:rug==='smooth-texture-average'?averageRugColour(m.map.image).map(linear):null};if(draw.rug)smoothed++;
-    const flags=(m.toneMapped?1:0)|(m.transparent?2:0)|(m.depthWrite?4:0)|(m.depthTest?8:0)|(m.isMeshBasicMaterial?16:0)|(m.emissiveMap&&map?32:0)|(object.castShadow?64:0)|(object.receiveShadow?128:0)|(m.side===2?256:0)|(m.side===1?512:0)|(!object.frustumCulled?1024:0);
+    const draw={node:ids.get(object),object,primitive,material:m,tint,rug:rug==='smooth-texture-average'?averageRugColour(m.map.image).map(linear):null};if(draw.rug)smoothed++;
+    const flags=primitive|(m.toneMapped?1:0)|(m.transparent?2:0)|(m.depthWrite?4:0)|(m.depthTest?8:0)|(m.isMeshBasicMaterial||primitive?16:0)|(m.emissiveMap&&map?32:0)|(primitive===0&&object.castShadow?64:0)|(primitive===0&&object.receiveShadow?128:0)|(m.side===2||primitive?256:0)|(m.side===1?512:0)|(!object.frustumCulled||primitive===SPRITE?1024:0);
     const header=Buffer.concat([u32(last-first),material(draw),u32(texture(map)),u32(flags),u32(draw.node),floats([m.roughness??1,m.metalness??0])]),data=Buffer.alloc((last-first)*32);
     for(let j=first;j<last;j++){
-     const i=g.index?g.index.getX(j):j,x=p.getX(i),y=p.getY(i),z=p.getZ(i),nx=n.getX(i),ny=n.getY(i),nz=n.getZ(i);let u=uv?uv.getX(i):0,v=uv?uv.getY(i):0;
+     const i=g.index?g.index.getX(j):j,x=p.getX(i),y=p.getY(i),z=p.getZ(i),nx=n?n.getX(i):0,ny=n?n.getY(i):0,nz=n?n.getZ(i):1;let u=uv?uv.getX(i):0,v=uv?uv.getY(i):0;
      if(map){const e=map.matrix.elements,oldU=u;u=e[0]*u+e[3]*v+e[6];v=e[1]*oldU+e[4]*v+e[7];}
      floats([transform[0]*x+transform[4]*y+transform[8]*z+transform[12],transform[1]*x+transform[5]*y+transform[9]*z+transform[13],transform[2]*x+transform[6]*y+transform[10]*z+transform[14],normal[0]*nx+normal[4]*ny+normal[8]*nz,normal[1]*nx+normal[5]*ny+normal[9]*nz,normal[2]*nx+normal[6]*ny+normal[10]*nz,u,v]).copy(data,(j-first)*32);
     }
@@ -76,7 +77,7 @@ export function dynamicScene(engine,fonts,{cacheNodeTransforms=true}={}){
     const object=nodes[node.id],record=Buffer.concat([u32(node.id),u32(node.visible?1:0),floats(node.matrix),floats(object.matrixWorld.clone().invert().transpose().toArray())]);
     if(!previousNodes.get(node.id)?.equals(record)){nodeUpdates.push(record);previousNodes.set(node.id,record);}
    }
-   for(let id=0;id<draws.length;id++){const draw=draws[id],record=Buffer.concat([u32(id),u32(draw.material.visible?1:0),material(draw)]);
+   for(let id=0;id<draws.length;id++){const draw=draws[id];assert.equal(primitiveFlags(draw.object),draw.primitive);const record=Buffer.concat([u32(id),u32(draw.material.visible?1:0),material(draw)]);
     if(!previousMaterials.get(id)?.equals(record)){materialUpdates.push(record);previousMaterials.set(id,record);}
    }
    const paints=new Map(state.textures.map(t=>[t.id,t.commands]));

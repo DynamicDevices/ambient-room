@@ -25,11 +25,17 @@ import subprocess
 import sys
 import time
 
-VERIFIER='/home/ajlennon/.agents/skills/ops-security/scripts/action-approval-gui'
-SUBJECT='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e'
+VERIFIER=str(Path(pwd.getpwuid(os.getuid()).pw_dir)/'.agents/skills/ops-security/scripts/action-approval-gui')
 INGEST='a.rtmps.youtube.com'
 CA_FILE='/etc/ssl/certs/ca-certificates.crt'
 CREDIT='h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk: https://cheerlights.com/live/'
+
+
+def require_signed_ca(trial,sources):
+    ca=trial['ca_file']
+    assert ca['path']==CA_FILE
+    assert isinstance(ca['sha256'],str) and re.fullmatch(r'[a-f0-9]{64}',ca['sha256'])
+    assert sources[CA_FILE]==ca['sha256']
 
 
 def regular_bytes(path, maximum):
@@ -86,10 +92,10 @@ def authorise(config_path):
     grant=json.loads(signed_bytes)
     assert grant['proposal_sha256']==digest
     authority=grant['authority'];trial=grant['resources']['native_live_trial']
-    assert authority['subject']==SUBJECT and authority['signature_namespace']=='briar-ambient-native-live-trial'
-    assert socket.gethostname()=='Framework' and os.getuid()==1000 and pwd.getpwuid(1000).pw_name=='ajlennon'
-    assert trial['actor']=={'host':'Framework','user':'ajlennon','uid':1000,'subject':SUBJECT}
-    assert trial['machine_id']=={'path':'/etc/machine-id','sha256':'c731ed1899632af3b13df6c325ae388f4d9e90b1b9b3a7e29952d929263cf093'}
+    subject=config['execution_subject'];assert re.fullmatch(r'codex-thread:[a-f0-9-]+',subject)
+    assert authority['subject']==subject and authority['signature_namespace']=='briar-ambient-native-live-trial'
+    assert trial['actor']=={'host':socket.gethostname(),'user':pwd.getpwuid(os.getuid()).pw_name,'uid':os.getuid(),'subject':subject}
+    assert trial['machine_id']['path']=='/etc/machine-id' and re.fullmatch(r'[a-f0-9]{64}',trial['machine_id']['sha256'])
     assert trial['configuration']=={'path':str(Path(config_path).absolute()),'sha256':hashlib.sha256(raw).hexdigest()}
     assert trial['entrypoint']=={'path':str(Path(__file__).absolute()),'sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     assert trial['source_closure']==config['sources']
@@ -124,7 +130,7 @@ def authorise(config_path):
         elif isinstance(value,list):
             for item in value:bound(item)
     bound(grant)
-    assert trial['ca_file']['path']==CA_FILE
+    require_signed_ca(trial,config['sources'])
     for source,digest in config['sources'].items():
         assert hashlib.sha256(Path(source).read_bytes()).hexdigest()==digest
     # An independently bounded, exact production unit is mandatory. The
@@ -219,10 +225,11 @@ class LiveWriter:
             assert credential['destination_event_id']==self.trial['destination']['event_id']
             assert Path(credential['path'])==Path(os.environ['CREDENTIALS_DIRECTORY'])/credential['name']
             key,info=regular_bytes(credential['path'],512)
-            assert info.st_uid==1000 and stat.S_IMODE(info.st_mode)==0o400
+            assert info.st_uid==os.getuid() and stat.S_IMODE(info.st_mode)==0o400
             key=key.strip().decode('ascii')
             assert 4<=len(key)<=256 and all(c.isalnum() or c in '-_' for c in key)
             target='rtmps://'+INGEST+':443/live2/'+key
+            assert hashlib.sha256(Path(CA_FILE).read_bytes()).hexdigest()==self.trial['ca_file']['sha256']
             # Never include target, libav exception text or key in any receipt.
             self.output=self.av.open(target,'w',format='flv',
                 options={'tls_verify':'1','ca_file':CA_FILE,'rw_timeout':'2000000','flush_packets':'1','max_interleave_delta':'0'},timeout=(2.,2.))

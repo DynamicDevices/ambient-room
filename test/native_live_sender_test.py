@@ -19,6 +19,16 @@ sender=importlib.util.module_from_spec(spec);spec.loader.exec_module(sender)
 
 
 class ContractTests(unittest.TestCase):
+    def test_ca_requires_signed_hash_and_identical_source_closure(self):
+        path=sender.CA_FILE;digest='a'*64
+        sender.require_signed_ca({'ca_file':{'path':path,'sha256':digest}},{path:digest})
+        for ca,sources in [({'path':path},{}),({'path':path,'sha256':'invalid'},{path:'invalid'}),
+                           ({'path':path,'sha256':digest},{}),
+                           ({'path':path,'sha256':digest},{path:'b'*64}),
+                           ({'path':'/other/ca','sha256':digest},{'/other/ca':digest})]:
+            with self.assertRaises((AssertionError,KeyError)):
+                sender.require_signed_ca({'ca_file':ca},sources)
+
     def test_production_deadline_ignores_preparation_and_preserves_unit_origin(self):
         config={'local_deadline_us':'1','expires_at':'2020-01-01T00:00:00Z'}
         with patch.object(sender.time,'time',return_value=1000.),patch.object(sender.time,'monotonic',return_value=2000.):
@@ -158,8 +168,8 @@ class RealMuxTests(unittest.TestCase):
             sources={str(Path(distribution.locate_file(p)).resolve()):hashlib.sha256(Path(distribution.locate_file(p)).read_bytes()).hexdigest()
                      for p in distribution.files if Path(distribution.locate_file(p)).is_file()}
             config={'media_stage':str(stage),'sources':sources,'_live_pyav':{'version':'19.1.0','module':{'path':av.__file__}}}
-            trial={'credential':{'path':'/fixture-credentials/fixture-key','name':'fixture-key','destination_event_id':'fixture-event'},'destination':{'event_id':'fixture-event'}}
-            fake_info=SimpleNamespace(st_uid=1000,st_mode=0o100400)
+            trial={'credential':{'path':'/fixture-credentials/fixture-key','name':'fixture-key','destination_event_id':'fixture-event'},'destination':{'event_id':'fixture-event'},'ca_file':{'path':sender.CA_FILE,'sha256':hashlib.sha256(Path(sender.CA_FILE).read_bytes()).hexdigest()}}
+            fake_info=SimpleNamespace(st_uid=sender.os.getuid(),st_mode=0o100400)
             guest=str(SOURCE.parents[2]/'scripts/guest')
             with patch.dict(sender.os.environ,{'CREDENTIALS_DIRECTORY':'/fixture-credentials'}),patch.object(sys,'path',[guest,*sys.path]),patch.object(av,'open',side_effect=controlled_open),patch.object(sender,'regular_bytes',return_value=(b'fixture-not-a-stream-key',fake_info)):
                 with sender.LiveWriter(config,trial,original) as writer:

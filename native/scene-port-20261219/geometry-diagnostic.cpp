@@ -48,6 +48,7 @@ static bool inFrustum(const Draw& d,const M& m){
 }
 template<class T>static T read(std::ifstream& in){T value{};in.read(reinterpret_cast<char*>(&value),sizeof value);require(bool(in),"Truncated native asset");return value;}
 #include "gpu-surface-probe.hpp"
+#include "native-primitives.hpp"
 #include "native-lighting.hpp"
 int main(int argc,char** argv){
  try{
@@ -87,8 +88,9 @@ int main(int argc,char** argv){
    }
   }
   for(uint32_t i=0;i<drawCount;i++){
-   Draw d;d.count=read<uint32_t>(in);require(d.count>0&&d.count%3==0,"Invalid native triangle count");for(auto& value:d.material){value=read<float>(in);require(std::isfinite(value),"Invalid native material");}
-   if(textured){d.texture=read<uint32_t>(in);d.flags=read<uint32_t>(in);require((d.texture==0xffffffff||d.texture<textures.size())&&d.flags<=(lit?2047u:63u)&&(!(d.flags&32)||d.texture!=0xffffffff),"Invalid native material flags/texture");}
+   Draw d;d.count=read<uint32_t>(in);for(auto& value:d.material){value=read<float>(in);require(std::isfinite(value),"Invalid native material");}
+   if(textured){d.texture=read<uint32_t>(in);d.flags=read<uint32_t>(in);require((d.texture==0xffffffff||d.texture<textures.size())&&d.flags<=(lit?32767u:63u)&&(!(d.flags&32)||d.texture!=0xffffffff),"Invalid native material flags/texture");}
+   require(ambient_primitives::valid(d.flags,d.count),"Invalid native primitive/count");require(!(d.flags&ambient_primitives::mask)||!(d.flags&(64|128)),"Non-mesh shadows need an explicit native port");
    if(dynamic){d.node=read<uint32_t>(in);require(d.node<nodes.size(),"Invalid draw node");}
    if(lit){d.roughness=read<float>(in);d.metalness=read<float>(in);require(std::isfinite(d.roughness)&&std::isfinite(d.metalness)&&d.roughness>=0&&d.roughness<=1&&d.metalness>=0&&d.metalness<=1,"Invalid physical material");}
    const size_t components=textured?8:6,stride=components*4;require(totalVertices+d.count<=1000000,"Native vertex bound exceeded");
@@ -107,31 +109,38 @@ int main(int argc,char** argv){
   GLuint meshProgram=program(lit?litVertex:vs,lit?litFragment:fs);GLint vpLocation=glGetUniformLocation(meshProgram,"vp"),base=glGetUniformLocation(meshProgram,"base"),emissive=glGetUniformLocation(meshProgram,"emissive");
   const GLint modelLocation=glGetUniformLocation(meshProgram,"model"),normalLocation=glGetUniformLocation(meshProgram,"normalModel"),opacityLocation=glGetUniformLocation(meshProgram,"opacity"),mappedLocation=glGetUniformLocation(meshProgram,"mapped"),basicLocation=glGetUniformLocation(meshProgram,"basic"),toneLocation=glGetUniformLocation(meshProgram,"toneMapped"),emMapLocation=glGetUniformLocation(meshProgram,"emissiveMapped"),diffuseLocation=glGetUniformLocation(meshProgram,"diffuseMap"),roughnessLocation=glGetUniformLocation(meshProgram,"roughness"),metalnessLocation=glGetUniformLocation(meshProgram,"metalness"),receiveLocation=glGetUniformLocation(meshProgram,"receiveShadow");
   std::unique_ptr<NativeLighting> lighting;if(lit)lighting=std::make_unique<NativeLighting>();
-  constexpr int face=1024,width=1920,height=1080;GLuint cube=0,fbo=0,depth=0;glGenTextures(1,&cube);glBindTexture(GL_TEXTURE_CUBE_MAP,cube);for(int i=0;i<6;i++)glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X+i,0,GL_RGBA8,face,face,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+  constexpr int face=1024,width=1920,height=1080;float outputExposure=1.05f;GLuint cube=0,fbo=0,depth=0;glGenTextures(1,&cube);glBindTexture(GL_TEXTURE_CUBE_MAP,cube);for(int i=0;i<6;i++)glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X+i,0,lit?GL_RGBA16F:GL_RGBA8,face,face,0,GL_RGBA,lit?GL_HALF_FLOAT:GL_UNSIGNED_BYTE,nullptr);glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
   glGenFramebuffers(1,&fbo);glBindFramebuffer(GL_FRAMEBUFFER,fbo);glGenRenderbuffers(1,&depth);glBindRenderbuffer(GL_RENDERBUFFER,depth);glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,face,face);glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,depth);
   const std::array<V,6> forward={V{1,0,0},V{-1,0,0},V{0,1,0},V{0,-1,0},V{0,0,1},V{0,0,-1}},up={V{0,-1,0},V{0,-1,0},V{0,0,1},V{0,0,-1},V{0,-1,0},V{0,-1,0}};const float near=.05f,far=100.f;M projection={1,0,0,0,0,1,0,0,0,0,-(far+near)/(far-near),-1,0,0,-2*far*near/(far-near),0};
   auto renderCube=[&](){glBindFramebuffer(GL_FRAMEBUFFER,fbo);const GLenum colorAttachment=GL_COLOR_ATTACHMENT0;glDrawBuffers(1,&colorAttachment);glReadBuffer(colorAttachment);GLint drawBuffer=0,readBuffer=0;glGetIntegerv(GL_DRAW_BUFFER0,&drawBuffer);glGetIntegerv(GL_READ_BUFFER,&readBuffer);require(drawBuffer==GL_COLOR_ATTACHMENT0&&readBuffer==GL_COLOR_ATTACHMENT0,"Native colour output disabled after shadow pass");glUseProgram(meshProgram);glEnable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glViewport(0,0,face,face);
   for(int side=0;side<6;side++){
    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_CUBE_MAP_POSITIVE_X+side,cube,0);require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Native cube framebuffer incomplete");glDepthMask(GL_TRUE);glClearColor(.19,.21,.25,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);auto vp=mul(projection,view({.45,1.32,.45},forward[side],up[side]));glUniformMatrix4fv(vpLocation,1,GL_FALSE,vp.data());
    std::vector<M> clips;if(lit){clips.reserve(nodes.size());for(const auto& node:nodes)clips.push_back(mul(vp,node.world));}
-   for(int transparent=0;transparent<2;transparent++)for(const auto& d:draws){
+   const V right=unit(cross(forward[side],up[side])),cameraUp=cross(right,forward[side]);glUniform3fv(glGetUniformLocation(meshProgram,"cameraRight"),1,right.data());glUniform3fv(glGetUniformLocation(meshProgram,"cameraUp"),1,cameraUp.data());
+   std::vector<const Draw*> transparentDraws;for(const auto& d:draws)if(d.flags&2)transparentDraws.push_back(&d);
+   auto viewDepth=[&](const Draw* d){const auto& m=nodes[d->node].world;const V center={m[0]*d->center[0]+m[4]*d->center[1]+m[8]*d->center[2]+m[12]-.45f,m[1]*d->center[0]+m[5]*d->center[1]+m[9]*d->center[2]+m[13]-1.32f,m[2]*d->center[0]+m[6]*d->center[1]+m[10]*d->center[2]+m[14]-.45f};return dot(center,forward[side]);};
+   std::stable_sort(transparentDraws.begin(),transparentDraws.end(),[&](const Draw* a,const Draw* b){return viewDepth(a)>viewDepth(b);});
+   for(int transparent=0;transparent<2;transparent++)for(size_t drawIndex=0;drawIndex<(transparent?transparentDraws.size():draws.size());drawIndex++){
+    const auto& d=transparent?*transparentDraws[drawIndex]:draws[drawIndex];
     if(!d.visible||!nodes[d.node].visible)continue;
     if(bool(d.flags&2)!=bool(transparent))continue;
     if(lit&&!inFrustum(d,clips[d.node]))continue;
     if(lit){if(d.flags&256)glDisable(GL_CULL_FACE);else{glEnable(GL_CULL_FACE);glCullFace(d.flags&512?GL_FRONT:GL_BACK);}glUniform1f(roughnessLocation,d.roughness);glUniform1f(metalnessLocation,d.metalness);glUniform1i(receiveLocation,!!(d.flags&128));}
     glUniformMatrix4fv(modelLocation,1,GL_FALSE,nodes[d.node].world.data());glUniformMatrix4fv(normalLocation,1,GL_FALSE,nodes[d.node].normal.data());
     if(d.flags&8)glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);glDepthMask(d.flags&4?GL_TRUE:GL_FALSE);
-    if(transparent){glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);}else glDisable(GL_BLEND);
+    if(transparent){glEnable(GL_BLEND);glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);}else glDisable(GL_BLEND);
     glUniform3fv(base,1,d.material.data());glUniform3fv(emissive,1,d.material.data()+3);
     glUniform1f(opacityLocation,d.material[6]);glUniform1i(mappedLocation,d.texture!=0xffffffff);glUniform1i(basicLocation,!!(d.flags&16));glUniform1i(toneLocation,!!(d.flags&1));glUniform1i(emMapLocation,!!(d.flags&32));
-    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,d.texture==0xffffffff?0:textures[d.texture]);glUniform1i(diffuseLocation,0);glBindVertexArray(d.vao);glDrawArrays(GL_TRIANGLES,0,d.count);
+    glUniform1i(glGetUniformLocation(meshProgram,"billboard"),!!(d.flags&ambient_primitives::sprite));
+    const auto primitive=d.flags&ambient_primitives::mask;const GLenum mode=primitive==ambient_primitives::segments?GL_LINES:primitive==ambient_primitives::strip?GL_LINE_STRIP:primitive==ambient_primitives::loop?GL_LINE_LOOP:GL_TRIANGLES;
+    glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,d.texture==0xffffffff?0:textures[d.texture]);glUniform1i(diffuseLocation,0);glBindVertexArray(d.vao);glDrawArrays(mode,0,d.count);
    }
   }};
   glDisable(GL_BLEND);glDepthMask(GL_TRUE);GLuint output=0;glGenTextures(1,&output);glBindTexture(GL_TEXTURE_2D,output);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,output,0);glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,0);require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Native output framebuffer incomplete");
-  GLuint pano=program("#version 300 es\nout vec2 uv;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);uv=p;gl_Position=vec4(p*2.-1.,0.,1.);}","#version 300 es\nprecision highp float;in vec2 uv;uniform samplerCube room;uniform bool perspectivePreview;out vec4 color;void main(){float lon=(uv.x-.5)*6.28318530718,lat=(uv.y-.5)*3.14159265359;vec3 ray=vec3(sin(lon)*cos(lat),sin(lat),-cos(lon)*cos(lat));if(perspectivePreview){ray=normalize(vec3((uv.x*2.-1.)*tan(radians(50.)),(uv.y*2.-1.)*tan(radians(33.5)),-1.));float p=radians(-12.),y=radians(-20.);ray=vec3(ray.x,cos(p)*ray.y-sin(p)*ray.z,sin(p)*ray.y+cos(p)*ray.z);ray=vec3(cos(y)*ray.x-sin(y)*ray.z,ray.y,sin(y)*ray.x+cos(y)*ray.z);}color=texture(room,ray);}");
+  GLuint pano=program("#version 300 es\nout vec2 uv;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);uv=p;gl_Position=vec4(p*2.-1.,0.,1.);}",nativePanoramaFragment);
   glBindTexture(GL_TEXTURE_2D,output);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
   GLuint empty=0;glGenVertexArrays(1,&empty);
-  auto renderFrame=[&](){renderCube();glBindFramebuffer(GL_FRAMEBUFFER,fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,output,0);glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,0);require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Native panorama framebuffer incomplete");glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glBindVertexArray(empty);glUseProgram(pano);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_CUBE_MAP,cube);glUniform1i(glGetUniformLocation(pano,"room"),0);glDisable(GL_DEPTH_TEST);glViewport(0,0,width,height);glDrawArrays(GL_TRIANGLES,0,3);glFinish();require(glGetError()==GL_NO_ERROR,"Native geometry rendering failed");};
+  auto renderFrame=[&](){renderCube();glBindFramebuffer(GL_FRAMEBUFFER,fbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,output,0);glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,0);require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Native panorama framebuffer incomplete");glDisable(GL_BLEND);glDisable(GL_CULL_FACE);glBindVertexArray(empty);glUseProgram(pano);glUniform1i(glGetUniformLocation(pano,"displayTransform"),lit);glUniform1f(glGetUniformLocation(pano,"exposure"),outputExposure);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_CUBE_MAP,cube);glUniform1i(glGetUniformLocation(pano,"room"),0);glDisable(GL_DEPTH_TEST);glViewport(0,0,width,height);glDrawArrays(GL_TRIANGLES,0,3);glFinish();require(glGetError()==GL_NO_ERROR,"Native geometry rendering failed");};
   // Restore the cube depth attachment each time after the panorama pass.
   uint32_t stateSequence=0;uint64_t nodeUpdates=0,materialUpdates=0,textureUpdates=0;
   auto drawRoom=[&](){
@@ -141,7 +150,7 @@ int main(int argc,char** argv){
     for(const auto& m:state.materials){draws[m.id].material=m.values;draws[m.id].visible=m.visible;}
     for(const auto& t:state.textures){glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,textures[t.id]);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,t.width,t.height,GL_RGBA,GL_UNSIGNED_BYTE,t.rgba.data());glGenerateMipmap(GL_TEXTURE_2D);}
     nodeUpdates+=state.nodes.size();materialUpdates+=state.materials.size();textureUpdates+=state.textures.size();
-    if(lighting){lighting->update(state,draws,nodes);lighting->bind(meshProgram,state);}
+    if(lighting){outputExposure=state.exposure;lighting->update(state,draws,nodes);lighting->bind(meshProgram,state);}
    }
    glBindFramebuffer(GL_FRAMEBUFFER,fbo);glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,depth);renderFrame();
    // The controller releases the next bounded message only after this draw.

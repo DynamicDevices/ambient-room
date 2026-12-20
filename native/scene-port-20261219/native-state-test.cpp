@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
 #include "native-state.hpp"
 #include "native-frustum.hpp"
+#include "native-primitives.hpp"
 #include <iostream>
 #include <limits>
 using namespace ambient_state;
@@ -42,5 +43,9 @@ int main(){try{
  for(int axis=0;axis<3;axis++)for(int sign:{-1,1}){std::array<float,3> center{};center[axis]=sign*1.05f;check(ambient_frustum::intersects(center,.01f,identity),"Intersecting sphere discarded");center[axis]=sign*1.2f;check(!ambient_frustum::intersects(center,.01f,identity),"Outside sphere accepted");frustum+=2;}
  auto affine=identity;affine[0]=-2;affine[4]=3;affine[12]=1.05f;check(ambient_frustum::intersects({0,0,0},.01f,affine),"Reflected/sheared touching sphere discarded");frustum++;
  affine[12]=3;check(!ambient_frustum::intersects({0,0,0},.01f,affine),"Translated outside sphere accepted");frustum++;
- std::cout<<"NATIVE_FRUSTUM_TESTS_PASS count="<<frustum<<"\n";return 0;
+ std::cout<<"NATIVE_FRUSTUM_TESTS_PASS count="<<frustum<<"\n";
+ using namespace ambient_primitives;
+ check(valid(13,3)&&valid(segments,2)&&valid(strip,3)&&valid(loop,4)&&valid(sprite,6),"Valid native primitive refused");
+ check(!valid(13,2)&&!valid(segments,3)&&!valid(strip,1)&&!valid(loop,0)&&!valid(sprite,4)&&!valid(strip|loop,4)&&!valid(32768,3),"Invalid native primitive accepted");
+ std::cout<<"NATIVE_PRIMITIVE_TESTS_PASS count=12\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}}

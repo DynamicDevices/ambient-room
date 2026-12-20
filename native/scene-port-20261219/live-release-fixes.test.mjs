@@ -8,6 +8,16 @@ import {liveDeadlines} from './live-deadline.mjs';
 import {finishAndCloseSource,ownedSourceStopCode} from './source-cleanup.mjs';
 import {sourceClosure} from './source-only-peer.mjs';
 import {digest} from './guarded-unit.mjs';
+import {requireSignedCa} from './live-production-authority.mjs';
+test('TLS trust bundle requires an exact SHA and source-closure binding',()=>{
+ const path='/etc/ssl/certs/ca-certificates.crt',sha='a'.repeat(64);
+ requireSignedCa({ca_file:{path,sha256:sha}},{[path]:sha});
+ for(const [ca,sources]of [[{path},{}],[{path,sha256:'invalid'},{[path]:'invalid'}],
+  [{path,sha256:sha},{}],[{path,sha256:sha},{[path]:'b'.repeat(64)}],
+  [{path:'/other/ca',sha256:sha},{'/other/ca':sha}]]){
+  assert.throws(()=>requireSignedCa({ca_file:ca},sources));
+ }
+});
 const start=Date.parse('2026-12-21T12:00:00Z');
 const trial={start_not_before_utc:new Date(start).toISOString(),cutoff_utc:new Date(start+600000).toISOString(),unit:{runtime_seconds:570,stop_seconds:10}};
 const authority={expires_at:'2026-12-22T14:00:00Z'};
@@ -74,4 +84,23 @@ test('shadow colour state is restored before colour drawing and diagnostic readb
  const native=readFileSync(new URL('./geometry-diagnostic.cpp',import.meta.url),'utf8');
  assert.match(native,/drawBuffer==GL_COLOR_ATTACHMENT0&&readBuffer==GL_COLOR_ATTACHMENT0/);
  assert.match(native,/require\(colorWritten,"Native diagnostic colour output is black after shadow rendering"\)/);
+});
+test('native cube composites in linear half-float before one panorama display transform',()=>{
+ const native=readFileSync(new URL('./geometry-diagnostic.cpp',import.meta.url),'utf8');
+ const lighting=readFileSync(new URL('./native-lighting.hpp',import.meta.url),'utf8');
+ assert.match(native,/lit\?GL_RGBA16F:GL_RGBA8/);
+ assert.match(native,/std::stable_sort\(transparentDraws/);
+ assert.match(native,/viewDepth\(a\)>viewDepth\(b\)/);
+ assert.match(native,/glBlendFuncSeparate\(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA\)/);
+ const fragment=lighting.split('static const char* litFragment=')[1].split('static const char* nativePanoramaFragment=')[0];
+ assert.doesNotMatch(fragment,/aces\(|pow\(max\(c/);
+ assert.match(lighting,/if\(displayTransform\)\{vec3 c=aces\(color.rgb\)/);
+});
+test('published runtime code has no private host, home, route, key or actor constants',()=>{
+ for(const name of ['guarded-unit.mjs','live-production-authority.mjs','native-live-sender.py',
+  'scene-state.mjs','local-source-connection.mjs','stage-native-scene-peer.py',
+  'prepare-native-live-trial.mjs','native-worker-client.mjs','export-scene.mjs']){
+  const code=readFileSync(new URL('./'+name,import.meta.url),'utf8');
+  assert.doesNotMatch(code,/\/home\/[^/\s'\"]+\/|\/data_drive\/|192\.168\.\d+\.\d+|SHA256:[A-Za-z0-9+/]{20,}|codex-thread:[0-9a-f]{8}-/);
+ }
 });

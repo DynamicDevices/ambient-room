@@ -4,14 +4,16 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
+import {boundInput} from './scene-inputs.mjs';
 const fontPath='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
 const licensePath='/usr/share/doc/fonts-dejavu-core/copyright';
-export async function loadTextureFont(){
- const bytes=await readFile(fontPath),license=await readFile(licensePath);
+export async function loadTextureFont(expectedSources=null){
+ const read=path=>expectedSources?boundInput(path,expectedSources):readFile(path);
+ const bytes=await read(fontPath),license=await read(licensePath);
  return {font:new OutlineFont(bytes),sources:Object.fromEntries([[fontPath,bytes],[licensePath,license]].map(([p,b])=>[p,createHash('sha256').update(b).digest('hex')]))};
 }
-export async function loadTextureFonts(){
- const primary=await loadTextureFont(),monoPath='/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',mono=await readFile(monoPath);
+export async function loadTextureFonts(expectedSources=null){
+ const primary=await loadTextureFont(expectedSources),monoPath='/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',mono=expectedSources?await boundInput(monoPath,expectedSources):await readFile(monoPath);
  return {...primary,monospace:new OutlineFont(mono),sources:{...primary.sources,[monoPath]:createHash('sha256').update(mono).digest('hex')}};
 }
 export class OutlineFont{

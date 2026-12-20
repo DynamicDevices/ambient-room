@@ -8,14 +8,18 @@ from pathlib import Path
 import shlex
 import subprocess
 import sys
+import socket,os,pwd
 
-PROPOSAL=Path('/home/ajlennon/.cursor/config/action-proposals/ambient-room-live-workflow-20261219.json')
-DIGEST='0374c98751d04108ac45670565aa81b1be19f22ef4989a949cc347a54ab5bcd9'
-proof=subprocess.run(['/home/ajlennon/.agents/skills/ops-security/scripts/action-approval-gui','--verify',str(PROPOSAL)],capture_output=True,timeout=20)
+home=Path(pwd.getpwuid(os.getuid()).pw_dir)
+selection=json.loads((home/'.config/ambient-room/runtime.json').read_bytes())
+PROPOSAL=Path(selection['development_proposal']);DIGEST=selection['development_digest']
+assert str(PROPOSAL).startswith(str(home/'.cursor/config/action-proposals')+'/')
+original=PROPOSAL.read_bytes()
+proof=subprocess.run([str(home/'.agents/skills/ops-security/scripts/action-approval-gui'),'--verify',str(PROPOSAL)],capture_output=True,timeout=20)
 assert proof.returncode==0 and ('VERIFIED_PROPOSAL_SHA256='+DIGEST).encode() in proof.stdout
-import socket,os
-assert socket.gethostname()=='Framework' and os.getuid()==os.stat('/home/ajlennon').st_uid
-g=json.loads(PROPOSAL.read_bytes());assert g['authority']['subject']=='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e'
+assert PROPOSAL.read_bytes()==original
+g=json.loads(original);assert g['authority']['subject']==selection['execution_subject']
+assert g['resources']['live_trial_workflow']['actor']=={'host':socket.gethostname(),'user':pwd.getpwuid(os.getuid()).pw_name,'uid':os.getuid(),'subject':selection['execution_subject']}
 assert datetime.datetime.now(datetime.timezone.utc).timestamp()+920<datetime.datetime.fromisoformat(g['authority']['expires_at'].replace('Z','+00:00')).timestamp()
 def bound_hashes(x):
  if isinstance(x,dict):
@@ -24,11 +28,12 @@ def bound_hashes(x):
  elif isinstance(x,list):
   for v in x:bound_hashes(v)
 bound_hashes(g)
-route=dict(line.split(' ',1) for line in subprocess.check_output(['ssh','-G','proxmox-host'],text=True,stderr=subprocess.DEVNULL).splitlines() if ' ' in line)
-assert route['hostname']=='192.168.68.52' and route['user']=='root'
-known=subprocess.check_output(['ssh-keygen','-F','192.168.68.52'],timeout=5)
+target=g['resources']['proxmox']
+route=dict(line.split(' ',1) for line in subprocess.check_output(['ssh','-G',target['alias']],text=True,stderr=subprocess.DEVNULL).splitlines() if ' ' in line)
+assert route['hostname']==target['address'] and route['user']==target['user']
+known=subprocess.check_output(['ssh-keygen','-F',target['address']],timeout=5)
 ed=b'\n'.join(line for line in known.splitlines() if not line.startswith(b'#') and len(line.split())>=3 and line.split()[1]==b'ssh-ed25519')+b'\n'
-assert b'SHA256:WJqLsrnY/ZAnJxyJVlH1xniBU7xl7qSgK8SAVsUKZFM' in subprocess.check_output(['ssh-keygen','-lf','-','-E','sha256'],input=ed,timeout=5)
+assert target['ed25519'].encode() in subprocess.check_output(['ssh-keygen','-lf','-','-E','sha256'],input=ed,timeout=5)
 GUEST=r'''
 import base64,hashlib,json,os,pathlib,pwd,re,stat,subprocess,sys,tempfile,time
 def validate_startup(unit,stage):
@@ -113,10 +118,11 @@ raise SystemExit(code)
 '''
 HOST=r'''
 import json,socket,subprocess,sys
-request=json.load(sys.stdin);assert socket.gethostname()=='ai'
-config=dict(line.split(': ',1) for line in subprocess.check_output(['pct','config','105'],text=True).splitlines() if ': ' in line)
+request=json.load(sys.stdin);target=request['target'];assert socket.gethostname()==target['node']
+ct=str(target['ct']);assert ct.isdecimal()
+config=dict(line.split(': ',1) for line in subprocess.check_output(['pct','config',ct],text=True).splitlines() if ': ' in line)
 assert all(config.get(k)==v for k,v in {'unprivileged':'1','cores':'2','memory':'768','swap':'0'}.items())
-run=subprocess.run(['pct','exec','105','--','python3','-c',request['code']],input=json.dumps(request['package']).encode(),capture_output=True,timeout=40)
+run=subprocess.run(['pct','exec',ct,'--','python3','-c',request['code']],input=json.dumps(request['package']).encode(),capture_output=True,timeout=40)
 assert len(run.stdout)<=4096;sys.stdout.buffer.write(run.stdout);sys.stderr.buffer.write(run.stderr);raise SystemExit(run.returncode)
 '''
 package=json.loads(Path(sys.argv[1]).read_bytes())
@@ -124,8 +130,8 @@ if len(sys.argv)>2:
  stage=sys.argv[2];registration={'stage':stage,'unit':'ambient-'+stage.rsplit('/',1)[-1]+'.service'}
  assert 'registration' not in package or package['registration']==registration
  package['registration']=registration
-args=['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias=192.168.68.52','proxmox-host','python3 -c '+shlex.quote(HOST)]
-run=subprocess.run(args,input=json.dumps({'code':'EXPECTED_DIGEST='+repr(DIGEST)+'\n'+GUEST,'package':package}).encode(),capture_output=True,timeout=50)
+args=['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+target['address'],target['alias'],'python3 -c '+shlex.quote(HOST)]
+run=subprocess.run(args,input=json.dumps({'target':target,'code':'EXPECTED_DIGEST='+repr(DIGEST)+'\n'+GUEST,'package':package}).encode(),capture_output=True,timeout=50)
 assert len(run.stdout)<=4096
 if run.stdout:print(run.stdout.decode(),end='')
 if run.stderr:sys.stderr.buffer.write(run.stderr)

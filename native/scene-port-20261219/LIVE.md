@@ -6,7 +6,16 @@ h/t Hans Scharler — inspired by [CheerLights Live / Dial-Up Dusk](https://chee
 The accepted scene is constructed offline from Three.js and rendered by native
 EGL/OpenGL, then encoded with native VAAPI H.264. No browser or CDP runs in the
 live path. The original source observer stays in CT105; local admission and
-stereo AAC packet-copy muxing run beside the renderer on Framework.
+stereo AAC packet-copy muxing run beside the renderer on the admitted workstation.
+
+Private authority selection lives outside this repository in the admitted
+account's `.config/ambient-room/runtime.json`. It selects the development
+proposal, its digest and the execution subject; it does not grant authority.
+Every consequential operation still verifies the original signature, current
+actor, expiry, revocation and bound files. Host routes, key fingerprints and
+accepted-scene locations come from that signed grant. Preparation freezes the
+private selection and all compiler, scene and font inputs in the final source
+closure. Production also requires its separate signed configuration and actor.
 
 `prepare-native-live-trial.mjs` freezes existing inputs without broadcasting.
 `run-native-live-trial.mjs` is the separate, finite production entrypoint.

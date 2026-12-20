@@ -5,8 +5,8 @@
 #pragma once
 static const char* litVertex=R"GLSL(#version 300 es
 layout(location=0)in vec3 position;layout(location=1)in vec3 normal;layout(location=2)in vec2 uv;
-uniform mat4 vp,model,normalModel;out vec3 wn,world;out vec2 texuv;
-void main(){vec4 w=model*vec4(position,1.);world=w.xyz;wn=mat3(normalModel)*normal;texuv=uv;gl_Position=vp*w;}
+uniform mat4 vp,model,normalModel;uniform bool billboard;uniform vec3 cameraRight,cameraUp;out vec3 wn,world;out vec2 texuv;
+void main(){vec4 w=model*vec4(position,1.);if(billboard)w=vec4(model[3].xyz+cameraRight*position.x*length(model[0].xyz)+cameraUp*position.y*length(model[1].xyz),1.);world=w.xyz;wn=mat3(normalModel)*normal;texuv=uv;gl_Position=vp*w;}
 )GLSL";
 static const char* litFragment=R"GLSL(#version 300 es
 precision highp float;precision highp sampler2DShadow;precision highp samplerCube;
@@ -32,11 +32,6 @@ float pointShadow(vec3 p,vec3 n){
  float sum=0.;for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)sum+=step(z,texture(pointDepth,a+(u*float(x)+v*float(y))*(pointSettings.z/512.)).r);
  return mix(1.,sum/9.,pointSettings.w);
 }
-vec3 aces(vec3 c){
- c=mat3(.59719,.076,.02840,.35458,.90834,.13383,.04823,.01566,.83777)*(c*exposure/.6);
- c=(c*(c+.0245786)-.000090537)/(c*(.983729*c+.432951)+.238081);
- return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*c,0.,1.);
-}
 void main(){
  vec4 texel=mapped?texture(diffuseMap,texuv):vec4(1.);vec3 albedo=base*texel.rgb;
  vec3 n=normalize(wn)*(gl_FrontFacing?1.:-1.),v=normalize(vec3(.45,1.32,.45)-world);
@@ -58,8 +53,29 @@ void main(){
   float visibility=.5/max(gv+gl,1.e-5);vec3 F=f0+(vec3(1.)-f0)*pow(1.-vh,5.);
   c+=(diffuse+D*visibility*F)*radiance*nl*shadow;
  }
- c+=emissive*(emissiveMapped?texel.rgb:vec3(1.));if(toneMapped)c=aces(c);
- c=mix(12.92*c,1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),c));color=vec4(c,opacity*texel.a);
+ // Match the accepted scene's linear cube target. Tone mapping and output
+ // transfer happen ONCE, after filtering/compositing, in the panorama pass.
+ c+=emissive*(emissiveMapped?texel.rgb:vec3(1.));color=vec4(c,opacity*texel.a);
+}
+)GLSL";
+
+static const char* nativePanoramaFragment=R"GLSL(#version 300 es
+precision highp float;in vec2 uv;uniform samplerCube room;uniform bool perspectivePreview,displayTransform;uniform float exposure;out vec4 color;
+vec3 aces(vec3 c){
+ c=mat3(.59719,.076,.02840,.35458,.90834,.13383,.04823,.01566,.83777)*(c*exposure/.6);
+ c=(c*(c+.0245786)-.000090537)/(c*(.983729*c+.432951)+.238081);
+ return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*c,0.,1.);
+}
+void main(){
+ float lon=(uv.x-.5)*6.28318530718,lat=(uv.y-.5)*3.14159265359;
+ vec3 ray=vec3(sin(lon)*cos(lat),sin(lat),-cos(lon)*cos(lat));
+ if(perspectivePreview){
+  ray=normalize(vec3((uv.x*2.-1.)*tan(radians(50.)),(uv.y*2.-1.)*tan(radians(33.5)),-1.));
+  float p=radians(-12.),y=radians(-20.);ray=vec3(ray.x,cos(p)*ray.y-sin(p)*ray.z,sin(p)*ray.y+cos(p)*ray.z);
+  ray=vec3(cos(y)*ray.x-sin(y)*ray.z,ray.y,sin(y)*ray.x+cos(y)*ray.z);
+ }
+ color=texture(room,ray);
+ if(displayTransform){vec3 c=aces(color.rgb);color.rgb=mix(12.92*c,1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),c));}
 }
 )GLSL";
 

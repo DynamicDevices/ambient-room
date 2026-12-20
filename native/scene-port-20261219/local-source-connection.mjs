@@ -15,20 +15,21 @@ import {ownedSourceStopCode} from './source-cleanup.mjs';
 export const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
 // Repeated state JSON is losslessly compressed by the existing authenticated
 // SSH connection. No new endpoint, credential, trust or source-time change.
-export const sshBase=['-T','-C','-o','ControlMaster=no','-o','ControlPath=none','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias=192.168.68.52','proxmox-host'];
+const sourceSsh=grant=>['-T','-C','-o','ControlMaster=no','-o','ControlPath=none','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+grant.resources.proxmox.address,grant.resources.proxmox.alias];
 const run=(tool,args,{input,timeout=20000,maxBuffer=65536}={})=>{const r=spawnSync(tool,args,{input,timeout,maxBuffer});assert.equal(r.status,0,tool+' failed: '+r.stderr?.toString().slice(0,800));return r.stdout;};
 export async function verifySourceWindow(grant){
  const path=grant.resources.local_media_placement.consumed_source_activation.path;
  const raw=await readFile(path);assert.equal(sha(raw),grant.resources.local_media_placement.consumed_source_activation.sha256);
- const receipt=JSON.parse(raw);assert(receipt.complete&&receipt.restore_guard==='ambient-room-native-source-expiry-20261219'&&receipt.restores_by==='2026-12-22T14:00:00Z');
- const haKnown=run('ssh-keygen',['-F','[192.168.68.135]:22222']).toString().split('\n').filter(l=>!l.startsWith('#')&&l.split(/\s+/)[1]==='ssh-ed25519').join('\n')+'\n';
- assert(run('ssh-keygen',['-lf','-','-E','sha256'],{input:haKnown}).toString().includes('SHA256:bpqqaDEtc80vUnL2tLhGZDbyZZoUa46G5QTR1KzQsrQ'));
- const guardCode="import hashlib,json;from pathlib import Path;p=Path('/share/ambient-lamp-bridge-20261209/native-source-window-20261219');r=json.loads((p/'guard-ready.json').read_bytes());assert r['deadline']=='2026-12-22T14:00:00Z';assert r['script_sha256']=="+JSON.stringify(receipt.independent_expiry.script_sha256)+";assert hashlib.sha256((p/'restore.py').read_bytes()).hexdigest()==r['script_sha256'];assert r['pid']=="+Number(receipt.independent_expiry.pid)+";assert Path('/proc/'+str(r['pid'])+'/cmdline').read_bytes().split(b'\\0')[:2]==[b'python3',str(p/'restore.py').encode()];print('exact_source_guard_verified')";
- assert(run('ssh',['-p','22222','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','ConnectTimeout=10','root@192.168.68.135','systemctl is-active ambient-room-native-source-expiry-20261219.service && docker exec homeassistant python3 -c '+quote(guardCode)]).toString().includes('exact_source_guard_verified'));
+ const window=grant.resources.source_window.current_window,ha=grant.resources.source_window.ha;
+ const receipt=JSON.parse(raw);assert(receipt.complete&&receipt.restore_guard===window.expiry_guard&&receipt.restores_by===window.expires_at);
+ const haKnown=run('ssh-keygen',['-F','['+ha.address+']:'+ha.port]).toString().split('\n').filter(l=>!l.startsWith('#')&&l.split(/\s+/)[1]==='ssh-ed25519').join('\n')+'\n';
+ assert(run('ssh-keygen',['-lf','-','-E','sha256'],{input:haKnown}).toString().includes(ha.ed25519));
+ const guardCode="import hashlib,json;from pathlib import Path;p=Path("+JSON.stringify(window.stage)+");r=json.loads((p/'guard-ready.json').read_bytes());assert r['deadline']=="+JSON.stringify(window.expires_at)+";assert r['script_sha256']=="+JSON.stringify(receipt.independent_expiry.script_sha256)+";assert hashlib.sha256((p/'restore.py').read_bytes()).hexdigest()==r['script_sha256'];assert r['pid']=="+Number(receipt.independent_expiry.pid)+";assert Path('/proc/'+str(r['pid'])+'/cmdline').read_bytes().split(b'\\0')[:2]==[b'python3',str(p/'restore.py').encode()];print('exact_source_guard_verified')";
+ assert(run('ssh',['-p',String(ha.port),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','ConnectTimeout=10',ha.user+'@'+ha.address,'systemctl is-active '+quote(window.expiry_guard+'.service')+' && docker exec homeassistant python3 -c '+quote(guardCode)]).toString().includes('exact_source_guard_verified'));
  return {receipt_sha256:sha(raw),guard_verified:true,activation_replayed:false};
 }
 export async function sourceConnection(out){
- await verify();
+ const grant=await verify(),sshBase=sourceSsh(grant),ct=String(grant.resources.proxmox.ct);assert(/^\d+$/.test(ct));
  const request=JSON.parse(await readFile(out+'/stage-request.private.json'));
  const fallbackStage='/var/lib/ambient-room/diagnostics/browser-ten-minute-20261218-'+randomBytes(8).toString('hex');
  const expected=request.registration??{stage:fallbackStage,unit:'ambient-'+fallbackStage.split('/').at(-1)+'.service'};
@@ -41,7 +42,7 @@ export async function sourceConnection(out){
  const stop=async()=>{
   await verify();
   const code=ownedSourceStopCode(remote);
-  return run('ssh',[...sshBase,'pct exec 105 -- python3 -c '+quote(code)],{timeout:20000}).toString();
+  return run('ssh',[...sshBase,'pct exec '+ct+' -- python3 -c '+quote(code)],{timeout:20000}).toString();
  };
  try{
   const staged=spawnSync('/usr/bin/python3',['-B',import.meta.dirname+'/stage-native-scene-peer.py',out+'/stage-request.private.json',expected.stage],{timeout:60000,maxBuffer:65536});
@@ -56,7 +57,7 @@ export async function sourceConnection(out){
   // Reconcile even if startup metadata or registration persistence failed.
   const cleanup=JSON.parse(await stop());await writeFile(out+'/source-cleanup.json',JSON.stringify(cleanup,null,2)+'\n',{flag:'wx',mode:0o600});throw error;
  }
- const paired='pct exec 105 -- runuser -u ambient -- timeout 900 /bin/sh -c '+quote('exec 3<&0; cat <&3 > '+quote(remote.stage+'/in.fifo')+' & inbound=$!; exec 3<&-; cat '+quote(remote.stage+'/out.fifo')+'; kill "$inbound" 2>/dev/null || true; wait "$inbound" 2>/dev/null || true');
+ const paired='pct exec '+ct+' -- runuser -u ambient -- timeout 900 /bin/sh -c '+quote('exec 3<&0; cat <&3 > '+quote(remote.stage+'/in.fifo')+' & inbound=$!; exec 3<&-; cat '+quote(remote.stage+'/out.fifo')+'; kill "$inbound" 2>/dev/null || true; wait "$inbound" 2>/dev/null || true');
  const pipe=spawn('ssh',[...sshBase,paired],{stdio:['pipe','pipe','pipe']}),closed=once(pipe,'close'),inbox=new FourReplyInbox(new PacketDecoder());
  let stderr='',complete=false,consuming,feed,stopping=false;
  const fail=e=>inbox.fail(e);
@@ -66,7 +67,7 @@ export async function sourceConnection(out){
  const exchange=async h=>{const next=inbox.next();await write(h);return next;};
  const read=async(name)=>{
   assert(['result.json','source.json'].includes(name));
-  return run('ssh',[...sshBase,'pct exec 105 -- cat '+quote(remote.stage+'/results/'+name)],{timeout:20000,maxBuffer:65536});
+  return run('ssh',[...sshBase,'pct exec '+ct+' -- cat '+quote(remote.stage+'/results/'+name)],{timeout:20000,maxBuffer:65536});
  };
  try{
   const ready=await exchange({schema:1,kind:'start'});assert.equal(ready.header.kind,'source_ready');assert.equal(ready.payload.length,0);

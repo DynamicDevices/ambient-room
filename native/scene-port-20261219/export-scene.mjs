@@ -4,20 +4,13 @@
 import assert from 'node:assert/strict';
 import {readFile,writeFile,mkdtemp} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
-import {hostname,userInfo} from 'node:os';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {cleanRugPart,averageRugColour} from './clean-rug.mjs';
 import {loadTextureFont,rasterTexture} from './texture-raster.mjs';
-const root='/home/ajlennon/.codex/visualizations/2026/12/09/01a25839-c14a-7172-95fe-b57f8b25fdb4';
-const archive='/data_drive/dd/personal/ambient-room/artifacts/review-ten-minute-sender-20261218/artifacts/ten-minute-review-602-nuXtne';
-const proposal='/home/ajlennon/.cursor/config/action-proposals/ambient-room-native-20fps-20261219.json';
-const digest='f7977ec8dbe327c70766c0acb035555a62258ed75774c6f09191147a42d4744e';
+import {verify,digest} from './guarded-unit.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
-const v=spawnSync('/home/ajlennon/.agents/skills/ops-security/scripts/action-approval-gui',['--verify',proposal],{encoding:'utf8',timeout:20000,maxBuffer:4096});assert.equal(v.status,0);assert(v.stdout.includes('VERIFIED_PROPOSAL_SHA256='+digest));
-assert.equal(hostname(),'Framework');assert.equal(userInfo().username,'ajlennon');assert.equal(process.getuid(),1000);
-const grant=JSON.parse(await readFile(proposal));assert(Date.now()+180000<Date.parse(grant.authority.expires_at));
-async function bound(x){if(x&&typeof x==='object'){if(x.path&&x.sha256)assert.equal(sha(await readFile(x.path)),x.sha256,x.path);for(const v of Object.values(x))await bound(v);}}await bound(grant);
+const grant=await verify(),root=grant.resources.private_evidence,archive=grant.resources.renderer_assets.archive;
 const out=await mkdtemp(root+'/native-scene-export-'),sources={};
 const receipt={schema:1,output:out,grant:digest,script_sha256:sha(await readFile(import.meta.filename)),clean_rug_sha256:sha(await readFile(new URL('./clean-rug.mjs',import.meta.url))),asset_translation_only:true,gpu_execution:false,browser_execution:false,visual_acceptance:false,complete:false};
 await writeFile(out+'/started.json',JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o600});
@@ -104,6 +97,7 @@ try{
  // Keep full material/texture/node data above for the actual fidelity port.
  const draws=[],texturedDraws=[];let totalVertices=0;const cleanRug={omitted_instances:0,smoothed_backings:0,source_graph_unchanged:true};
  scene.traverse(object=>{
+  assert(!object.isLine&&!object.isSprite&&!object.isPoints,'Legacy geometry-only export does not support non-mesh renderables; use the complete dynamic scene port');
   if(!object.isMesh)return;
   for(let parent=object;parent;parent=parent.parent)if(!parent.visible)return;
   const rugPart=cleanRugPart(object);

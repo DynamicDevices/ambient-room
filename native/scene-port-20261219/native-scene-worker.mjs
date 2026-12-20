@@ -105,7 +105,7 @@ try{
  for(const [path,hash]of Object.entries(config.sources))assert.equal(sha(await readFile(path)),hash,path);
  assert.equal(sha(await readFile(config.binary)),config.build.candidate_sha256);
  if(config.local_admission)localMedia=await localMediaClient(config,grant);
- engine=await sceneState();const fonts=await loadTextureFonts(),scene=dynamicScene(engine,fonts);
+ engine=await sceneState(config.sources,{productionConfigPath:config.live_production?process.argv[2]:null});const fonts=await loadTextureFonts(config.sources),scene=dynamicScene(engine,fonts);
  const assetPath=config.output+'/worker-scene.bin';await writeFile(assetPath,scene.asset,{flag:'wx',mode:0o600});
  const mode=config.mode==='diagnostic'?'--scene-live-diagnostic':'--scene-live-qualification';
  native=spawn(config.binary,[mode,assetPath],{stdio:['pipe','pipe','pipe']});nativeDone=once(native,'close');nativeDone.catch(fatal);
