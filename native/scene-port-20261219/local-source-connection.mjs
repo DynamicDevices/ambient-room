@@ -11,6 +11,7 @@ import {sampleNativeClock} from './native-clock-sample.mjs';
 import {NativeSourceFeed} from './native-source-feed.mjs';
 import {PacketDecoder,encodePacket,clockBounds,remoteNowBounds} from '../../scripts/browser-room-transport.mjs';
 import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
+import {ownedSourceStopCode} from './source-cleanup.mjs';
 export const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
 // Repeated state JSON is losslessly compressed by the existing authenticated
 // SSH connection. No new endpoint, credential, trust or source-time change.
@@ -28,18 +29,33 @@ export async function verifySourceWindow(grant){
 }
 export async function sourceConnection(out){
  await verify();
- const staged=spawnSync('/usr/bin/python3',['-B',import.meta.dirname+'/stage-native-scene-peer.py',out+'/stage-request.private.json'],{timeout:60000,maxBuffer:65536});
- await writeFile(out+'/staging.stderr',staged.stderr??Buffer.alloc(0),{flag:'wx',mode:0o600});
- const remote=staged.stdout?.length?JSON.parse(staged.stdout):null;
- if(remote)await writeFile(out+'/source-registration.json',JSON.stringify(remote,null,2)+'\n',{flag:'wx',mode:0o600});
- assert(remote&&/^\/var\/lib\/ambient-room\/diagnostics\/browser-ten-minute-20261218-[a-z0-9_]+$/.test(remote.stage));
- assert.equal(remote.unit,'ambient-'+remote.stage.split('/').at(-1)+'.service');
+ const request=JSON.parse(await readFile(out+'/stage-request.private.json'));
+ const fallbackStage='/var/lib/ambient-room/diagnostics/browser-ten-minute-20261218-'+randomBytes(8).toString('hex');
+ const expected=request.registration??{stage:fallbackStage,unit:'ambient-'+fallbackStage.split('/').at(-1)+'.service'};
+ const config=JSON.parse(await readFile(out+'/worker-config.json'));if(config.live_production)assert(request.registration,'Production stage must be frozen before signing');
+ ownedSourceStopCode(expected);
+ // Persist exact identity before starting anything; malformed/lost replies must
+ // not turn a known owned launch into an unaddressable remote observer.
+ await writeFile(out+'/source-launch-intent.json',JSON.stringify(expected)+'\n',{flag:'wx',mode:0o600});
+ let remote={...expected,startup:{}};
  const stop=async()=>{
   await verify();
-  const code="import json,pathlib,subprocess;u="+JSON.stringify(remote.unit)+";s=dict(l.split('=',1) for l in subprocess.check_output(['systemctl','show',u,'-pActiveState','-pMainPID','-pInvocationID','-pExecStart'],text=True).splitlines());\nif s['ActiveState'] in ['active','activating']:\n assert "+JSON.stringify(remote.stage+'/browser-room-peer.py')+" in s['ExecStart'];assert s['InvocationID']=="+JSON.stringify(remote.startup?.InvocationID??'')+";subprocess.run(['systemctl','stop',u],check=True)\ns=dict(l.split('=',1) for l in subprocess.check_output(['systemctl','show',u,'-pActiveState','-pMainPID','-pControlGroup'],text=True).splitlines());assert s['ActiveState'] in ['inactive','failed'] and s['MainPID']=='0';g=s['ControlGroup'];p=pathlib.Path('/sys/fs/cgroup')/g.lstrip('/')/'cgroup.procs';assert not g or not p.exists() or not p.read_text().strip();print(json.dumps(s))";
+  const code=ownedSourceStopCode(remote);
   return run('ssh',[...sshBase,'pct exec 105 -- python3 -c '+quote(code)],{timeout:20000}).toString();
  };
- if(staged.status!==0||remote.launch_exit_code!==0){await stop();throw Error('Source-only launch failed: '+remote.startup_error);}
+ try{
+  const staged=spawnSync('/usr/bin/python3',['-B',import.meta.dirname+'/stage-native-scene-peer.py',out+'/stage-request.private.json',expected.stage],{timeout:60000,maxBuffer:65536});
+  const reply=staged.stdout?.length?JSON.parse(staged.stdout):null;
+  assert(reply&&reply.stage===expected.stage&&reply.unit===expected.unit,'Source response identity changed');
+  remote=reply;ownedSourceStopCode(remote);
+  await writeFile(out+'/staging.stderr',staged.stderr??Buffer.alloc(0),{flag:'wx',mode:0o600});
+  await writeFile(out+'/source-registration.json',JSON.stringify(remote,null,2)+'\n',{flag:'wx',mode:0o600});
+  assert(staged.status===0&&remote.launch_exit_code===0,'Source-only launch failed');
+  assert(remote.startup?.MainPID&&/^[a-f0-9]{32}$/.test(remote.startup.InvocationID));
+ }catch(error){
+  // Reconcile even if startup metadata or registration persistence failed.
+  const cleanup=JSON.parse(await stop());await writeFile(out+'/source-cleanup.json',JSON.stringify(cleanup,null,2)+'\n',{flag:'wx',mode:0o600});throw error;
+ }
  const paired='pct exec 105 -- runuser -u ambient -- timeout 900 /bin/sh -c '+quote('exec 3<&0; cat <&3 > '+quote(remote.stage+'/in.fifo')+' & inbound=$!; exec 3<&-; cat '+quote(remote.stage+'/out.fifo')+'; kill "$inbound" 2>/dev/null || true; wait "$inbound" 2>/dev/null || true');
  const pipe=spawn('ssh',[...sshBase,paired],{stdio:['pipe','pipe','pipe']}),closed=once(pipe,'close'),inbox=new FourReplyInbox(new PacketDecoder());
  let stderr='',complete=false,consuming,feed,stopping=false;
@@ -76,10 +92,9 @@ export async function sourceConnection(out){
    async finish(){stopping=true;const receipt=await finished;pipe.stdin.end();const[code]=await closed;assert.equal(code,0);await consuming;inbox.end();
     await verify();const raw=await read('result.json');const saved=JSON.parse(raw);assert.deepEqual(saved,receipt);
     await writeFile(out+'/source-result.json',raw,{flag:'wx',mode:0o600});await writeFile(out+'/source-startup.private.json',await read('source.json'),{flag:'wx',mode:0o600});
-    const cleanup=JSON.parse(run('ssh',[...sshBase,'pct exec 105 -- python3 -c '+quote("import json,pathlib,subprocess;s=dict(l.split('=',1) for l in subprocess.check_output(['systemctl','show',"+JSON.stringify(remote.unit)+",'-pActiveState','-pMainPID','-pControlGroup'],text=True).splitlines());assert s['ActiveState'] in ['inactive','failed'] and s['MainPID']=='0';g=pathlib.Path('/sys/fs/cgroup')/s['ControlGroup'].lstrip('/');assert not s['ControlGroup'] or not (g/'cgroup.procs').exists() or not (g/'cgroup.procs').read_text().strip();print(json.dumps(s))")],{timeout:20000}).toString());
-    await writeFile(out+'/source-cleanup.json',JSON.stringify(cleanup,null,2)+'\n',{flag:'wx',mode:0o600});return saved;
+    return saved;
    },
-   async close(){if(!complete){pipe.stdin.destroy();pipe.kill('SIGTERM');const cleanup=JSON.parse(await stop());await writeFile(out+'/source-cleanup.json',JSON.stringify(cleanup,null,2)+'\n',{flag:'wx',mode:0o600});try{await writeFile(out+'/source-failure.json',await read('result.json'),{flag:'wx',mode:0o600});}catch{}}await writeFile(out+'/source-transport.stderr',stderr,{flag:'wx',mode:0o600});}
+   async close(){if(!complete){pipe.stdin.destroy();pipe.kill('SIGTERM');}const cleanup=JSON.parse(await stop());await writeFile(out+'/source-cleanup.json',JSON.stringify(cleanup,null,2)+'\n',{flag:'wx',mode:0o600});if(!complete)try{await writeFile(out+'/source-failure.json',await read('result.json'),{flag:'wx',mode:0o600});}catch{}await writeFile(out+'/source-transport.stderr',stderr,{flag:'wx',mode:0o600});}
   };
- }catch(e){pipe.stdin.destroy();pipe.kill('SIGTERM');await stop();throw e;}
+ }catch(e){pipe.stdin.destroy();pipe.kill('SIGTERM');const cleanup=JSON.parse(await stop());await writeFile(out+'/source-cleanup.json',JSON.stringify(cleanup,null,2)+'\n',{flag:'wx',mode:0o600});throw e;}
 }

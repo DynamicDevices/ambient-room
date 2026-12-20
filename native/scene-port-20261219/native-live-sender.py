@@ -57,6 +57,16 @@ def timespan(value):
     return sum(float(n)*scales[u] for n,u in parts)
 
 
+def production_deadline(config,expires_at,cutoff,entered,runtime):
+    # Called only after exact production/unit verification. Never min with a
+    # DEV preparation timestamp, or restart an already running unit's clock.
+    mono=time.monotonic();wall=time.time()
+    deadline=min(entered+runtime,mono+cutoff-wall)
+    assert entered>0 and entered<=mono<deadline
+    config['local_deadline_us']=str(int(deadline*1000000))
+    config['expires_at']=expires_at
+
+
 def authorise(config_path):
     if sys.flags.optimize:
         raise RuntimeError('optimised interpreter is not admitted')
@@ -153,7 +163,7 @@ def authorise(config_path):
     with os.fdopen(fd,'w') as stream:
         json.dump({'proposal_sha256':digest,'pid':os.getpid(),'started_at':now,'cutoff':cutoff},stream)
         stream.flush();os.fsync(stream.fileno())
-    config['local_deadline_us']=str(min(int(config['local_deadline_us']),time.monotonic_ns()//1000+int((cutoff-time.time())*1000000)))
+    production_deadline(config,authority['expires_at'],cutoff,entered,runtime)
     return config,trial
 
 

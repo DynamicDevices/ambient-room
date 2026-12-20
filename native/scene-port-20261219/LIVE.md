@@ -21,6 +21,20 @@ containment and the finite cutoff including shutdown. No key belongs in argv,
 logs, source, receipts or a checked-in configuration. The production selector
 does not create an event, obtain a credential, or grant itself permission.
 
+Preparation freezes inputs, not a launch-relative deadline. Live consumers use
+the verified production cutoff/expiry and the actual owning unit's monotonic
+entry time; startup remains 150 s from that entry, never from a later consumer.
+Changed native C++/headers are rebuilt offline in the existing bounded build
+unit; old runtime evidence does not qualify the rebuilt executable. The shared
+framebuffer restores colour draw/read buffers after shadows and checks colour
+state before drawing. Diagnostic readback rejects an all-black RGB result.
+
+Source stage/unit identity is frozen before launch so even a malformed startup
+reply can be reconciled. A failed remote startup independently attempts owned
+cleanup; a missing invocation receipt does not veto an exact stage-owned stop.
+Finalisation errors still run close, with finalisation and cleanup recorded
+separately. No unrelated unit or changed known invocation is stopped.
+
 The original source freshness/replay, clock uncertainty, cumulative 1 ms clock
 slew, 2 s source-control lease, 2 s video-lag and bounded queue guards remain.
 Known source-route stalls may stop a live trial. There is no stale fallback,

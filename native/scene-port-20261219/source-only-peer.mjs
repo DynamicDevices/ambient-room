@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {digest} from './guarded-unit.mjs';
+import {digest,sha} from './guarded-unit.mjs';
+export function sourceClosure({mode,subject,expires_at,renderer_binding_sha256,manifest,files}){
+ return {schema:1,mode,role:'original-source-only',proposal_sha256:digest,subject,expires_at,renderer_binding_sha256,manifest,
+  files:Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)]))};
+}
 export async function sourceOnlyPeer(original){
  const marker='def run(stage):',footer="if __name__=='__main__':";
  assert.equal(original.split(marker).length,2);assert.equal(original.split(footer).length,2);

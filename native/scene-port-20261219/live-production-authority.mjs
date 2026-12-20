@@ -6,10 +6,11 @@ import {readFile,lstat} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {hostname,userInfo} from 'node:os';
+import {liveDeadlines} from './live-deadline.mjs';
 const verifier='/home/ajlennon/.agents/skills/ops-security/scripts/action-approval-gui';
 const subject='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-export async function verifyLiveProduction(configPath){
+export async function verifyLiveProduction(configPath,{insideUnit=false}={}){
  const info=await lstat(configPath);assert(info.isFile()&&info.size<=1048576);
  const raw=await readFile(configPath),config=JSON.parse(raw),path=config.live_production?.proposal;
  assert(typeof path==='string'&&path.startsWith('/home/ajlennon/.cursor/config/action-proposals/'));
@@ -52,6 +53,15 @@ export async function verifyLiveProduction(configPath){
  for(const [k,v]of Object.entries({ActiveState:'active',SubState:'running',CPUQuotaPerSecUSec:'1s',MemoryMax:'536870912',MemorySwapMax:'0',TasksMax:'32',KillMode:'control-group',Restart:'no',LimitCORE:'0'}))assert.equal(p[k],v,k);
  assert.deepEqual(new Set(p.RestrictAddressFamilies.split(' ')),new Set(['AF_UNIX','AF_INET','AF_INET6']));
  assert.equal(unit.stop_seconds,10);assert(Number.isSafeInteger(unit.runtime_seconds)&&unit.runtime_seconds>0&&unit.runtime_seconds+10<=600);
- assert((unit.runtime_seconds+11)*1000<=cutoff-now,'Insufficient independent cutoff margin');
- return {grant,trial,config,digest,cutoffMonoMs:Number(process.hrtime.bigint()/1000n)/1000+cutoff-now};
+ let unitEnteredUs=null;
+ if(insideUnit){
+  const shown=spawnSync('/usr/bin/systemctl',['--user','show',unit.name,'-pActiveEnterTimestampMonotonic','-pControlGroup','-pInvocationID'],{encoding:'utf8',timeout:5000,maxBuffer:4096});assert.equal(shown.status,0);
+  const state=Object.fromEntries(shown.stdout.trim().split('\n').map(l=>{const i=l.indexOf('=');return[l.slice(0,i),l.slice(i+1)];}));
+  assert(state.ControlGroup&&/^[a-f0-9]{32}$/.test(state.InvocationID));
+  assert((await readFile('/proc/self/cgroup','utf8')).split('\n').includes('0::'+state.ControlGroup));
+  unitEnteredUs=BigInt(state.ActiveEnterTimestampMonotonic);
+ }
+ const clock=liveDeadlines(trial,grant.authority,{unitEnteredUs});
+ Object.assign(config,clock);
+ return {grant,trial,config,digest,cutoffMonoMs:clock.cutoffMonoMs};
 }

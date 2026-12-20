@@ -3,9 +3,10 @@
 // renderer run, qualification, credential read, event operation or broadcaster.
 import assert from 'node:assert/strict';
 import {readFile,writeFile,mkdtemp,access} from 'node:fs/promises';
+import {randomBytes} from 'node:crypto';
 import {verify,sha,digest,guardedUnit} from './guarded-unit.mjs';
 import {prepareLocalNative} from './prepare-local-native.mjs';
-import {sourceOnlyPeer,sourceOnlyTransport} from './source-only-peer.mjs';
+import {sourceOnlyPeer,sourceOnlyTransport,sourceClosure} from './source-only-peer.mjs';
 export async function prepareNativeLiveTrial(productionProposal){
  assert(typeof productionProposal==='string'&&productionProposal.startsWith('/home/ajlennon/.cursor/config/action-proposals/'));
  await assert.rejects(access(productionProposal),e=>e.code==='ENOENT');
@@ -34,16 +35,21 @@ export async function prepareNativeLiveTrial(productionProposal){
  const manifest={schema:1,mode:config.mode,grant:digest,backend:'native-egl-vaapi-live-original-receiver',sources:config.sources,
   guest_peer_sha256:sha(files['browser-room-peer.py']),audio_sha256:sha(files['accepted.m4a']),fps:20,frames:12000,width:1920,height:1080};
  config.renderer_binding_sha256=sha(JSON.stringify(manifest));
- const closure={schema:1,mode:config.mode,role:'original-source-only',proposal_sha256:digest,subject:grant.authority.subject,
+ const closure=sourceClosure({mode:config.mode,subject:grant.authority.subject,
   expires_at:grant.authority.expires_at,renderer_binding_sha256:config.renderer_binding_sha256,manifest,
-  files:Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)]))};
+  files});
  config.live_production={proposal:productionProposal};
+ // Freeze inputs, never the DEV preparation clock. Each live consumer selects
+ // verified production cutoff/expiry; native startup uses its actual unit origin.
+ delete config.local_deadline_us;delete config.expires_at;
  await writeFile(out+'/worker-config.json',JSON.stringify(config,null,2)+'\n',{mode:0o600});
- await save('stage-request.private.json',{closure,files:Object.fromEntries(Object.entries(files).map(([k,v])=>[k,v.toString('base64')]))});
+ const stage='/var/lib/ambient-room/diagnostics/browser-ten-minute-20261218-'+randomBytes(8).toString('hex');
+ const registration={stage,unit:'ambient-'+stage.split('/').at(-1)+'.service'};
+ await save('stage-request.private.json',{closure,registration,files:Object.fromEntries(Object.entries(files).map(([k,v])=>[k,v.toString('base64')]))});
  await save('live-manifest.json',manifest);
  await save('prepared.json',{prepared:true,broadcast:false,output:out,configuration_sha256:sha(await readFile(out+'/worker-config.json')),
   source_stage_request_sha256:sha(await readFile(out+'/stage-request.private.json')),production_proposal:productionProposal,
-  local_deadline_us:config.local_deadline_us,source_connection_started:false,credential_accessed:false});
+  deadline_origin:'verified-production-cutoff-and-unit-entry',source_connection_started:false,credential_accessed:false});
  return {out,config};
 }
 if(process.argv[1]===import.meta.filename){const {out}=await prepareNativeLiveTrial(process.argv[2]);console.log(JSON.stringify({prepared:true,output:out,broadcast:false,credential_accessed:false}));}

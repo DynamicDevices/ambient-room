@@ -47,7 +47,7 @@ def validate_startup(unit,stage):
   if time.monotonic()>=end:raise TimeoutError('owned peer executable not observed during bounded startup')
   time.sleep(.025)
 request=json.load(sys.stdin);closure=request['closure'];assert closure['mode']=='ten-minute-qualification'
-assert closure['proposal_sha256']=='442e3bb6d2d42ea2359d030a1710b6593b836ea84be13f9cca7b465e08cd004c'
+assert closure['proposal_sha256']==EXPECTED_DIGEST
 unitraw=subprocess.check_output(['systemctl','cat','ambient-room.service'])
 assert hashlib.sha256(unitraw).hexdigest()=='ffcc3a156d528853c47d0b57b7e5ce835da5c32996f653fb1c52b35c5952e24f'
 state=dict(line.split('=',1) for line in subprocess.check_output(['systemctl','show','ambient-room.service','-pActiveState','-pMainPID','-pControlGroup'],text=True).splitlines())
@@ -69,7 +69,13 @@ assert hashlib.sha256(payload['accepted.m4a']).hexdigest()=='d914dff4eab0b5999af
 base=pathlib.Path('/var/lib/ambient-room/diagnostics');v=os.statvfs(base)
 video_reserve=0 if closure.get('role')=='original-source-only' else 2*450000000
 assert v.f_bavail*v.f_frsize>sum(map(len,payload.values()))+video_reserve+8*1024*1024
-stage=pathlib.Path(tempfile.mkdtemp(prefix='browser-ten-minute-20261218-',dir=base));os.chmod(stage,0o711)
+if request.get('registration'):
+ registration=request['registration'];stage=pathlib.Path(registration['stage'])
+ assert stage.parent==base and re.fullmatch(r'browser-ten-minute-20261218-[a-z0-9_]+',stage.name)
+ assert registration['unit']=='ambient-'+stage.name+'.service'
+ stage.mkdir(mode=0o711) # exclusive; never reuse an old stage/unit
+else:stage=pathlib.Path(tempfile.mkdtemp(prefix='browser-ten-minute-20261218-',dir=base))
+os.chmod(stage,0o711)
 user=pwd.getpwnam('ambient');assert user.pw_uid!=0
 results=stage/'results';results.mkdir(mode=0o700);os.chown(results,user.pw_uid,user.pw_gid)
 for name,raw in payload.items():
@@ -89,6 +95,17 @@ try:
 except Exception as error:
  failure=type(error).__name__+': '+str(error)
 finally:
+ if code!=0:
+  try:
+   owned=dict(line.split('=',1) for line in subprocess.check_output(['systemctl','show',unit+'.service','-pActiveState','-pExecStart','-pInvocationID'],text=True,timeout=2).splitlines())
+   if owned['ActiveState'] in ['activating','active','deactivating']:
+    assert ('argv[]=/usr/bin/python3 -B '+str(stage/'browser-room-peer.py')+' ;') in owned['ExecStart']
+    subprocess.run(['systemctl','stop',unit+'.service'],check=True,timeout=12)
+   cleanup=dict(line.split('=',1) for line in subprocess.check_output(['systemctl','show',unit+'.service','-pActiveState','-pMainPID','-pControlGroup'],text=True,timeout=2).splitlines())
+   assert cleanup['ActiveState'] in ['inactive','failed'] and cleanup['MainPID']=='0'
+   cgroup=cleanup['ControlGroup'];procs=pathlib.Path('/sys/fs/cgroup')/cgroup.lstrip('/')/'cgroup.procs'
+   assert not cgroup or not procs.exists() or not procs.read_text().strip()
+  except Exception as cleanup_error:failure=(failure or 'launch failed')+'; owned cleanup '+type(cleanup_error).__name__
  # Even failed/ambiguous startup returns the exact owned identity, so the
  # caller can reconcile/stop it rather than orphaning a finite guest unit.
  print(json.dumps({'stage':str(stage),'unit':unit+'.service','launch_exit_code':code,'startup':actual,'startup_error':failure}),flush=True)
@@ -103,8 +120,12 @@ run=subprocess.run(['pct','exec','105','--','python3','-c',request['code']],inpu
 assert len(run.stdout)<=4096;sys.stdout.buffer.write(run.stdout);sys.stderr.buffer.write(run.stderr);raise SystemExit(run.returncode)
 '''
 package=json.loads(Path(sys.argv[1]).read_bytes())
+if len(sys.argv)>2:
+ stage=sys.argv[2];registration={'stage':stage,'unit':'ambient-'+stage.rsplit('/',1)[-1]+'.service'}
+ assert 'registration' not in package or package['registration']==registration
+ package['registration']=registration
 args=['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias=192.168.68.52','proxmox-host','python3 -c '+shlex.quote(HOST)]
-run=subprocess.run(args,input=json.dumps({'code':GUEST,'package':package}).encode(),capture_output=True,timeout=50)
+run=subprocess.run(args,input=json.dumps({'code':'EXPECTED_DIGEST='+repr(DIGEST)+'\n'+GUEST,'package':package}).encode(),capture_output=True,timeout=50)
 assert len(run.stdout)<=4096
 if run.stdout:print(run.stdout.decode(),end='')
 if run.stderr:sys.stderr.buffer.write(run.stderr)

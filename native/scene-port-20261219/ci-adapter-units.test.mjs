@@ -7,3 +7,4 @@ import './local-frame-window.test.mjs';
 import './native-clock-sample.test.mjs';
 import './native-live-admission.test.mjs';
 import './native-private-source-scope.test.mjs';
+import './live-release-fixes.test.mjs';

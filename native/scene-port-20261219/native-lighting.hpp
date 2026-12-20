@@ -112,6 +112,9 @@ void main(){gl_FragDepth=radial?(length(world-origin)-range.x)/(range.y-range.x)
    glViewport(0,0,512,512);glUniform1i(radial,1);glUniform3fv(origin,1,eye.data());glUniform2f(range,near,far);
    for(int side=0;side<6;side++){glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_CUBE_MAP_POSITIVE_X+side,point,0);require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Point shadow framebuffer incomplete");draw(mul(projection,view(eye,f[side],u[side])));}
   }
+  // Draw/read buffer selection belongs to this shared framebuffer, not the
+  // shader. Restore it before the next colour pass or diagnostic readback.
+  const GLenum colorAttachment=GL_COLOR_ATTACHMENT0;glDrawBuffers(1,&colorAttachment);glReadBuffer(colorAttachment);
   glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);glDisable(GL_CULL_FACE);require(glGetError()==GL_NO_ERROR,"Native shadow rendering failed");updates++;
  }
  void bind(GLuint p,const ambient_state::Frame& frame){

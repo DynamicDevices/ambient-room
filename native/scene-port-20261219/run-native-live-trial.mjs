@@ -9,6 +9,7 @@ import {processProof,sha} from './guarded-unit.mjs';
 import {withNativeSceneWorker} from './native-worker-client.mjs';
 import {sourceConnection,verifySourceWindow} from './local-source-connection.mjs';
 import {localFrameWindow} from './local-frame-window.mjs';
+import {finishAndCloseSource} from './source-cleanup.mjs';
 import {playerSnapshot} from '../../public/room-player-display.js';
 process.umask(0o077);
 const configuration=process.argv[2],selected=await verifyLiveProduction(configuration);
@@ -84,8 +85,12 @@ try{
  }catch{result.native_cleanup=false;}
  if(!result.native_cleanup)result.complete=false;
  if(source)try{
-  if(result.complete)result.source=await source.finish();
-  await source.close();const cleanup=JSON.parse(await readFile(out+'/source-cleanup.json'));
+  const ending=await finishAndCloseSource(source,result.complete);
+  if(ending.value)result.source=ending.value;
+  result.source_finalisation_ok=ending.finish_ok;
+  assert(ending.cleanup_ok,'Source cleanup failed');
+  if(!ending.finish_ok)result.complete=false;
+  const cleanup=JSON.parse(await readFile(out+'/source-cleanup.json'));
   assert(['inactive','failed'].includes(cleanup.ActiveState)&&cleanup.MainPID==='0');result.source_cleanup=true;
  }catch{result.source_cleanup=false;result.complete=false;}
  result.finished_at=new Date().toISOString();await save('live-result.json',result);

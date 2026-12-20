@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
 // h/t Hans Scharler — CheerLights Live / Dial-Up Dusk.
 // Original state translation and native GPU/VAAPI share ONE resource cgroup.
-// No network, browser, source activation, audio replacement or broadcast.
+// DEV is AF_UNIX-only. Live requires a separately verified exact production
+// grant/unit; no browser, source activation or replacement audio.
 import assert from 'node:assert/strict';
 import {readFile,writeFile,readlink} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
@@ -93,13 +94,14 @@ async function inputGate(){
  await allowed;
 }
 try{
+ if(config.live_production){const selected=await verifyLiveProduction(process.argv[2],{insideUnit:true});Object.assign(config,selected.config);grant=selected.grant;}
  const remaining=config.local_deadline_us?Number(BigInt(config.local_deadline_us)-monoUs())/1000:Infinity;
  wholeTimer=setTimeout(()=>fatal(Error('Native worker whole-job deadline')),Math.min(config.mode==='diagnostic'?170000:770000,remaining));
- const startupRemaining=config.local_admission?remaining-(config.mode==='diagnostic'?180000:780000)+150000:150000;
+ const startupRemaining=config.live_production?Number(BigInt(config.live_startup_deadline_us)-monoUs())/1000:config.local_admission?remaining-(config.mode==='diagnostic'?180000:780000)+150000:150000;
  assert(startupRemaining>0,'Original local startup deadline exceeded');
  setupTimer=setTimeout(()=>fatal(Error('Native worker startup deadline')),Math.min(150000,startupRemaining));
- await inputGate();grant=config.live_production?(await verifyLiveProduction(process.argv[2])).grant:await verify();
- assert(Date.now()+780000<Date.parse(grant.authority.expires_at));
+ await inputGate();grant=config.live_production?(await verifyLiveProduction(process.argv[2],{insideUnit:true})).grant:await verify();
+ assert(Date.now()+(config.live_production?0:780000)<Date.parse(grant.authority.expires_at));
  for(const [path,hash]of Object.entries(config.sources))assert.equal(sha(await readFile(path)),hash,path);
  assert.equal(sha(await readFile(config.binary)),config.build.candidate_sha256);
  if(config.local_admission)localMedia=await localMediaClient(config,grant);

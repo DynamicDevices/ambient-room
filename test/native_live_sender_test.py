@@ -19,6 +19,16 @@ sender=importlib.util.module_from_spec(spec);spec.loader.exec_module(sender)
 
 
 class ContractTests(unittest.TestCase):
+    def test_production_deadline_ignores_preparation_and_preserves_unit_origin(self):
+        config={'local_deadline_us':'1','expires_at':'2020-01-01T00:00:00Z'}
+        with patch.object(sender.time,'time',return_value=1000.),patch.object(sender.time,'monotonic',return_value=2000.):
+            sender.production_deadline(config,'2026-12-22T14:00:00Z',1500.,1990.,400.)
+        self.assertEqual(config['local_deadline_us'],'2390000000')
+        self.assertEqual(config['expires_at'],'2026-12-22T14:00:00Z')
+        with patch.object(sender.time,'time',return_value=1201.),patch.object(sender.time,'monotonic',return_value=2201.):
+            sender.production_deadline(config,'2026-12-22T14:00:00Z',1500.,1990.,400.)
+        self.assertEqual(config['local_deadline_us'],'2390000000')
+
     def test_systemd_timespans(self):
         self.assertEqual(sender.timespan('9min 50s'),590)
         self.assertEqual(sender.timespan('1s 500ms 20us'),1.50002)
