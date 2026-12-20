@@ -70,6 +70,7 @@ def production_deadline(config,expires_at,cutoff,entered,runtime):
     deadline=min(entered+runtime,mono+cutoff-wall)
     assert entered>0 and entered<=mono<deadline
     config['local_deadline_us']=str(int(deadline*1000000))
+    config['live_startup_deadline_us']=str(int(min(entered+150,deadline)*1000000))
     config['expires_at']=expires_at
 
 
@@ -170,7 +171,25 @@ def authorise(config_path):
         json.dump({'proposal_sha256':digest,'pid':os.getpid(),'started_at':now,'cutoff':cutoff},stream)
         stream.flush();os.fsync(stream.fileno())
     production_deadline(config,authority['expires_at'],cutoff,entered,runtime)
+    config['_live_proposal_sha256']=digest
     return config,trial
+
+
+def record_broadcast_attempt(config,trial):
+    # Durable evidence PRECEDES the first credentialed open, including an open
+    # failure or a write rejected by post-write source/clock admission. No URL,
+    # key, codec exception text or credential path is ever included.
+    receipt={'schema':1,'broadcast_attempted':True,
+             'proposal_sha256':config['_live_proposal_sha256'],
+             'unit':trial['unit']['name'],'event_id':trial['destination']['event_id'],
+             'pid':os.getpid()}
+    directory=os.open(config['output'],os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        fd=os.open('broadcast-attempt.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=directory)
+        with os.fdopen(fd,'w') as stream:
+            json.dump(receipt,stream);stream.flush();os.fsync(stream.fileno())
+        os.fsync(directory)
+    finally:os.close(directory)
 
 
 class LiveWriter:
@@ -231,6 +250,7 @@ class LiveWriter:
             target='rtmps://'+INGEST+':443/live2/'+key
             assert hashlib.sha256(Path(CA_FILE).read_bytes()).hexdigest()==self.trial['ca_file']['sha256']
             # Never include target, libav exception text or key in any receipt.
+            record_broadcast_attempt(self.config,self.trial)
             self.output=self.av.open(target,'w',format='flv',
                 options={'tls_verify':'1','ca_file':CA_FILE,'rw_timeout':'2000000','flush_packets':'1','max_interleave_delta':'0'},timeout=(2.,2.))
             del target,key
@@ -286,12 +306,20 @@ class LiveWriter:
             if self.audio is not None:self.audio.close()
 
 
+def arm_startup_deadline(config):
+    # Startup is separately bounded to the ORIGINAL unit origin +150s. accept()
+    # switches to its active timer only after a genuine begin, never on loading.
+    startup=min(int(config['live_startup_deadline_us']),int(config['local_deadline_us']))
+    assert startup>time.monotonic_ns()//1000
+    signal.setitimer(signal.ITIMER_REAL,max(.001,(startup-time.monotonic_ns()//1000)/1000000))
+
+
 def main():
     config,trial=authorise(sys.argv[1])
     assert config['mode']=='ten-minute-qualification' and config['local_admission'] is True
     def interrupted(*_):raise TimeoutError('finite live stop')
     signal.signal(signal.SIGTERM,interrupted);signal.signal(signal.SIGALRM,interrupted)
-    signal.setitimer(signal.ITIMER_REAL,max(.001,(int(config['local_deadline_us'])-time.monotonic_ns()//1000)/1000000))
+    arm_startup_deadline(config)
     spec=importlib.util.spec_from_file_location('local_peer',Path(__file__).with_name('local-media-peer.py'))
     peer=importlib.util.module_from_spec(spec);spec.loader.exec_module(peer)
     original,transport=peer.load(config)

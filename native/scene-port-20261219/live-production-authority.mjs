@@ -3,7 +3,7 @@
 // the development grant, a configuration flag, a GUI click or a cached verdict.
 import assert from 'node:assert/strict';
 import {readFile,lstat} from 'node:fs/promises';
-import {spawnSync} from 'node:child_process';
+import {runCommand} from './finite-io.mjs';
 import {createHash} from 'node:crypto';
 import {hostname,userInfo} from 'node:os';
 import {liveDeadlines} from './live-deadline.mjs';
@@ -14,15 +14,16 @@ export function requireSignedCa(trial,sources){
  assert(/^[a-f0-9]{64}$/.test(trial.ca_file.sha256),'CA bytes must be explicitly signed');
  assert.equal(sources[trial.ca_file.path],trial.ca_file.sha256,'CA must be in the signed source closure');
 }
-export async function verifyLiveProduction(configPath,{insideUnit=false}={}){
+export async function verifyLiveProduction(configPath,{insideUnit=false,signal}={}){
+ signal?.throwIfAborted();
  const info=await lstat(configPath);assert(info.isFile()&&info.size<=1048576);
  const raw=await readFile(configPath),config=JSON.parse(raw),path=config.live_production?.proposal;
  assert(typeof path==='string'&&path.startsWith(proposalDirectory));
  const before=await readFile(path);assert(before.length<=1048576);
- const v=spawnSync(verifier,['--verify',path],{encoding:'utf8',timeout:20000,maxBuffer:4096});assert.equal(v.status,0,'Exact production signature required');
- const digest=v.stdout.match(/^VERIFIED_PROPOSAL_SHA256=([0-9a-f]{64})$/m)?.[1];assert(digest);
+ const v=await runCommand(verifier,['--verify',path],{signal,timeout:20000,maxBuffer:4096});assert.equal(v.status,0,'Exact production signature required');
+ const digest=v.stdout.toString().match(/^VERIFIED_PROPOSAL_SHA256=([0-9a-f]{64})$/m)?.[1];assert(digest);
  assert((await readFile(path)).equals(before),'Proposal changed after verification');
- const canonical=spawnSync('/usr/bin/jq',['-S','.proposal_sha256="'+('0'.repeat(64))+'"'],{input:before,timeout:5000,maxBuffer:1048576});
+ const canonical=await runCommand('/usr/bin/jq',['-S','.proposal_sha256="'+('0'.repeat(64))+'"'],{signal,input:before,timeout:5000,maxBuffer:1048576});
  assert.equal(canonical.status,0);assert.equal(hash(canonical.stdout),digest);
  const grant=JSON.parse(before),trial=grant.resources.native_live_trial;
  const subject=config.execution_subject;assert(/^codex-thread:[a-f0-9-]+$/.test(subject));
@@ -40,7 +41,7 @@ export async function verifyLiveProduction(configPath,{insideUnit=false}={}){
  assert.equal(trial.audience_credit,'h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk: https://cheerlights.com/live/');
  requireSignedCa(trial,config.sources);
  assert.equal(trial.machine_id.path,'/etc/machine-id');assert(/^[a-f0-9]{64}$/.test(trial.machine_id.sha256));
- async function bound(x){if(x&&typeof x==='object'){if(x.path&&x.sha256)assert.equal(hash(await readFile(x.path)),x.sha256,x.path);for(const v of Object.values(x))await bound(v);}}
+ async function bound(x){signal?.throwIfAborted();if(x&&typeof x==='object'){if(x.path&&x.sha256)assert.equal(hash(await readFile(x.path)),x.sha256,x.path);for(const v of Object.values(x))await bound(v);}}
  await bound(grant);for(const [p,h]of Object.entries(config.sources))assert.equal(hash(await readFile(p)),h,p);
  const start=Date.parse(trial.start_not_before_utc),cutoff=Date.parse(trial.cutoff_utc),now=Date.now();
  assert(Number.isFinite(start)&&Number.isFinite(cutoff)&&start<=now&&now<cutoff);
@@ -60,8 +61,8 @@ export async function verifyLiveProduction(configPath,{insideUnit=false}={}){
  assert.equal(unit.stop_seconds,10);assert(Number.isSafeInteger(unit.runtime_seconds)&&unit.runtime_seconds>0&&unit.runtime_seconds+10<=600);
  let unitEnteredUs=null;
  if(insideUnit){
-  const shown=spawnSync('/usr/bin/systemctl',['--user','show',unit.name,'-pActiveEnterTimestampMonotonic','-pControlGroup','-pInvocationID'],{encoding:'utf8',timeout:5000,maxBuffer:4096});assert.equal(shown.status,0);
-  const state=Object.fromEntries(shown.stdout.trim().split('\n').map(l=>{const i=l.indexOf('=');return[l.slice(0,i),l.slice(i+1)];}));
+  const shown=await runCommand('/usr/bin/systemctl',['--user','show',unit.name,'-pActiveEnterTimestampMonotonic','-pControlGroup','-pInvocationID'],{signal,timeout:5000,maxBuffer:4096});assert.equal(shown.status,0);
+  const state=Object.fromEntries(shown.stdout.toString().trim().split('\n').map(l=>{const i=l.indexOf('=');return[l.slice(0,i),l.slice(i+1)];}));
   assert(state.ControlGroup&&/^[a-f0-9]{32}$/.test(state.InvocationID));
   assert((await readFile('/proc/self/cgroup','utf8')).split('\n').includes('0::'+state.ControlGroup));
   unitEnteredUs=BigInt(state.ActiveEnterTimestampMonotonic);

@@ -35,7 +35,7 @@ known=subprocess.check_output(['ssh-keygen','-F',target['address']],timeout=5)
 ed=b'\n'.join(line for line in known.splitlines() if not line.startswith(b'#') and len(line.split())>=3 and line.split()[1]==b'ssh-ed25519')+b'\n'
 assert target['ed25519'].encode() in subprocess.check_output(['ssh-keygen','-lf','-','-E','sha256'],input=ed,timeout=5)
 GUEST=r'''
-import base64,hashlib,json,os,pathlib,pwd,re,stat,subprocess,sys,tempfile,time
+import base64,fcntl,hashlib,json,os,pathlib,pwd,re,stat,subprocess,sys,tempfile,time
 def validate_startup(unit,stage):
  end=time.monotonic()+2
  while True:
@@ -68,7 +68,7 @@ mem=dict(line.split(':',1) for line in pathlib.Path('/proc/meminfo').read_text()
 payload={}
 assert set(request['files'])==set(closure['files'])
 for name,value in request['files'].items():
- assert re.fullmatch(r'[A-Za-z0-9._-]+',name) and name not in ['.','..','closure.json']
+ assert re.fullmatch(r'[A-Za-z0-9._-]+',name) and name not in ['.','..','closure.json','launch.lock','.cancelled']
  raw=base64.b64decode(value,validate=True);assert hashlib.sha256(raw).hexdigest()==closure['files'][name];payload[name]=raw
 assert hashlib.sha256(payload['accepted.m4a']).hexdigest()=='d914dff4eab0b5999af96974152581fbf35e524175a3f43630939cff02a93bef'
 base=pathlib.Path('/var/lib/ambient-room/diagnostics');v=os.statvfs(base)
@@ -92,6 +92,11 @@ for name in ['in.fifo','out.fifo']:os.mkfifo(stage/name,0o600);os.chown(stage/na
 unit='ambient-'+stage.name
 args=['systemd-run','--unit='+unit,'--collect','--property=User=ambient','--property=Group=ambient','--property=CPUQuota=100%','--property=MemoryMax=512M','--property=MemorySwapMax=0','--property=TasksMax=32','--property=RuntimeMaxSec=890','--property=TimeoutStopSec=10','--property=KillMode=control-group','--property=NoNewPrivileges=yes','--property=CapabilityBoundingSet=','--property=UMask=0077','--property=LoadCredentialEncrypted=mqtt-password:/etc/ambient-room/mqtt-password.cred','--setenv=PYTHONDONTWRITEBYTECODE=1','/usr/bin/python3','-B',str(stage/'browser-room-peer.py')]
 code=1;actual={};failure=None
+# Share launch/cancel ordering with exact-owned cleanup. Once cancelled this
+# reserved stage can never launch, even if an SSH request arrives late.
+launch_lock=os.open(stage/'launch.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+fcntl.flock(launch_lock,fcntl.LOCK_EX)
+assert not (stage/'.cancelled').exists(), 'Reserved source launch cancelled'
 try:
  run=subprocess.run(args,capture_output=True,timeout=15)
  if run.stderr:sys.stderr.buffer.write(run.stderr)

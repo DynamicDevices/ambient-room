@@ -8,13 +8,14 @@ import {sha,verify} from './guarded-unit.mjs';
 import {sceneLights} from './scene-lights.mjs';
 import {boundInput,verifySceneInputs} from './scene-inputs.mjs';
 import {verifyLiveProduction} from './live-production-authority.mjs';
+import {abortable,onAbort} from './finite-io.mjs';
 
 const bundleHash='9550960b77d827514fb4b35786615b694b0d1674566857513baef126ea67fa86';
 let active=false,generation=0;
 
-export async function sceneState(expectedSources=null,{productionConfigPath=null}={}){
+export async function sceneState(expectedSources=null,{productionConfigPath=null,signal}={}){
  assert(!active,'One offline scene-state owner per process');
- const grant=productionConfigPath?(await verifyLiveProduction(productionConfigPath,{insideUnit:true})).grant:await verify();
+ const grant=productionConfigPath?(await verifyLiveProduction(productionConfigPath,{insideUnit:true,signal})).grant:await verify({signal});
  const archive=grant.resources.renderer_assets.archive;
  if(productionConfigPath)assert(expectedSources,'Production scene requires signed input closure');
  if(expectedSources)await verifySceneInputs(archive,expectedSources);
@@ -37,7 +38,9 @@ export async function sceneState(expectedSources=null,{productionConfigPath=null
  }
  const element=()=>({value:'off',checked:false,hidden:false,textContent:'',style:{},dataset:{},classList:{add(){},remove(){},toggle(){}},addEventListener(){},removeEventListener(){},setAttribute(){},getAttribute(){return null;},getBoundingClientRect(){return {width:1920,height:1080};}});
  const elements=new Map(),canvas=new CommandCanvas();
+ let stopCompiler=()=>{},unlink=()=>{};
  try{
+  signal?.throwIfAborted();
   install('document',{hidden:false,body:element(),documentElement:element(),querySelector(selector){if(selector==='meta[name="ambient-live"]')return null;if(selector==='#room')return canvas;if(!elements.has(selector))elements.set(selector,element());return elements.get(selector);},querySelectorAll(){return [];},createElement(tag){assert.equal(tag,'canvas');return new CommandCanvas();},addEventListener(){}});
   install('window',globalThis);install('location',{search:'?capture=room',hostname:'127.0.0.1',protocol:'http:',port:''});install('devicePixelRatio',1);
   install('addEventListener',()=>{});install('removeEventListener',()=>{});
@@ -47,15 +50,18 @@ export async function sceneState(expectedSources=null,{productionConfigPath=null
   install('__nativeShadowKey',undefined);
   install('__nativeStateRenderer',{domElement:canvas,shadowMap:{},capabilities:{getMaxAnisotropy:()=>1},setPixelRatio(){},setSize(){},setRenderTarget(){},setClearColor(){},clear(){},dispose(){},render(){throw Error('Only native C++ renders pixels');},getContext(){throw Error('No WebGL');}});
   const {build,stop}=createRequire(archive+'/package.json')('esbuild');
-  const original=await build({absWorkingDir:archive,entryPoints:['public/room3d.js'],bundle:true,format:'iife',platform:'browser',write:false,logLevel:'silent',legalComments:'inline'});
+  stopCompiler=stop;unlink=onAbort(signal,()=>{void stop();});
+  const original=await abortable(build({absWorkingDir:archive,entryPoints:['public/room3d.js'],bundle:true,format:'iife',platform:'browser',write:false,logLevel:'silent',legalComments:'inline'}),signal);
   assert.equal(sha(original.outputFiles[0].contents),bundleHash,'Accepted scene bundle changed');
-  const built=await build({absWorkingDir:archive,entryPoints:['public/room3d.js'],bundle:true,format:'esm',platform:'node',write:false,logLevel:'silent',legalComments:'inline',plugins:[{name:'native-state-math',setup(builder){
+  signal?.throwIfAborted();
+  const built=await abortable(build({absWorkingDir:archive,entryPoints:['public/room3d.js'],bundle:true,format:'esm',platform:'node',write:false,logLevel:'silent',legalComments:'inline',plugins:[{name:'native-state-math',setup(builder){
    builder.onLoad({filter:/OrbitControls\.js$/},()=>({contents:'export class OrbitControls {constructor(){this.target={set(){}};} update(){} dispose(){}}',loader:'js'}));
    builder.onLoad({filter:/room-panorama\.js$/},()=>({contents:'export function makePanorama(renderer,scene){globalThis.__nativeStateScene=scene;return {render(){},dispose(){}};}',loader:'js'}));
    builder.onLoad({filter:/\.js$/},async args=>{const bytes=expectedSources?await boundInput(args.path,expectedSources):await readFile(args.path);let source=bytes.toString('utf8');sources[args.path]=sha(bytes);if(args.path===archive+'/public/room3d.js'){const marker='new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })';assert.equal(source.split(marker).length,2);source=source.replace(marker,'globalThis.__nativeStateRenderer');const key='const shadowKey=roomShadowStateKey(roomState,seconds,shadowDoors.map(door=>door.rotation.y));';assert.equal(source.split(key).length,2);source=source.replace(key,key+'globalThis.__nativeShadowKey=shadowKey;');}return {contents:source,loader:'js'};});
-  }}]});
+  }}]}),signal);
   // No compiler service remains in the renderer's shared task/memory budget.
   await stop();
+  signal?.throwIfAborted();
   await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].contents).toString('base64')+'#native-state-'+generation++);
   const scene=globalThis.__nativeStateScene,hook=globalThis.__ambientRoomCapture;
   assert(scene?.isScene&&typeof hook?.render==='function','Original scene-state hooks required');
@@ -89,5 +95,5 @@ export async function sceneState(expectedSources=null,{productionConfigPath=null
    },
    dispose(){if(!closed){closed=true;dispose();}},
   };
- }catch(error){dispose();throw error;}
+ }catch(error){dispose();throw error;}finally{unlink();await stopCompiler();}
 }

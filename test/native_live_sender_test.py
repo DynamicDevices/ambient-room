@@ -34,10 +34,46 @@ class ContractTests(unittest.TestCase):
         with patch.object(sender.time,'time',return_value=1000.),patch.object(sender.time,'monotonic',return_value=2000.):
             sender.production_deadline(config,'2026-12-22T14:00:00Z',1500.,1990.,400.)
         self.assertEqual(config['local_deadline_us'],'2390000000')
+        self.assertEqual(config['live_startup_deadline_us'],'2140000000')
         self.assertEqual(config['expires_at'],'2026-12-22T14:00:00Z')
         with patch.object(sender.time,'time',return_value=1201.),patch.object(sender.time,'monotonic',return_value=2201.):
             sender.production_deadline(config,'2026-12-22T14:00:00Z',1500.,1990.,400.)
         self.assertEqual(config['local_deadline_us'],'2390000000')
+        self.assertEqual(config['live_startup_deadline_us'],'2140000000')
+
+    def test_startup_alarm_preserves_elapsed_unit_time(self):
+        config={'live_startup_deadline_us':'2140000000','local_deadline_us':'2390000000'}
+        with patch.object(sender.time,'monotonic_ns',return_value=2100*10**9),patch.object(sender.signal,'setitimer') as arm:
+            sender.arm_startup_deadline(config)
+            arm.assert_called_once_with(sender.signal.ITIMER_REAL,40.)
+        with patch.object(sender.time,'monotonic_ns',return_value=2201*10**9),patch.object(sender.signal,'setitimer') as arm:
+            with self.assertRaises(AssertionError):sender.arm_startup_deadline(config)
+            arm.assert_not_called()
+
+    def test_first_connection_failure_still_records_attempt_without_secrets(self):
+        from contextlib import nullcontext
+        with tempfile.TemporaryDirectory() as directory:
+            config={'output':directory,'_live_proposal_sha256':'a'*64}
+            trial={'unit':{'name':'fixture.service'},'destination':{'event_id':'fixture-event'},
+                   'credential':{'name':'fixture-key','path':'/fixture-credentials/fixture-key','destination_event_id':'fixture-event'},
+                   'ca_file':{'sha256':hashlib.sha256(Path(sender.CA_FILE).read_bytes()).hexdigest()}}
+            writer=sender.LiveWriter.__new__(sender.LiveWriter)
+            writer.config=config;writer.trial=trial;writer.audio=SimpleNamespace(streams=SimpleNamespace(audio=[object()]))
+            video=SimpleNamespace(streams=SimpleNamespace(video=[SimpleNamespace(codec_context=SimpleNamespace(name='h264',width=1920,height=1080))]))
+            def opening(value,*args,**kwargs):
+                if isinstance(value,str):
+                    self.assertTrue((Path(directory)/'broadcast-attempt.json').is_file())
+                    raise OSError('fixture connection failed')
+                return nullcontext(video)
+            writer.av=SimpleNamespace(open=opening)
+            info=SimpleNamespace(st_uid=sender.os.getuid(),st_mode=0o100400)
+            with patch.dict(sender.os.environ,{'CREDENTIALS_DIRECTORY':'/fixture-credentials'}),patch.object(sender,'regular_bytes',return_value=(b'fixture-secret-not-a-real-key',info)):
+                with self.assertRaises(OSError):writer.begin(b'fixture-idr')
+            raw=(Path(directory)/'broadcast-attempt.json').read_text();receipt=json.loads(raw)
+            self.assertTrue(receipt['broadcast_attempted'])
+            self.assertEqual(receipt['event_id'],'fixture-event')
+            self.assertNotIn('fixture-secret',raw);self.assertNotIn('rtmps',raw)
+            with self.assertRaises(FileExistsError):sender.record_broadcast_attempt(config,trial)
 
     def test_systemd_timespans(self):
         self.assertEqual(sender.timespan('9min 50s'),590)
@@ -167,8 +203,8 @@ class RealMuxTests(unittest.TestCase):
             distribution=importlib.metadata.distribution('av')
             sources={str(Path(distribution.locate_file(p)).resolve()):hashlib.sha256(Path(distribution.locate_file(p)).read_bytes()).hexdigest()
                      for p in distribution.files if Path(distribution.locate_file(p)).is_file()}
-            config={'media_stage':str(stage),'sources':sources,'_live_pyav':{'version':'19.1.0','module':{'path':av.__file__}}}
-            trial={'credential':{'path':'/fixture-credentials/fixture-key','name':'fixture-key','destination_event_id':'fixture-event'},'destination':{'event_id':'fixture-event'},'ca_file':{'path':sender.CA_FILE,'sha256':hashlib.sha256(Path(sender.CA_FILE).read_bytes()).hexdigest()}}
+            config={'output':str(stage),'_live_proposal_sha256':'a'*64,'media_stage':str(stage),'sources':sources,'_live_pyav':{'version':'19.1.0','module':{'path':av.__file__}}}
+            trial={'unit':{'name':'fixture.service'},'credential':{'path':'/fixture-credentials/fixture-key','name':'fixture-key','destination_event_id':'fixture-event'},'destination':{'event_id':'fixture-event'},'ca_file':{'path':sender.CA_FILE,'sha256':hashlib.sha256(Path(sender.CA_FILE).read_bytes()).hexdigest()}}
             fake_info=SimpleNamespace(st_uid=sender.os.getuid(),st_mode=0o100400)
             guest=str(SOURCE.parents[2]/'scripts/guest')
             with patch.dict(sender.os.environ,{'CREDENTIALS_DIRECTORY':'/fixture-credentials'}),patch.object(sys,'path',[guest,*sys.path]),patch.object(av,'open',side_effect=controlled_open),patch.object(sender,'regular_bytes',return_value=(b'fixture-not-a-stream-key',fake_info)):

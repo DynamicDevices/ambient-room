@@ -11,3 +11,4 @@ import './live-release-fixes.test.mjs';
 import './native-cpp.test.mjs';
 import './worker-wire-budget.test.mjs';
 import './scene-inputs.test.mjs';
+import './review-four-fixes.test.mjs';

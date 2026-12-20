@@ -7,6 +7,7 @@ import {cleanRugPart,averageRugColour} from './clean-rug.mjs';
 import {rasterTexture} from './texture-raster.mjs';
 import {lightBytes} from './scene-lights.mjs';
 import {primitiveFlags,validPrimitiveCount,SPRITE} from './scene-primitives.mjs';
+import {linearSceneBackground} from './scene-background.mjs';
 const linear=c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4;
 const u32=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n);return b;};
 const floats=values=>{const b=Buffer.alloc(values.length*4);values.forEach((v,i)=>{assert(Number.isFinite(v));b.writeFloatLE(v,i*4);});return b;};
@@ -61,7 +62,7 @@ export function dynamicScene(engine,fonts,{cacheNodeTransforms=true}={}){
  }
  assert.equal(omitted,1800);assert.equal(smoothed,6);assert(textures.reduce((n,t)=>n+t.bytes.length,0)<=16777216);
  const textureParts=textures.map(t=>Buffer.concat([u32(t.map.image.width),u32(t.map.image.height),u32(t.map.wrapS),u32(t.map.wrapT),u32(1),t.bytes]));
- const asset=Buffer.concat([Buffer.from('ART4'),u32(draws.length),u32(textures.length),u32(nodes.length),...textureParts,...parts]);
+ const asset=Buffer.concat([Buffer.from('ART5'),u32(draws.length),u32(textures.length),u32(nodes.length),floats(linearSceneBackground(engine.scene)),...textureParts,...parts]);
  const previousNodes=new Map(),previousNodeInputs=new Map(),previousMaterials=new Map();let sequence=0,previousShadowKey=null;
  return {asset,counts:{nodes:nodes.length,draws:draws.length,textures:textures.length,vertices,omitted_rug_instances:omitted},
   frame(snapshot,seconds,playback=null){

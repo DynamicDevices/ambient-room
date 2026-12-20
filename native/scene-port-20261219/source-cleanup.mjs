@@ -6,7 +6,28 @@ export function ownedSourceStopCode(remote){
  // A missing startup receipt cannot veto cleanup of the unique owned stage.
  // Independently bind the configured executable, then capture the real current
  // invocation; a known different invocation remains a refusal.
- return "import json,pathlib,subprocess;u="+JSON.stringify(remote.unit)+";s=dict(l.split('=',1) for l in subprocess.check_output(['systemctl','show',u,'-pActiveState','-pMainPID','-pInvocationID','-pExecStart'],text=True).splitlines());\nif s['ActiveState'] in ['active','activating','deactivating']:\n assert "+JSON.stringify('argv[]=/usr/bin/python3 -B '+remote.stage+'/browser-room-peer.py ;')+" in s['ExecStart'];expected="+JSON.stringify(remote.startup?.InvocationID??'')+";assert not expected or s['InvocationID']==expected;assert len(s['InvocationID'])==32;subprocess.run(['systemctl','stop',u],check=True,timeout=12)\ns=dict(l.split('=',1) for l in subprocess.check_output(['systemctl','show',u,'-pActiveState','-pMainPID','-pControlGroup'],text=True).splitlines());assert s['ActiveState'] in ['inactive','failed'] and s['MainPID']=='0';g=s['ControlGroup'];p=pathlib.Path('/sys/fs/cgroup')/g.lstrip('/')/'cgroup.procs';assert not g or not p.exists() or not p.read_text().strip();print(json.dumps(s))";
+ return `import fcntl,json,os,pathlib,stat,subprocess
+u=${JSON.stringify(remote.unit)}
+stage=pathlib.Path(${JSON.stringify(remote.stage)})
+# Claim even an as-yet absent reserved stage. A delayed bootstrap then fails
+# its exclusive mkdir; an existing bootstrap shares the launch/cancel lock.
+stage.mkdir(mode=0o711,exist_ok=True)
+info=stage.lstat();assert stat.S_ISDIR(info.st_mode) and info.st_uid==0
+lock=os.open(stage/'launch.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+fcntl.flock(lock,fcntl.LOCK_EX)
+fd=os.open(stage/'.cancelled',os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600);os.close(fd)
+s=dict(l.split('=',1) for l in subprocess.check_output(['systemctl','show',u,'-pActiveState','-pMainPID','-pInvocationID','-pExecStart'],text=True,timeout=2).splitlines())
+if s['ActiveState'] in ['active','activating','deactivating']:
+ assert ${JSON.stringify('argv[]=/usr/bin/python3 -B '+remote.stage+'/browser-room-peer.py ;')} in s['ExecStart']
+ expected=${JSON.stringify(remote.startup?.InvocationID??'')}
+ assert not expected or s['InvocationID']==expected
+ assert len(s['InvocationID'])==32
+ subprocess.run(['systemctl','stop',u],check=True,timeout=12)
+s=dict(l.split('=',1) for l in subprocess.check_output(['systemctl','show',u,'-pActiveState','-pMainPID','-pControlGroup'],text=True,timeout=2).splitlines())
+assert s['ActiveState'] in ['inactive','failed'] and s['MainPID']=='0'
+g=s['ControlGroup'];p=pathlib.Path('/sys/fs/cgroup')/g.lstrip('/')/'cgroup.procs'
+assert not g or not p.exists() or not p.read_text().strip()
+print(json.dumps(s))`;
 }
 export async function finishAndCloseSource(source,finish){
  const result={finish_ok:!finish,cleanup_ok:false};

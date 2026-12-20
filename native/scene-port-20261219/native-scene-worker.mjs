@@ -19,8 +19,10 @@ import {sampleNativeClock} from './native-clock-sample.mjs';
 import {localMediaClient} from './local-media-client.mjs';
 import {PacketDecoder,encodePacket,remoteNowBounds,qualificationLimits} from '../../scripts/browser-room-transport.mjs';
 import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
+import {abortable,writeBytes,terminateChild} from './finite-io.mjs';
 
 const config=JSON.parse(await readFile(process.argv[2]));
+const cancellation=new AbortController(),signal=cancellation.signal;
 // Go/esbuild otherwise sizes itself from host CPUs, not this 1CPU/Tasks32
 // unit. Tighten compiler concurrency; do not increase the shared task limit.
 process.env.GOMAXPROCS='1';
@@ -32,10 +34,10 @@ let lines='',nativeStderr='',nativeDone,setupTimer,activeTimer,wholeTimer,grant;
 let drainResolve,drainReject;
 const drainReady=new Promise((a,b)=>{drainResolve=a;drainReject=b;});drainReady.catch(()=>{});
 const save=(name,value)=>writeFile(config.output+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
-function fatal(e){failure??=e;drainReject(failure);commands.fail(failure);native?.stdin.destroy();native?.kill('SIGTERM');}
+function fatal(e){failure??=e;cancellation.abort(failure);drainReject(failure);commands.fail(failure);native?.stdin.destroy();if(native)void terminateChild(native);}
 const finiteLiveStop=()=>fatal(Error('Finite live sender stop'));
 if(config.live_production){process.once('SIGTERM',finiteLiveStop);process.once('SIGINT',finiteLiveStop);}
-const write=async(stream,bytes)=>{if(!stream.write(bytes))await once(stream,'drain');};
+const write=(stream,bytes)=>writeBytes(stream,bytes,signal);
 const send=(header,payload)=>write(process.stdout,encodePacket(header,payload));
 const resources=async()=>{
  const cg=(await readFile('/proc/self/cgroup','utf8')).split('\n').find(line=>line.startsWith('0::/'));assert(cg,'Unified resource cgroup required');const base='/sys/fs/cgroup'+cg.slice(3);
@@ -50,7 +52,7 @@ async function nativeProof(){
 async function complete(){
  assert(finishSent&&drained&&encoded===limits.frames&&acked===limits.frames&&rows.size===0);
  const proof=admission.finish(limits.frames),usage=await resources();
- await write(native.stdin,Buffer.from('FINISH\n'));native.stdin.end();const [code,signal]=await nativeDone;assert.equal(code,0,'Native exit signal='+signal);
+ await write(native.stdin,Buffer.from('FINISH\n'));native.stdin.end();const [code,exitSignal]=await abortable(nativeDone,signal);assert.equal(code,0,'Native exit signal='+exitSignal);
  // The executable emits final geometry/lighting diagnostics after its drain
  // marker. Keep the metadata parser alive through close, then seal it once.
  const packets=inbox.finish(limits.frames);
@@ -91,24 +93,24 @@ async function inputGate(){
  };
  let gateResolve,gateReject;const allowed=new Promise((a,b)=>{gateResolve=a;gateReject=b;});
  process.stdin.on('data',listener);process.stdin.on('error',fatal);process.stdin.on('end',()=>{if(!finishSent)fatal(Error('Controller ended before full finite completion'));});
- await allowed;
+ await abortable(allowed,signal);
 }
 try{
- if(config.live_production){const selected=await verifyLiveProduction(process.argv[2],{insideUnit:true});Object.assign(config,selected.config);grant=selected.grant;}
+ if(config.live_production){const selected=await verifyLiveProduction(process.argv[2],{insideUnit:true,signal});Object.assign(config,selected.config);grant=selected.grant;}
  const remaining=config.local_deadline_us?Number(BigInt(config.local_deadline_us)-monoUs())/1000:Infinity;
  wholeTimer=setTimeout(()=>fatal(Error('Native worker whole-job deadline')),Math.min(config.mode==='diagnostic'?170000:770000,remaining));
  const startupRemaining=config.live_production?Number(BigInt(config.live_startup_deadline_us)-monoUs())/1000:config.local_admission?remaining-(config.mode==='diagnostic'?180000:780000)+150000:150000;
  assert(startupRemaining>0,'Original local startup deadline exceeded');
  setupTimer=setTimeout(()=>fatal(Error('Native worker startup deadline')),Math.min(150000,startupRemaining));
- await inputGate();grant=config.live_production?(await verifyLiveProduction(process.argv[2],{insideUnit:true})).grant:await verify();
+ await inputGate();grant=config.live_production?(await verifyLiveProduction(process.argv[2],{insideUnit:true,signal})).grant:await verify({signal});
  assert(Date.now()+(config.live_production?0:780000)<Date.parse(grant.authority.expires_at));
- for(const [path,hash]of Object.entries(config.sources))assert.equal(sha(await readFile(path)),hash,path);
+ for(const [path,hash]of Object.entries(config.sources)){signal.throwIfAborted();assert.equal(sha(await readFile(path)),hash,path);}
  assert.equal(sha(await readFile(config.binary)),config.build.candidate_sha256);
- if(config.local_admission)localMedia=await localMediaClient(config,grant);
- engine=await sceneState(config.sources,{productionConfigPath:config.live_production?process.argv[2]:null});const fonts=await loadTextureFonts(config.sources),scene=dynamicScene(engine,fonts);
+ if(config.local_admission)localMedia=await localMediaClient(config,grant,{signal});
+ engine=await sceneState(config.sources,{productionConfigPath:config.live_production?process.argv[2]:null,signal});const fonts=await loadTextureFonts(config.sources),scene=dynamicScene(engine,fonts);signal.throwIfAborted();
  const assetPath=config.output+'/worker-scene.bin';await writeFile(assetPath,scene.asset,{flag:'wx',mode:0o600});
  const mode=config.mode==='diagnostic'?'--scene-live-diagnostic':'--scene-live-qualification';
- native=spawn(config.binary,[mode,assetPath],{stdio:['pipe','pipe','pipe']});nativeDone=once(native,'close');nativeDone.catch(fatal);
+ signal.throwIfAborted();native=spawn(config.binary,[mode,assetPath],{stdio:['pipe','pipe','pipe']});nativeDone=once(native,'close');nativeDone.catch(fatal);
  native.once('error',fatal);native.stdin.on('error',fatal);
  native.stdout.on('data',bytes=>{try{inbox.video(bytes);}catch(e){fatal(e);}});
  let nativeReadyResolve,nativeReadyReject;const nativeReady=new Promise((a,b)=>{nativeReadyResolve=a;nativeReadyReject=b;});nativeReady.catch(()=>{});
@@ -129,7 +131,7 @@ try{
   }catch(e){nativeReadyReject(e);fatal(e);}
  });
  nativeDone.then(()=>{if(!finishSent){const e=Error('Native child exited before complete admission');nativeReadyReject(e);fatal(e);}});
- const nativeTick=await nativeReady;ready=true;clearTimeout(setupTimer);
+ const nativeTick=await abortable(nativeReady,signal);ready=true;clearTimeout(setupTimer);
  await save('worker-translation.json',{sources:{...engine.sources,...fonts.sources},translation_sha256:engine.translation_sha256,asset_sha256:sha(scene.asset),counts:scene.counts});
  await send({schema:1,kind:'worker_ready',native_ready_us:String(nativeTick),worker_ready_us:String(monoUs()),asset_sha256:sha(scene.asset),counts:scene.counts,synthetic:config.synthetic===true});
  while(!failure){
@@ -151,7 +153,7 @@ try{
   }else if(h.kind==='frame'){
    assert(admission&&submitted<limits.frames&&h.sequence===submitted);
    const staged=admission.stage(payload,h.playback??null);assert.equal(staged.sequence,submitted);
-   const due=Number(origin)/1000+submitted*50;while(monoMs()<due)await delay(Math.max(1,due-monoMs()));
+   const due=Number(origin)/1000+submitted*50;while(monoMs()<due)await delay(Math.max(1,due-monoMs()),undefined,{signal});
    const started=monoMs(),draw=admission.beforeDraw(submitted,(snapshot,seconds,playback)=>scene.frame(snapshot,seconds,playback)),translated=monoMs()-started;
    timing.frames++;timing.translation_total_ms+=translated;timing.translation_max_ms=Math.max(timing.translation_max_ms,translated);
    rows.set(submitted,{sequence:submitted,wireHash:draw.state_wire_sha256,drawn:false,published:false,translationMs:translated,writtenAt:monoMs()});submitted++;
@@ -178,7 +180,7 @@ try{
  process.stderr.write('NATIVE_WORKER_FAILED '+String(e.message).slice(0,1000)+'\n');
 }finally{
  clearTimeout(setupTimer);clearTimeout(activeTimer);clearTimeout(wholeTimer);engine?.dispose();
- if(native&&native.exitCode===null&&native.signalCode===null){native.kill('SIGTERM');await nativeDone.catch(()=>{});}
+ if(native)await terminateChild(native);
  if(localMedia)await localMedia.close().catch(()=>{});
  await writeFile(config.output+'/worker-native.stderr',nativeStderr,{flag:'wx',mode:0o600}).catch(()=>{});
  process.removeListener('SIGTERM',finiteLiveStop);process.removeListener('SIGINT',finiteLiveStop);

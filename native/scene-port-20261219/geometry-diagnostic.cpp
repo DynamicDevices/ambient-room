@@ -49,14 +49,15 @@ static bool inFrustum(const Draw& d,const M& m){
 template<class T>static T read(std::ifstream& in){T value{};in.read(reinterpret_cast<char*>(&value),sizeof value);require(bool(in),"Truncated native asset");return value;}
 #include "gpu-surface-probe.hpp"
 #include "native-primitives.hpp"
+#include "native-scene-profile.hpp"
 #include "native-lighting.hpp"
 int main(int argc,char** argv){
  try{
   const bool surfaceProbe=argc==2&&std::string(argv[1])=="--gpu-surface-probe";
   const bool livePackets=argc==3&&(std::string(argv[1])=="--scene-live-diagnostic"||std::string(argv[1])=="--scene-live-qualification");
   const bool dynamic=livePackets||(argc==3&&(std::string(argv[1])=="--scene-state-probe"||std::string(argv[1])=="--scene-state-headroom"));
-  const bool perspectivePreview=dynamic||(argc==3&&std::string(argv[1])=="--scene-perspective-preview");
-  const bool sceneEncode=perspectivePreview||(argc==3&&(std::string(argv[1])=="--scene-encode-probe"||std::string(argv[1])=="--scene-headroom"));
+  const bool perspectivePreview=argc==3&&ambient_profile::perspectivePreview(argv[1]);
+  const bool sceneEncode=dynamic||perspectivePreview||(argc==3&&(std::string(argv[1])=="--scene-encode-probe"||std::string(argv[1])=="--scene-headroom"));
   require(surfaceProbe||sceneEncode||(argc==3&&std::string(argv[1])=="--geometry-diagnostic"),"Only explicit finite native diagnostics supported");
   protection();std::cerr<<"PORT_SCENE_GATE_READY\n"<<std::flush;std::string gate;std::getline(std::cin,gate);require(gate=="GONATIVE","Native render gate refused");protection();
   auto devicesFn=reinterpret_cast<PFNEGLQUERYDEVICESEXTPROC>(eglGetProcAddress("eglQueryDevicesEXT"));
@@ -72,12 +73,13 @@ int main(int argc,char** argv){
   const char* renderer=reinterpret_cast<const char*>(glGetString(GL_RENDERER));require(renderer,"No native renderer identity");std::string rendererName(renderer);require(rendererName.find("Intel")!=std::string::npos&&rendererName.find("llvmpipe")==std::string::npos&&rendererName.find("softpipe")==std::string::npos,"Native hardware rendering not established");
   std::cerr<<"PORT_SCENE_GPU_READY "<<rendererName<<"\n"<<std::flush;
   if(surfaceProbe){gpuSurfaceProbe(display);eglMakeCurrent(display,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);eglDestroySurface(display,surface);eglDestroyContext(display,context);eglTerminate(display);return 0;}
-  std::ifstream in(argv[2],std::ios::binary);char magic[4]{};in.read(magic,4);const bool lit=std::memcmp(magic,"ART4",4)==0;const bool animated=lit||std::memcmp(magic,"ART3",4)==0;const bool textured=std::memcmp(magic,"ART2",4)==0||animated;require(dynamic?animated:!animated&&(textured||std::memcmp(magic,"ARG1",4)==0),"Wrong native geometry format");uint32_t drawCount=read<uint32_t>(in);require(drawCount>0&&drawCount<=10000,"Native draw bound exceeded");std::vector<Draw> draws;draws.reserve(drawCount);uint64_t totalVertices=0;
+  std::ifstream in(argv[2],std::ios::binary);char magic[4]{};in.read(magic,4);const bool lit=std::memcmp(magic,"ART5",4)==0;const bool animated=lit||std::memcmp(magic,"ART3",4)==0;const bool textured=std::memcmp(magic,"ART2",4)==0||animated;require(dynamic?animated:!animated&&(textured||std::memcmp(magic,"ARG1",4)==0),"Wrong native geometry format");uint32_t drawCount=read<uint32_t>(in);require(drawCount>0&&drawCount<=10000,"Native draw bound exceeded");std::vector<Draw> draws;draws.reserve(drawCount);uint64_t totalVertices=0;V background={.19f,.21f,.25f};
   std::vector<GLuint> textures;std::vector<std::pair<uint32_t,uint32_t>> textureSizes;
   std::vector<ambient_state::Node> nodes(1);const M identity={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};nodes[0].world=nodes[0].normal=identity;
   if(textured){
    const auto textureCount=read<uint32_t>(in);require(textureCount<=64,"Native texture count bound exceeded");uint64_t textureBytes=0;
    if(dynamic){const auto nodeCount=read<uint32_t>(in);require(nodeCount>0&&nodeCount<=10000,"Native state node bound");nodes.resize(nodeCount);}
+   if(lit)for(auto& channel:background){channel=read<float>(in);require(std::isfinite(channel)&&channel>=0&&channel<=1,"Invalid linear scene background");}
    for(uint32_t i=0;i<textureCount;i++){
     auto width=read<uint32_t>(in),height=read<uint32_t>(in),wrapS=read<uint32_t>(in),wrapT=read<uint32_t>(in),srgb=read<uint32_t>(in);
     require(width>0&&height>0&&width<=1024&&height<=1024&&srgb<=1,"Invalid native texture dimensions/colour");
@@ -114,7 +116,7 @@ int main(int argc,char** argv){
   const std::array<V,6> forward={V{1,0,0},V{-1,0,0},V{0,1,0},V{0,-1,0},V{0,0,1},V{0,0,-1}},up={V{0,-1,0},V{0,-1,0},V{0,0,1},V{0,0,-1},V{0,-1,0},V{0,-1,0}};const float near=.05f,far=100.f;M projection={1,0,0,0,0,1,0,0,0,0,-(far+near)/(far-near),-1,0,0,-2*far*near/(far-near),0};
   auto renderCube=[&](){glBindFramebuffer(GL_FRAMEBUFFER,fbo);const GLenum colorAttachment=GL_COLOR_ATTACHMENT0;glDrawBuffers(1,&colorAttachment);glReadBuffer(colorAttachment);GLint drawBuffer=0,readBuffer=0;glGetIntegerv(GL_DRAW_BUFFER0,&drawBuffer);glGetIntegerv(GL_READ_BUFFER,&readBuffer);require(drawBuffer==GL_COLOR_ATTACHMENT0&&readBuffer==GL_COLOR_ATTACHMENT0,"Native colour output disabled after shadow pass");glUseProgram(meshProgram);glEnable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glViewport(0,0,face,face);
   for(int side=0;side<6;side++){
-   glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_CUBE_MAP_POSITIVE_X+side,cube,0);require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Native cube framebuffer incomplete");glDepthMask(GL_TRUE);glClearColor(.19,.21,.25,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);auto vp=mul(projection,view({.45,1.32,.45},forward[side],up[side]));glUniformMatrix4fv(vpLocation,1,GL_FALSE,vp.data());
+   glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_CUBE_MAP_POSITIVE_X+side,cube,0);require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE,"Native cube framebuffer incomplete");glDepthMask(GL_TRUE);glClearColor(background[0],background[1],background[2],1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);auto vp=mul(projection,view({.45,1.32,.45},forward[side],up[side]));glUniformMatrix4fv(vpLocation,1,GL_FALSE,vp.data());
    std::vector<M> clips;if(lit){clips.reserve(nodes.size());for(const auto& node:nodes)clips.push_back(mul(vp,node.world));}
    const V right=unit(cross(forward[side],up[side])),cameraUp=cross(right,forward[side]);glUniform3fv(glGetUniformLocation(meshProgram,"cameraRight"),1,right.data());glUniform3fv(glGetUniformLocation(meshProgram,"cameraUp"),1,cameraUp.data());
    std::vector<const Draw*> transparentDraws;for(const auto& d:draws)if(d.flags&2)transparentDraws.push_back(&d);

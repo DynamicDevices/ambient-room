@@ -63,7 +63,8 @@ compile(guest,'guest','exec')
 test('missing startup invocation still stops only the exact stage-owned unit',()=>{
  const stage='/var/lib/ambient-room/diagnostics/browser-ten-minute-20261218-fixture';
  const code=ownedSourceStopCode({stage,unit:'ambient-'+stage.split('/').at(-1)+'.service',startup:{}});
- const fixture=`import sys,subprocess
+ const fixture=`import sys,subprocess,pathlib,os,fcntl
+from types import SimpleNamespace
 from unittest.mock import patch
 stopped=[]
 def shown(args,**kw):
@@ -71,7 +72,7 @@ def shown(args,**kw):
  return 'ActiveState=inactive\\nMainPID=0\\nControlGroup=\\n'
 def stop(args,**kw):
  assert args[:2]==['systemctl','stop'];stopped.append(args)
-with patch.object(subprocess,'check_output',side_effect=shown),patch.object(subprocess,'run',side_effect=stop):exec(sys.stdin.read())
+with patch.object(subprocess,'check_output',side_effect=shown),patch.object(subprocess,'run',side_effect=stop),patch.object(pathlib.Path,'mkdir'),patch.object(pathlib.Path,'lstat',return_value=SimpleNamespace(st_mode=0o040711,st_uid=0)),patch.object(os,'open',return_value=9999),patch.object(os,'close'),patch.object(fcntl,'flock'):exec(sys.stdin.read())
 assert len(stopped)==1
 `;
  const r=spawnSync('/usr/bin/python3',['-B','-c',fixture,stage],{input:code,encoding:'utf8',timeout:5000,maxBuffer:4096});assert.equal(r.status,0,r.stderr);
