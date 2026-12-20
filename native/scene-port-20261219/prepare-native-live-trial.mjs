@@ -8,12 +8,13 @@ import {verify,sha,digest,guardedUnit} from './guarded-unit.mjs';
 import {prepareLocalNative} from './prepare-local-native.mjs';
 import {sourceOnlyPeer,sourceOnlyTransport,sourceClosure} from './source-only-peer.mjs';
 import {proposalDirectory} from './runtime-selection.mjs';
-export async function prepareNativeLiveTrial(productionProposal){
+import {rendererBuildBinding} from './renderer-build-binding.mjs';
+export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}={}){
  assert(typeof productionProposal==='string'&&productionProposal.startsWith(proposalDirectory));
  await assert.rejects(access(productionProposal),e=>e.code==='ENOENT');
  const grant=await verify(),root=grant.resources.private_evidence,work=grant.resources.source_worktree;
  const out=await mkdtemp(root+'/native-live-trial-'),save=(name,value)=>writeFile(out+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
- const config=await prepareLocalNative({out,mode:'ten-minute-qualification',synthetic:false});
+ const config=await prepareLocalNative({out,mode:'ten-minute-qualification',synthetic:false,priorProofPath});
  const files={};
  for(const name of ['browser-room-peer.py','browser_room_transport.py','browser_qualification_media.py','room_state.py','room_mqtt.py','lamp_state.py','lamp_mqtt.py']){
   const path=work+'/scripts/guest/'+name,raw=await readFile(path);config.sources[path]=sha(raw);
@@ -34,7 +35,7 @@ export async function prepareNativeLiveTrial(productionProposal){
  assert(audio.levels.length===12000&&audio.levels.every(row=>row.length===2&&row.every(v=>Number.isFinite(v)&&v>=0&&v<=1)));
  for(const name of ['audio-timeline.m4a','audio.json']){const path=config.media_stage+'/results/'+name;config.sources[path]=sha(await readFile(path));}
  const ca='/etc/ssl/certs/ca-certificates.crt';config.sources[ca]=sha(await readFile(ca));
- const manifest={schema:1,mode:config.mode,grant:digest,backend:'native-egl-vaapi-live-original-receiver',sources:config.sources,
+ const manifest={schema:1,mode:config.mode,grant:digest,backend:'native-egl-vaapi-live-original-receiver',sources:config.sources,build:rendererBuildBinding(config),
   guest_peer_sha256:sha(files['browser-room-peer.py']),audio_sha256:sha(files['accepted.m4a']),fps:20,frames:12000,width:1920,height:1080};
  config.renderer_binding_sha256=sha(JSON.stringify(manifest));
  const closure=sourceClosure({mode:config.mode,subject:grant.authority.subject,

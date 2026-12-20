@@ -336,7 +336,7 @@ class PeerGuards(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec('av'), 'existing PyAV required; never install for this fixture')
 class PeerMediaFixtures(unittest.TestCase):
     """Synthetic local regression media, NOT accepted artwork or live proof."""
-    def test_long_packet_copied_soundtrack_has600seconds_of_contiguous_measured_audio(self):
+    def test_short_final_aac_packet_has600seconds_of_padded_contiguous_copied_audio(self):
         import av
         import browser_qualification_media as media
         budget=peer.PeerDeadline(time.time()+550,seconds=500);budget.arm()
@@ -345,15 +345,21 @@ class PeerMediaFixtures(unittest.TestCase):
                 stage=Path(tmp);(stage/'results').mkdir()
                 with av.open(str(stage/'accepted.m4a'),'w',format='ipod') as output:
                     stream=output.add_stream('aac',rate=48000);stream.codec_context.layout='stereo';stream.codec_context.thread_count=1
-                    for start in range(0,17*48000,1024):
-                        frame=av.AudioFrame(format='fltp',layout='stereo',samples=1024)
+                    total_samples=800*1024+512
+                    for start in range(0,total_samples,1024):
+                        samples=min(1024,total_samples-start)
+                        frame=av.AudioFrame(format='fltp',layout='stereo',samples=samples)
                         frame.sample_rate=48000;frame.time_base=Fraction(1,48000);frame.pts=start
                         for channel,frequency in enumerate([220,330]):
-                            values=array.array('f',(.1*math.sin(2*math.pi*frequency*(start+i)/48000) for i in range(1024)))
+                            values=array.array('f',(.1*math.sin(2*math.pi*frequency*(start+i)/48000) for i in range(samples)))
                             frame.planes[channel].update(values.tobytes())
                         for packet in stream.encode(frame):output.mux(packet)
                     for packet in stream.encode():output.mux(packet)
+                with av.open(str(stage/'accepted.m4a')) as source:
+                    original_packets=[p for p in source.demux(source.streams.audio[0]) if p.size]
+                    self.assertEqual(original_packets[-1].duration,512)
                 metadata=media.prepare_long_audio(stage,peer.save,peer.copy_stream,peer.measured_levels)
+                self.assertEqual(metadata['final_padding_samples_in_cycle'],512)
                 self.assertEqual(len(metadata['levels']),12000);self.assertEqual(metadata['copied_packets'],28125)
                 self.assertTrue(all(max(row)>0 for row in metadata['levels']))
                 self.assertEqual(metadata['accepted_audio_sha256'],sha((stage/'accepted.m4a').read_bytes()))
@@ -364,7 +370,11 @@ class PeerMediaFixtures(unittest.TestCase):
                 coverage.finish(Fraction(600));self.assertEqual(coverage.samples,600*48000)
                 with av.open(str(stage/'results/audio-timeline.m4a')) as copied:
                     for packet in copied.demux(copied.streams.audio[0]):
-                        if packet.size:media.packet_digest(digest,packet);count+=1
+                        if packet.size:
+                            self.assertEqual(packet.time_base,Fraction(1,48000))
+                            self.assertEqual(packet.pts,count*1024);self.assertEqual(packet.dts,count*1024)
+                            self.assertEqual(packet.duration,1024)
+                            media.packet_digest(digest,packet);count+=1
                 self.assertEqual(count,28125);self.assertEqual(digest.hexdigest(),metadata['packet_payload_digest'])
                 # Encode one synthetic IDR and repeat its immutable AnnexB bytes.
                 # This exercises every streaming mux/decode packet without costly

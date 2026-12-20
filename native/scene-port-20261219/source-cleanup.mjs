@@ -30,7 +30,7 @@ assert not g or not p.exists() or not p.read_text().strip()
 print(json.dumps(s))`;
 }
 export async function finishAndCloseSource(source,finish){
- const result={finish_ok:!finish,cleanup_ok:false};
+ const result={finish_attempted:finish,finish_ok:null,cleanup_ok:false};
  try{if(finish){result.value=await source.finish();result.finish_ok=true;}}
  catch{result.finish_ok=false;}
  finally{try{await source.close();result.cleanup_ok=true;}catch{result.cleanup_ok=false;}}

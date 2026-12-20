@@ -12,6 +12,7 @@ import {finishAndCloseSource} from './source-cleanup.mjs';
 import {playerSnapshot} from '../../public/room-player-display.js';
 import {deadlineSignal} from './finite-io.mjs';
 import {readBroadcastAttempt} from './broadcast-attempt.mjs';
+import {startupGate} from './startup-gate.mjs';
 process.umask(0o077);
 const configuration=process.argv[2],selected=await verifyLiveProduction(configuration);
 const {grant,trial,config,digest}=selected,out=config.output;
@@ -34,7 +35,7 @@ process.once('SIGINT',interrupt);process.once('SIGTERM',interrupt);
 // Reserve the signed stop interval inside the absolute trial cutoff. This
 // intentional finite trial stop is NOT a successful 12000-frame qualification.
 const cutoff=setTimeout(()=>stop('signed-trial-cutoff'),Math.max(1,selected.cutoffMonoMs-Number(process.hrtime.bigint()/1000n)/1000-(trial.unit.stop_seconds+1)*1000));
-const startup=setTimeout(()=>stop('startup-deadline'),Math.max(1,Math.min(150000,Number(BigInt(config.live_startup_deadline_us)-process.hrtime.bigint()/1000n)/1000)));
+const startup=startupGate(Math.min(Number(process.hrtime.bigint()/1000n)/1000+150000,Number(BigInt(config.live_startup_deadline_us))/1000),()=>stop('startup-deadline'));
 try{
  // The source observation uses the original admitted read-only observer and
  // credential boundary. No activation/guard/installation is replayed.
@@ -43,10 +44,11 @@ try{
  assert.deepEqual(trial.source_stage_request,{path:out+'/stage-request.private.json',sha256:sha(staged)});
  source=await sourceConnection(out,{signal,cleanupSignal:cleanup.signal});result.source_registration=source.remote;
  const audio=JSON.parse(await readFile(config.media_stage+'/results/audio.json'));
- result.execution=await withNativeSceneWorker({out,signal,cleanupSignal:cleanup.signal,onReady:async({identity})=>{workerIdentity=identity;signal.throwIfAborted();clearTimeout(startup);}},async encoder=>{
+ result.execution=await withNativeSceneWorker({out,signal,cleanupSignal:cleanup.signal,onReady:async({identity})=>{workerIdentity=identity;signal.throwIfAborted();}},async encoder=>{
   if(abortError)throw abortError;source.feed.current();
   const origin=process.hrtime.bigint()/1000n;
   await encoder.begin({originUs:origin,clock:source.clock,rendererBindingSha256:config.renderer_binding_sha256});
+  startup.begun();
   await localFrameWindow({total:12000,submit:async index=>{
    if(abortError)throw abortError;
    const state=source.feed.current(),snapshot=JSON.parse(state.payload),music=snapshot.records.find(r=>r.channel==='monitors.soldering').value==='music';
@@ -81,7 +83,7 @@ try{
  result.complete=false;result.stopped=true;result.error='refused-or-stopped';
  result.cutoff_reached=Date.now()>=Date.parse(trial.cutoff_utc);
 }finally{
- clearTimeout(cutoff);clearTimeout(startup);process.removeListener('SIGINT',interrupt);process.removeListener('SIGTERM',interrupt);
+ clearTimeout(cutoff);startup.close();process.removeListener('SIGINT',interrupt);process.removeListener('SIGTERM',interrupt);
  try{
   const native=JSON.parse(await readFile(out+'/live-shared-native-worker-result.json'));
   result.native_cleanup=native.unit===trial.unit.name&&native.proposal_sha256===digest&&native.cleanup_accepted===true;
@@ -91,6 +93,7 @@ try{
   const ending=await finishAndCloseSource(source,result.complete);
   if(ending.value)result.source=ending.value;
   result.source_finalisation_ok=ending.finish_ok;
+  result.source_finalisation_attempted=ending.finish_attempted;
   assert(ending.cleanup_ok,'Source cleanup failed');
   if(!ending.finish_ok)result.complete=false;
   const cleanup=JSON.parse(await readFile(out+'/source-cleanup.json'));

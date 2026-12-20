@@ -20,6 +20,7 @@ import {localMediaClient} from './local-media-client.mjs';
 import {PacketDecoder,encodePacket,remoteNowBounds,qualificationLimits} from '../../scripts/browser-room-transport.mjs';
 import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
 import {abortable,writeBytes,terminateChild} from './finite-io.mjs';
+import {startupGate} from './startup-gate.mjs';
 
 const config=JSON.parse(await readFile(process.argv[2]));
 const cancellation=new AbortController(),signal=cancellation.signal;
@@ -99,9 +100,9 @@ try{
  if(config.live_production){const selected=await verifyLiveProduction(process.argv[2],{insideUnit:true,signal});Object.assign(config,selected.config);grant=selected.grant;}
  const remaining=config.local_deadline_us?Number(BigInt(config.local_deadline_us)-monoUs())/1000:Infinity;
  wholeTimer=setTimeout(()=>fatal(Error('Native worker whole-job deadline')),Math.min(config.mode==='diagnostic'?170000:770000,remaining));
- const startupRemaining=config.live_production?Number(BigInt(config.live_startup_deadline_us)-monoUs())/1000:config.local_admission?remaining-(config.mode==='diagnostic'?180000:780000)+150000:150000;
- assert(startupRemaining>0,'Original local startup deadline exceeded');
- setupTimer=setTimeout(()=>fatal(Error('Native worker startup deadline')),Math.min(150000,startupRemaining));
+ const startupDeadline=config.live_production?Number(BigInt(config.live_startup_deadline_us))/1000:config.local_admission?Number(BigInt(config.local_deadline_us))/1000-(config.mode==='diagnostic'?180000:780000)+150000:monoMs()+150000;
+ assert(startupDeadline>monoMs(),'Original local startup deadline exceeded');
+ setupTimer=startupGate(Math.min(monoMs()+150000,startupDeadline),fatal);
  await inputGate();grant=config.live_production?(await verifyLiveProduction(process.argv[2],{insideUnit:true,signal})).grant:await verify({signal});
  assert(Date.now()+(config.live_production?0:780000)<Date.parse(grant.authority.expires_at));
  for(const [path,hash]of Object.entries(config.sources)){signal.throwIfAborted();assert.equal(sha(await readFile(path)),hash,path);}
@@ -131,7 +132,7 @@ try{
   }catch(e){nativeReadyReject(e);fatal(e);}
  });
  nativeDone.then(()=>{if(!finishSent){const e=Error('Native child exited before complete admission');nativeReadyReject(e);fatal(e);}});
- const nativeTick=await abortable(nativeReady,signal);ready=true;clearTimeout(setupTimer);
+ const nativeTick=await abortable(nativeReady,signal);ready=true;
  await save('worker-translation.json',{sources:{...engine.sources,...fonts.sources},translation_sha256:engine.translation_sha256,asset_sha256:sha(scene.asset),counts:scene.counts});
  await send({schema:1,kind:'worker_ready',native_ready_us:String(nativeTick),worker_ready_us:String(monoUs()),asset_sha256:sha(scene.asset),counts:scene.counts,synthetic:config.synthetic===true});
  while(!failure){
@@ -150,6 +151,7 @@ try{
    // additional 16s execution deadline; its 320-frame/2s-lag/whole gates apply.
    if(config.mode==='ten-minute-qualification')activeTimer=setTimeout(()=>fatal(Error('Native worker active deadline')),limits.activeMs);
    await send({schema:1,kind:'begun',origin_us:String(origin)});
+   setupTimer.begun();
   }else if(h.kind==='frame'){
    assert(admission&&submitted<limits.frames&&h.sequence===submitted);
    const staged=admission.stage(payload,h.playback??null);assert.equal(staged.sequence,submitted);
@@ -179,7 +181,7 @@ try{
  await save('worker-failure.json',{complete:false,error:String(refusal.message).slice(0,2000),freshness:refusal.freshness??null,submitted,encoded,acked,timing,resources:await resources().catch(()=>null),origin_us:origin===null?null:String(origin),synthetic:config.synthetic===true}).catch(()=>{});
  process.stderr.write('NATIVE_WORKER_FAILED '+String(e.message).slice(0,1000)+'\n');
 }finally{
- clearTimeout(setupTimer);clearTimeout(activeTimer);clearTimeout(wholeTimer);engine?.dispose();
+ setupTimer?.close();clearTimeout(activeTimer);clearTimeout(wholeTimer);engine?.dispose();
  if(native)await terminateChild(native);
  if(localMedia)await localMedia.close().catch(()=>{});
  await writeFile(config.output+'/worker-native.stderr',nativeStderr,{flag:'wx',mode:0o600}).catch(()=>{});

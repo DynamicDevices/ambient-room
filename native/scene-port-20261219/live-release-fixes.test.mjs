@@ -45,6 +45,8 @@ test('source close is attempted when finish fails, retaining both outcomes',asyn
  assert.equal(closed,1);assert.equal(r.finish_ok,false);assert.equal(r.cleanup_ok,true);
  const failed=await finishAndCloseSource({finish:async()=>({}),close:async()=>{throw Error('fixture cleanup');}},true);
  assert.equal(failed.finish_ok,true);assert.equal(failed.cleanup_ok,false);
+ const skipped=await finishAndCloseSource({finish:async()=>{throw Error('Must not finalise a stopped trial');},close:async()=>{}},false);
+ assert.equal(skipped.finish_attempted,false);assert.equal(skipped.finish_ok,null);assert.equal(skipped.cleanup_ok,true);
 });
 test('generated preparation closure passes the actual guest digest guard',()=>{
  const closure=sourceClosure({mode:'ten-minute-qualification',subject:'fixture',expires_at:authority.expires_at,renderer_binding_sha256:'fixture',manifest:{},files:{}});

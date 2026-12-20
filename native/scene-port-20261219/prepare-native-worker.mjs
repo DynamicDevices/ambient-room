@@ -3,14 +3,17 @@
 // No renderer, source activation, qualification or network launch.
 import assert from 'node:assert/strict';
 import {readFile,writeFile,readdir} from 'node:fs/promises';
+import {dirname,resolve} from 'node:path';
 import {verify,sha,guardedUnit} from './guarded-unit.mjs';
 import {freezeSceneInputs} from './scene-inputs.mjs';
 import {runtimeProfilePath,executionSubject} from './runtime-selection.mjs';
-export async function prepareNativeWorker({out,mode,synthetic}){
+export async function prepareNativeWorker({out,mode,synthetic,priorProofPath}){
  const grant=await verify(),port=import.meta.dirname,root=grant.resources.private_evidence,work=grant.resources.native_renderer.source_worktree;
- const prior=root+'/native-live-packet-proof-KBvGse',proof=JSON.parse(await readFile(prior+'/result.json'));
+ assert(typeof priorProofPath==='string'&&resolve(priorProofPath)===priorProofPath&&priorProofPath.startsWith(root+'/')&&priorProofPath.endsWith('/result.json'),'Supply priorProofPath: the retained completed native packet proof result.json under the signed private evidence directory; see LIVE-PREPARATION.md');
+ const prior=dirname(priorProofPath),raw=await readFile(priorProofPath).catch(()=>{throw Error('Required priorProofPath is unavailable; supply a retained completed native packet proof, never launch a replacement test');}),proof=JSON.parse(raw);
  assert(proof.complete&&proof.build.cleanup_accepted&&proof.native.cleanup_accepted&&proof.decode.cleanup_accepted);
  const sources={...proof.sources};
+ sources[priorProofPath]=sha(raw);
  Object.assign(sources,await freezeSceneInputs(grant.resources.renderer_assets.archive));
  sources[runtimeProfilePath]=sha(await readFile(runtimeProfilePath));
  let nativeChanged=false;
@@ -36,6 +39,7 @@ export async function prepareNativeWorker({out,mode,synthetic}){
   build.candidate_sha256=sha(await readFile(binary));build.sources={...sources};build.runtime_acceptance=false;
   for(const [path,hash]of Object.entries(sources))if(/\.(cpp|hpp|h|so(?:\.[0-9.]+)?)$/.test(path))assert.equal(sha(await readFile(path)),hash,path);
  }
+ assert.equal(sha(await readFile(binary)),build.candidate_sha256,'Prepared executable must match its completed build');
  const config={output:out,mode,synthetic,binary,build,sources,execution_subject:executionSubject};
  await writeFile(out+'/worker-config.json',JSON.stringify(config,null,2)+'\n',{flag:'wx',mode:0o600});return config;
 }

@@ -6,7 +6,7 @@ export function adler0(bytes){let a=0,b=0;for(let i=0;i<bytes.length;i++){a+=byt
 export class NativePacketInbox{
  constructor({onPacket,maxPackets=4,maxBytes=16777216,cumulativeBytes=450000000}={}){assert.equal(typeof onPacket,'function');Object.assign(this,{onPacket,maxPackets,maxBytes,cumulativeBytes});this.parts=[];this.size=0;this.records=[];this.line='';this.next=0;this.emitted=0;this.total=0;this.tb=false;this.closed=false;}
  video(data){assert(!this.closed);assert(Buffer.isBuffer(data));this.total+=data.length;assert(this.total<=this.cumulativeBytes,'Cumulative video limit');assert(this.size+data.length<=this.maxPackets*this.maxBytes,'Bounded packet FIFO');this.parts.push(Buffer.from(data));this.size+=data.length;this.drain();}
- metadata(data){assert(!this.closed);this.line+=data.toString('utf8');assert(this.line.length<=1048576,'Bounded metadata chunk');let at;while((at=this.line.search(/[\r\n]/))!==-1){const line=this.line.slice(0,at).trim();this.line=this.line.slice(at+1);this.record(line);}assert(this.line.length<=16384,'Metadata line limit');}
+ metadata(data){assert(!this.closed);this.line+=data.toString('utf8');assert(Buffer.byteLength(this.line)<=1048576,'Bounded metadata chunk');let at;while((at=this.line.search(/[\r\n]/))!==-1){const line=this.line.slice(0,at);assert(Buffer.byteLength(line)<=16384,'Metadata line limit');this.line=this.line.slice(at+1);this.record(line.trim());}assert(Buffer.byteLength(this.line)<=16384,'Metadata line limit');}
  record(line){
   if(!line||line==='NATIVE_GATE_READY')return;
   if(/^#tb 0:/.test(line)){assert.equal(line,'#tb 0: 1/10','Exact timestamp base');this.tb=true;return;}

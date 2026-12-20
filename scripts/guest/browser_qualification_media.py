@@ -70,7 +70,11 @@ def prepare_long_audio(stage, save, copy_stream, measured_levels):
                         if position>=600*48000:break
                         require(hashlib.sha256(bytes(p)).hexdigest()==source_hashes[index],'repeated AAC payload changed')
                         packet_digest(digest,p)
-                        p.pts=p.dts=position;p.time_base=Fraction(1,48000);p.stream=audio;output.mux(p)
+                        # Every decoded AAC-LC frame occupies1024samples,
+                        # including the source's final container-trimmed frame.
+                        # Retain this packet's payload/side data; align its MP4
+                        # sample duration with the explicitly padded cycle.
+                        p.pts=p.dts=position;p.duration=1024;p.time_base=Fraction(1,48000);p.stream=audio;output.mux(p)
                         count+=1
                 if count*1024>=600*48000:break
         require(count==28125,'exact600second AAC coverage required')
