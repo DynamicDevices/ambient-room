@@ -2,6 +2,18 @@
 
 ## Latest release-review disposition
 
+Follow-up review6430115528 on `db40d56` requested six corrections. The local
+protocol now sends one observation packet followed by its exactly matched video
+packet, serialising concurrent pair writes. Each packet retains the original
+size cap; no frame/message/resource limit is raised. All four signature-verifier
+call sites strip inherited `PYTHON*`, `NODE_OPTIONS` and `NODE_PATH` controls.
+Late launches refuse before source/worker work if the complete shutdown reserve
+will not fit. Direct worker proof preparation applies canonical containment;
+future paths require a real, non-symlink root and canonical existing parent.
+HA/Proxmox key lookup uses the effective signed SSH port and OpenSSH's default
+versus non-default known-host spelling. Required CI covers these corrections,
+including maximum-size wire framing and negative packet-pair cases.
+
 The two blocking findings are corrected: Python entrypoints and generated
 authority/cleanup snippets explicitly refuse optimisation, and launchers ignore
 inherited Python settings; the live cutoff reserves the complete bounded worker

@@ -65,7 +65,7 @@ test('live source staging independently verifies production cutoff and reserves 
  assert.match(stager,/RuntimeMaxSec='\+str\(runtime\)/);
  assert.match(body,/whole_end=min\(whole_end,time.monotonic\(\)\+cutoff-time.time\(\)-12\)/);
  assert.match(body,/deadline.end=min\(deadline.end,whole_end\)/);
- assert.match(controller,/liveShutdownReserveMs\(trial.unit.stop_seconds\)/);
+ assert.match(controller,/liveWorkWindowMs\(selected.cutoffMonoMs/);
 });
 test('live preparation validates proof before mkdir and CLI forwards the explicit argument',async()=>{
  const live=await code('prepare-native-live-trial.mjs');

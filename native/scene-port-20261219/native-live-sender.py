@@ -83,7 +83,8 @@ def authorise(config_path):
     config=json.loads(raw);binding=config['live_production']
     path=binding['proposal']
     signed_bytes,_=regular_bytes(path,1048576)
-    verification=subprocess.run([VERIFIER,'--verify',path],capture_output=True,timeout=20,check=True)
+    verifier_env={k:v for k,v in os.environ.items() if not k.startswith('PYTHON') and k not in ('NODE_OPTIONS','NODE_PATH')}
+    verification=subprocess.run([VERIFIER,'--verify',path],capture_output=True,timeout=20,check=True,env=verifier_env)
     assert len(verification.stdout)<=4096 and len(verification.stderr)<=4096
     match=re.search(rb'^VERIFIED_PROPOSAL_SHA256=([0-9a-f]{64})$',verification.stdout,re.MULTILINE)
     assert match is not None

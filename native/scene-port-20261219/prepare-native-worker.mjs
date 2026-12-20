@@ -7,9 +7,11 @@ import {dirname,resolve} from 'node:path';
 import {verify,sha,guardedUnit} from './guarded-unit.mjs';
 import {freezeSceneInputs} from './scene-inputs.mjs';
 import {runtimeProfilePath,executionSubject} from './runtime-selection.mjs';
+import {requireContainedPath} from './contained-path.mjs';
 export async function prepareNativeWorker({out,mode,synthetic,priorProofPath}){
  const grant=await verify(),port=import.meta.dirname,root=grant.resources.private_evidence,work=grant.resources.native_renderer.source_worktree;
  assert(typeof priorProofPath==='string'&&resolve(priorProofPath)===priorProofPath&&priorProofPath.startsWith(root+'/')&&priorProofPath.endsWith('/result.json'),'Supply priorProofPath: the retained completed native packet proof result.json under the signed private evidence directory; see LIVE-PREPARATION.md');
+ requireContainedPath(priorProofPath,root,{nested:true});
  const prior=dirname(priorProofPath),raw=await readFile(priorProofPath).catch(()=>{throw Error('Required priorProofPath is unavailable; supply a retained completed native packet proof, never launch a replacement test');}),proof=JSON.parse(raw);
  assert(proof.complete&&proof.build.cleanup_accepted&&proof.native.cleanup_accepted&&proof.decode.cleanup_accepted);
  const sources={...proof.sources};

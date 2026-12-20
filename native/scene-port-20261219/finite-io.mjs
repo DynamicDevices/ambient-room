@@ -35,9 +35,9 @@ export function deadlineSignal(deadlineMonoMs){
  const timer=setTimeout(()=>controller.abort(Error('Original absolute cleanup deadline')),Math.max(1,deadlineMonoMs-Number(process.hrtime.bigint()/1000n)/1000));
  timer.unref();return {signal:controller.signal,close:()=>clearTimeout(timer)};
 }
-export async function runCommand(tool,args,{input,timeout=20000,maxBuffer=65536,signal}={}){
+export async function runCommand(tool,args,{input,timeout=20000,maxBuffer=65536,signal,env}={}){
  signal?.throwIfAborted();
- const child=spawn(tool,args,{detached:true,stdio:['pipe','pipe','pipe']});
+ const child=spawn(tool,args,{detached:true,stdio:['pipe','pipe','pipe'],env});
  let failure=null,stdout=[],stderr=[],outBytes=0,errBytes=0;
  const closed=new Promise(resolve=>{child.once('close',(status,signal)=>resolve({status,signal}));});
  const fail=error=>{failure??=error;void terminateChild(child,{group:true});};

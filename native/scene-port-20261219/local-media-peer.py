@@ -36,7 +36,7 @@ def check_deadline(config):
 
 
 def accept(config, original, transport, stage, *, writer_factory=None):
-    receiver=None;anchor=None;output=sys.stdout.buffer
+    receiver=None;anchor=None;pending=None;output=sys.stdout.buffer
     # The recording path remains the default. A separately authorised live
     # entrypoint can inject a synchronous packet writer, never an encode-only
     # acknowledgement or a background queue which hides network backpressure.
@@ -47,18 +47,23 @@ def accept(config, original, transport, stage, *, writer_factory=None):
             check_deadline(config)
             h,payload=transport.read_packet(sys.stdin.buffer)
             if h.get('kind')=='begin':
-                assert receiver is None and not payload
+                assert receiver is None and pending is None and not payload
                 origin=int(h['origin_us'])/1000000
                 assert 0<=time.monotonic()-origin<=2
                 receiver=transport.VideoReceiver(config['renderer_binding_sha256'],origin,mode=config['mode'])
                 anchor=(time.time(),time.monotonic())
                 signal.setitimer(signal.ITIMER_REAL,min(602,(int(config['local_deadline_us'])-time.monotonic_ns()//1000)/1000000))
                 transport.write_packet(output,{'schema':1,'kind':'local_begun','origin_us':h['origin_us']})
+            elif h.get('kind')=='local_observation':
+                assert receiver is not None and anchor is not None and pending is None
+                assert 0<len(payload)<=16384
+                pending=(h['video'],payload)
             elif h.get('kind')=='local_video':
                 assert receiver is not None and anchor is not None
                 assert abs((time.time()-anchor[0])-(time.monotonic()-anchor[1]))<=.001, 'local clock discontinuity'
-                n=h['observation_bytes'];assert type(n) is int and 0<n<=16384 and n<len(payload)
-                observation,encoded=payload[:n],payload[n:]
+                assert pending is not None and pending[0]==h['video'], 'matched observation packet required'
+                observation=pending[1];encoded=payload;pending=None
+                assert 0<len(encoded)<=transport.MAX_ENCODED_BYTES
                 assert receiver.remember(observation,time.time()*1000)==h['video']['observation_sha256']
                 ack=receiver.admit(h['video'],encoded,now_ms=time.time()*1000,mono=time.monotonic(),connected=h['connected'])
                 # Actual original receiver acceptance AND incremental writer acceptance.
@@ -79,7 +84,7 @@ def accept(config, original, transport, stage, *, writer_factory=None):
                     signal.setitimer(signal.ITIMER_REAL,min(150,(int(config['local_deadline_us'])-time.monotonic_ns()//1000)/1000000))
                 transport.write_packet(output,{'schema':1,'kind':'local_ack','ack':ack})
             elif h.get('kind')=='finish':
-                assert not payload and receiver is not None
+                assert not payload and receiver is not None and pending is None
                 receipt=receiver.finish(h['frames'])
                 if writer_factory:
                     video.finish(h['frames'])

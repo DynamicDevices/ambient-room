@@ -14,3 +14,4 @@ import './scene-inputs.test.mjs';
 import './review-four-fixes.test.mjs';
 import './review-six-fixes.test.mjs';
 import './review-release-blockers.test.mjs';
+import './review-wire-environment.test.mjs';

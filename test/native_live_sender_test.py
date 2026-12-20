@@ -153,9 +153,11 @@ class AdmissionAckTests(unittest.TestCase):
                 if admit_error:raise ValueError('rejected')
                 self.sequence+=1
                 return {'sequence':0,'pts_us':0,'lag_ms':100.}
+        header={'sequence':0,'pts_us':0,'observation_sha256':'observation-digest'}
         packets=iter([({'kind':'begin','origin_us':'1000000'},b''),
-                      ({'kind':'local_video','observation_bytes':2,'video':{'sequence':0,'pts_us':0,'observation_sha256':'observation-digest'},'connected':True},b'{}ab')])
-        transport=SimpleNamespace(VideoReceiver=lambda *a,**k:Receiver(),read_packet=lambda *_:next(packets),
+                      ({'kind':'local_observation','video':header},b'{}'),
+                      ({'kind':'local_video','video':header,'connected':True},b'ab')])
+        transport=SimpleNamespace(MAX_ENCODED_BYTES=16*1024*1024,VideoReceiver=lambda *a,**k:Receiver(),read_packet=lambda *_:next(packets),
                                   write_packet=lambda _,header:sent.append(header))
         config={'renderer_binding_sha256':'source','mode':'ten-minute-qualification','local_deadline_us':str(10**30)}
         with patch.object(peer,'check_deadline'),patch.object(peer.signal,'setitimer'), \

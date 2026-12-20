@@ -11,3 +11,8 @@ export function liveShutdownReserveMs(stopSeconds){
  return WORKER_STOP_MS+WORKER_SHOW_MS+SOURCE_VERIFY_MS+
   SOURCE_STOP_MS+SOURCE_FAILURE_READ_MS+CLEANUP_REAP_MARGIN_MS;
 }
+export function liveWorkWindowMs(cutoffMonoMs,nowMonoMs,stopSeconds){
+ const remaining=cutoffMonoMs-nowMonoMs,reserve=liveShutdownReserveMs(stopSeconds);
+ if(!Number.isFinite(remaining)||remaining<=reserve)throw Error('Insufficient signed lifetime for launch and complete shutdown');
+ return remaining-reserve;
+}

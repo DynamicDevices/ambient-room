@@ -14,6 +14,7 @@ import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
 import {ownedSourceStopCode} from './source-cleanup.mjs';
 import {abortable,onAbort,writeBytes,runCommand,terminateChild,deadlineSignal} from './finite-io.mjs';
 import {SOURCE_VERIFY_MS,SOURCE_STOP_MS,SOURCE_FAILURE_READ_MS} from './live-shutdown-budget.mjs';
+import {knownHostName} from './ssh-known-host.mjs';
 export const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
 // Repeated state JSON is losslessly compressed by the existing authenticated
 // SSH connection. No new endpoint, credential, trust or source-time change.
@@ -24,7 +25,9 @@ export async function verifySourceWindow(grant,{signal}={}){
  const raw=await readFile(path);assert.equal(sha(raw),grant.resources.local_media_placement.consumed_source_activation.sha256);
  const window=grant.resources.source_window.current_window,ha=grant.resources.source_window.ha;
  const receipt=JSON.parse(raw);assert(receipt.complete&&receipt.restore_guard===window.expiry_guard&&receipt.restores_by===window.expires_at);
- const haKnown=(await run('ssh-keygen',['-F','['+ha.address+']:'+ha.port],{signal})).toString().split('\n').filter(l=>!l.startsWith('#')&&l.split(/\s+/)[1]==='ssh-ed25519').join('\n')+'\n';
+ const route=Object.fromEntries((await run('ssh',['-G','-p',String(ha.port),ha.user+'@'+ha.address],{signal})).toString().split('\n').filter(Boolean).map(line=>{const at=line.indexOf(' ');return [line.slice(0,at),line.slice(at+1)];}));
+ assert.equal(route.hostname,ha.address);assert.equal(route.user,ha.user);assert.equal(Number(route.port),Number(ha.port));
+ const haKnown=(await run('ssh-keygen',['-F',knownHostName(ha.address,Number(route.port))],{signal})).toString().split('\n').filter(l=>!l.startsWith('#')&&l.split(/\s+/)[1]==='ssh-ed25519').join('\n')+'\n';
  assert((await run('ssh-keygen',['-lf','-','-E','sha256'],{input:haKnown,signal})).toString().includes(ha.ed25519));
  const guardCode="import hashlib,json,sys\nif sys.flags.optimize:\n raise RuntimeError('Python optimisation is forbidden for source guard checks')\nfrom pathlib import Path;p=Path("+JSON.stringify(window.stage)+");r=json.loads((p/'guard-ready.json').read_bytes());assert r['deadline']=="+JSON.stringify(window.expires_at)+";assert r['script_sha256']=="+JSON.stringify(receipt.independent_expiry.script_sha256)+";assert hashlib.sha256((p/'restore.py').read_bytes()).hexdigest()==r['script_sha256'];assert r['pid']=="+Number(receipt.independent_expiry.pid)+";assert Path('/proc/'+str(r['pid'])+'/cmdline').read_bytes().split(b'\\0')[:2]==[b'python3',str(p/'restore.py').encode()];print('exact_source_guard_verified')";
  assert((await run('ssh',['-p',String(ha.port),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','ConnectTimeout=10',ha.user+'@'+ha.address,'systemctl is-active '+quote(window.expiry_guard+'.service')+' && docker exec homeassistant python3 -E -B -c '+quote(guardCode)],{signal})).toString().includes('exact_source_guard_verified'));

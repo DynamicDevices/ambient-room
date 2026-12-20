@@ -6,6 +6,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {processProof,sha} from './guarded-unit.mjs';
 import {PacketDecoder,encodePacket} from '../../scripts/browser-room-transport.mjs';
+import {localFrameWriter} from './local-frame-packets.mjs';
 import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
 import {abortable,onAbort,writeBytes,terminateChild} from './finite-io.mjs';
 export async function localMediaClient(config,grant,{signal}={}){
@@ -26,6 +27,7 @@ export async function localMediaClient(config,grant,{signal}={}){
  let done=false,stderr='';child.stdout.on('data',x=>inbox.push(x));child.stderr.on('data',x=>{stderr=(stderr+x.toString()).slice(-8192);});child.once('error',e=>inbox.fail(e));child.stdin.on('error',e=>inbox.fail(e));child.once('close',()=>{if(!done)inbox.fail(Error('Original local receiver exited: '+stderr.slice(-1000)));});
  const off=onAbort(signal,error=>{inbox.fail(error);child.stdin.destroy();void terminateChild(child);});
  const write=(h,p=Buffer.alloc(0))=>writeBytes(child.stdin,encodePacket(h,p),signal);
+ const writeFrame=localFrameWriter(write);
  const next=()=>{const p=abortable(inbox.next(),signal);p.catch(()=>{});return p;};
  const close=async()=>{off();await terminateChild(child);await writeFile(config.output+'/local-admission.stderr',stderr,{flag:'wx',mode:0o600});};
  try{
@@ -37,8 +39,8 @@ export async function localMediaClient(config,grant,{signal}={}){
   identity,
   async begin(origin){const reply=next();await write({schema:1,kind:'begin',origin_us:String(origin)});const r=await reply;assert.equal(r.header.kind,'local_begun');assert.equal(r.header.origin_us,String(origin));},
   async admit(frame){
-   const reply=next(),observation=frame.observationBytes;
-   await write({schema:1,kind:'local_video',video:frame.header,connected:true,observation_bytes:observation.length},Buffer.concat([observation,frame.payload]));
+   const reply=next();
+   await writeFrame(frame);
    const r=await reply;assert.equal(r.header.kind,'local_ack');const ack=r.header.ack;
    assert.equal(ack.sequence,frame.header.sequence);assert.equal(ack.pts_us,frame.header.pts_us);assert(Number.isFinite(ack.lag_ms)&&ack.lag_ms>=0&&ack.lag_ms<=2000);return ack;
   },

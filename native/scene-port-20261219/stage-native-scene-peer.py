@@ -20,7 +20,8 @@ assert PROPOSAL.is_absolute() and '..' not in PROPOSAL.parts
 assert PROPOSAL.parent==proposal_root and not PROPOSAL.is_symlink()
 assert PROPOSAL.resolve(strict=True).parent==proposal_root.resolve(strict=True)
 original=PROPOSAL.read_bytes()
-proof=subprocess.run([str(home/'.agents/skills/ops-security/scripts/action-approval-gui'),'--verify',str(PROPOSAL)],capture_output=True,timeout=20)
+verifier_env={k:v for k,v in os.environ.items() if not k.startswith('PYTHON') and k not in ('NODE_OPTIONS','NODE_PATH')}
+proof=subprocess.run([str(home/'.agents/skills/ops-security/scripts/action-approval-gui'),'--verify',str(PROPOSAL)],capture_output=True,timeout=20,env=verifier_env)
 assert proof.returncode==0 and ('VERIFIED_PROPOSAL_SHA256='+DIGEST).encode() in proof.stdout
 assert PROPOSAL.read_bytes()==original
 g=json.loads(original);assert g['authority']['subject']==selection['execution_subject']
@@ -36,7 +37,9 @@ bound_hashes(g)
 target=g['resources']['proxmox']
 route=dict(line.split(' ',1) for line in subprocess.check_output(['ssh','-G',target['alias']],text=True,stderr=subprocess.DEVNULL).splitlines() if ' ' in line)
 assert route['hostname']==target['address'] and route['user']==target['user']
-known=subprocess.check_output(['ssh-keygen','-F',target['address']],timeout=5)
+port=int(route['port']);assert 1<=port<=65535 and port==int(target.get('port',22))
+known_host=target['address'] if port==22 else '['+target['address']+']:'+str(port)
+known=subprocess.check_output(['ssh-keygen','-F',known_host],timeout=5)
 ed=b'\n'.join(line for line in known.splitlines() if not line.startswith(b'#') and len(line.split())>=3 and line.split()[1]==b'ssh-ed25519')+b'\n'
 assert target['ed25519'].encode() in subprocess.check_output(['ssh-keygen','-lf','-','-E','sha256'],input=ed,timeout=5)
 GUEST=r'''

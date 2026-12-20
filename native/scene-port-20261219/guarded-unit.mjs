@@ -12,12 +12,13 @@ import {abortable,onAbort,writeBytes,runCommand,terminateChild,deadlineSignal} f
 import {developmentProposal,developmentDigest,executionSubject,authorityVerifier,requireRuntimeSelection} from './runtime-selection.mjs';
 import {requireAuthorityWindow} from './authority-window.mjs';
 import {WORKER_SHOW_MS,WORKER_STOP_MS} from './live-shutdown-budget.mjs';
+import {verifierEnvironment} from './verifier-environment.mjs';
 export const proposal=developmentProposal;
 export const digest=developmentDigest;
 export const sha=x=>createHash('sha256').update(x).digest('hex');
 export async function verify({signal,minimumRemainingMs=780000}={}){
  requireRuntimeSelection();
- const before=await readFile(proposal,{signal}),v=await runCommand(authorityVerifier,['--verify',proposal],{signal,timeout:20000,maxBuffer:4096});assert.equal(v.status,0);assert(v.stdout.includes('VERIFIED_PROPOSAL_SHA256='+digest));assert((await readFile(proposal,{signal})).equals(before));
+ const before=await readFile(proposal,{signal}),v=await runCommand(authorityVerifier,['--verify',proposal],{signal,timeout:20000,maxBuffer:4096,env:verifierEnvironment()});assert.equal(v.status,0);assert(v.stdout.includes('VERIFIED_PROPOSAL_SHA256='+digest));assert((await readFile(proposal,{signal})).equals(before));
  const grant=JSON.parse(before),actor=grant.resources.live_trial_workflow.actor;assert.equal(grant.proposal_sha256,digest);
  assert.deepEqual(actor,{host:hostname(),user:userInfo().username,uid:process.getuid(),subject:executionSubject});
  assert.equal(grant.authority.subject,executionSubject);requireAuthorityWindow(grant.authority.expires_at,minimumRemainingMs);
