@@ -143,6 +143,18 @@ prerequisite, enforced by `prepareNativeWorker` and its source/build bindings.
 Parser-only CI never satisfies that prerequisite. Hosted full-renderer CI
 coverage remains deferred, not passed or silently waived.
 
+Review a2890a1 corrections: the isolated CT105 peer imports only hash-bound,
+root-owned source bytes from its existing installed Paho package. Preparation
+records that package manifest in the signed stage closure; no site hooks,
+bytecode lookup, broad import path or package installation is enabled.
+Supervisor signature/closure/process verification completes at worker-ready,
+before the media origin and first network packet. Frame-zero acceptance only
+records the genuine ACK. Results distinguish `work-window-elapsed` (the shutdown
+reserve) from `absolute_cutoff_reached`; neither changes the signed deadlines.
+Mandatory CI covers isolated real-Paho import and deferred supervisor admission.
+The full-renderer hosted-CI limitation above remains explicitly deferred; the
+matching retained full-build receipt is checked again during final preparation.
+
 GPL-3.0-or-later. Assisted-by: Briar.
 h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk:
 https://cheerlights.com/live/

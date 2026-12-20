@@ -154,8 +154,16 @@ ct=str(target['ct']);assert ct.isdecimal()
 config=dict(line.split(': ',1) for line in subprocess.check_output(['pct','config',ct],text=True).splitlines() if ': ' in line)
 assert all(config.get(k)==v for k,v in {'unprivileged':'1','cores':'2','memory':'768','swap':'0'}.items())
 run=subprocess.run(['pct','exec',ct,'--','python3','-I','-S','-E','-B','-c',request['code']],input=json.dumps(request['package']).encode(),capture_output=True,timeout=40)
-assert len(run.stdout)<=4096;sys.stdout.buffer.write(run.stdout);sys.stderr.buffer.write(run.stderr);raise SystemExit(run.returncode)
+assert len(run.stdout)<=(16384 if request.get('dependencies_only') else 4096);sys.stdout.buffer.write(run.stdout);sys.stderr.buffer.write(run.stderr);raise SystemExit(run.returncode)
 '''
+if sys.argv[1]=='--source-dependencies':
+ # Read only existing installed package identities on the admitted CT105. No
+ # import of Paho, broker connection, staging, credentials or unit operation.
+ code=(Path(__file__).parent/'source-paho-loader.py').read_text()+'\nprint(json.dumps(snapshot_paho()))\n'
+ args=['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+target['address'],target['alias'],'python3 -I -S -E -B -c '+shlex.quote(HOST)]
+ run=subprocess.run(args,input=json.dumps({'target':target,'code':code,'package':None,'dependencies_only':True}).encode(),capture_output=True,timeout=50)
+ assert run.returncode==0 and len(run.stdout)<=16384
+ sys.stdout.buffer.write(run.stdout);raise SystemExit(0)
 package=json.loads(Path(sys.argv[1]).read_bytes())
 if len(sys.argv)>3:
  # Reverify the EXACT production approval locally, without running a sender,

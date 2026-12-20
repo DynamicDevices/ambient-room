@@ -16,6 +16,9 @@ def run(stage):
         for name,digest in closure['files'].items():
             path=stage/name;info=path.lstat()
             require(stat.S_ISREG(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022 and sha(path.read_bytes())==digest,'source closure drift')
+        loader={'__name__':'frozen_paho_loader'}
+        exec(compile((stage/'source-paho-loader.py').read_bytes(),str(stage/'source-paho-loader.py'),'exec'),loader)
+        loader['install_paho'](json.loads((stage/'paho-manifest.json').read_bytes()))
         expiry=datetime.datetime.fromisoformat(closure['expires_at'].replace('Z','+00:00')).timestamp()
         whole_end=min(started+900,time.monotonic()+expiry-time.time()-2)
         if 'production_cutoff_utc' in closure:

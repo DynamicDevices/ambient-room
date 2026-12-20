@@ -12,6 +12,7 @@ import {rendererBuildBinding} from './renderer-build-binding.mjs';
 import {resolve} from 'node:path';
 import {requireContainedPath} from './contained-path.mjs';
 import {requireRetainedProof} from './retained-proof.mjs';
+import {runCommand} from './finite-io.mjs';
 export async function readRetainedProof(priorProofPath){
  const raw=await readFile(priorProofPath).catch(()=>{throw Error('Required priorProofPath is unavailable; supply a retained completed native packet proof, never launch a replacement test');});
  const prior=JSON.parse(raw);
@@ -27,6 +28,11 @@ export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}
  const out=await mkdtemp(root+'/native-live-trial-'),save=(name,value)=>writeFile(out+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
  const config=await prepareLocalNative({out,mode:'ten-minute-qualification',synthetic:false,priorProofPath});
  const files={};
+ const paho=await runCommand('/usr/bin/python3',['-I','-S','-E','-B',import.meta.dirname+'/stage-native-scene-peer.py','--source-dependencies'],{timeout:60000,maxBuffer:16384});
+ assert.equal(paho.status,0,'Existing CT105 Paho metadata required; never install a replacement');
+ const pahoManifest=JSON.parse(paho.stdout);assert.equal(pahoManifest.schema,1);assert.equal(pahoManifest.root,'/usr/lib/python3/dist-packages/paho');
+ files['paho-manifest.json']=paho.stdout;
+ const pahoLoader=import.meta.dirname+'/source-paho-loader.py';files['source-paho-loader.py']=await readFile(pahoLoader);config.sources[pahoLoader]=sha(files['source-paho-loader.py']);
  for(const name of ['browser-room-peer.py','browser_room_transport.py','browser_qualification_media.py','room_state.py','room_mqtt.py','lamp_state.py','lamp_mqtt.py']){
   const path=work+'/scripts/guest/'+name,raw=await readFile(path);config.sources[path]=sha(raw);
   files[name]=name==='browser-room-peer.py'?Buffer.from(await sourceOnlyPeer(raw.toString())):name==='browser_room_transport.py'?Buffer.from(sourceOnlyTransport(raw.toString())):raw;

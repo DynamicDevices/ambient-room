@@ -31,7 +31,7 @@ const result={schema:1,complete:false,broadcast_attempted:null,viewer_playback_v
 const save=(name,value)=>writeFile(out+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
 const cancellation=new AbortController(),signal=cancellation.signal;
 const cleanup=deadlineSignal(selected.cutoffMonoMs);
-let source,workerIdentity,abortError;
+let source,workerIdentity,localSenderIdentity,abortError;
 const stop=(reason='operator-stop')=>{
  result.finite_stop_requested=true;result.stop_reason??=reason;
  abortError??=Error('Finite live stop requested');
@@ -41,7 +41,7 @@ const interrupt=()=>stop('operator-stop');
 process.once('SIGINT',interrupt);process.once('SIGTERM',interrupt);
 // Reserve the complete sequential shutdown path inside the absolute cutoff. This
 // intentional finite trial stop is NOT a successful 12000-frame qualification.
-const cutoff=setTimeout(()=>stop('signed-trial-cutoff'),liveWorkWindowMs(selected.cutoffMonoMs,Number(process.hrtime.bigint()/1000n)/1000,trial.unit.stop_seconds));
+const cutoff=setTimeout(()=>{result.shutdown_reserve_started=true;stop('work-window-elapsed');},liveWorkWindowMs(selected.cutoffMonoMs,Number(process.hrtime.bigint()/1000n)/1000,trial.unit.stop_seconds));
 const startup=startupGate(Math.min(Number(process.hrtime.bigint()/1000n)/1000+150000,Number(BigInt(config.live_startup_deadline_us))/1000),()=>stop('startup-deadline'));
 try{
  // The source observation uses the original admitted read-only observer and
@@ -51,7 +51,19 @@ try{
  assert.deepEqual(trial.source_stage_request,{path:out+'/stage-request.private.json',sha256:sha(staged)});
  source=await sourceConnection(out,{signal,cleanupSignal:cleanup.signal});result.source_registration=source.remote;
  const audio=JSON.parse(await readFile(config.media_stage+'/results/audio.json'));
- result.execution=await withNativeSceneWorker({out,signal,cleanupSignal:cleanup.signal,onReady:async({identity})=>{workerIdentity=identity;signal.throwIfAborted();}},async encoder=>{
+ result.execution=await withNativeSceneWorker({out,signal,cleanupSignal:cleanup.signal,onReady:async({identity})=>{
+  workerIdentity=identity;signal.throwIfAborted();
+  // This potentially slow signature/closure/process verification must finish
+  // BEFORE begin establishes media cadence or the writer opens RTMPS.
+  await verifyLiveProduction(configuration,{phase:'supervisor',invocation:identity.state.InvocationID,signal});
+  const local=JSON.parse(await readFile(out+'/local-admission-process.json'));
+  const py=grant.resources.local_media_placement.installed_pyav.python;
+  await processProof(local.pid,py.path,py.sha256);
+  const cgroup=await readFile('/proc/'+local.pid+'/cgroup','utf8');
+  assert(cgroup.split('\n').includes('0::'+identity.state.ControlGroup));
+  localSenderIdentity=local;signal.throwIfAborted();
+  await save('live-preflight.json',{validated:true,proposal_sha256:digest,controller_pid:process.pid,worker:identity,local_sender:local,transmission_started:false});
+ }},async encoder=>{
   if(abortError)throw abortError;source.feed.current();
   const origin=process.hrtime.bigint()/1000n;
   await encoder.begin({originUs:origin,clock:source.clock,rendererBindingSha256:config.renderer_binding_sha256});
@@ -65,16 +77,10 @@ try{
    source.feed.current();assert(frame.local_ack);await encoder.targetAck(frame.local_ack);
    result.frames=index+1;result.max_local_lag_ms=Math.max(result.max_local_lag_ms??0,frame.local_ack.lag_ms);
    if(index===0){
-    // One immediate independent startup validation. This is not YouTube viewer
-    // acceptance, a background heartbeat or a repeated status read.
-    await verifyLiveProduction(configuration,{phase:'supervisor',invocation:encoder.identity.state.InvocationID,signal});
-    const local=JSON.parse(await readFile(out+'/local-admission-process.json'));
-    const py=grant.resources.local_media_placement.installed_pyav.python;
-    await processProof(local.pid,py.path,py.sha256);
-    const cgroup=await readFile('/proc/'+local.pid+'/cgroup','utf8');
-    assert(cgroup.includes(encoder.identity.state.ControlGroup));
+    // Report the real first ACK; expensive authority/process checks already
+    // completed before begin. This is not viewer or listening acceptance.
     await save('live-startup.json',{validated:true,proposal_sha256:digest,controller_pid:process.pid,worker:encoder.identity,
-     local_sender:local,source:source.remote,clock:source.clock,first_ack:frame.local_ack,
+     local_sender:localSenderIdentity,source:source.remote,clock:source.clock,first_ack:frame.local_ack,
      viewer_playback_verified:false,listener_acceptance:false});
     console.log(JSON.stringify({phase:'first-live-packet-accepted',output:out,event_id:trial.destination.event_id,
      viewer_url:'https://www.youtube.com/watch?v='+trial.destination.event_id,viewer_playback_verified:false}));
@@ -88,7 +94,7 @@ try{
  // numeric progress only; detailed native diagnostics have their own bounded
  // private artifacts and must never contain a credential-bearing URL.
  result.complete=false;result.stopped=true;result.error='refused-or-stopped';
- result.cutoff_reached=Date.now()>=Date.parse(trial.cutoff_utc);
+ result.absolute_cutoff_reached=Date.now()>=Date.parse(trial.cutoff_utc);
 }finally{
  clearTimeout(cutoff);startup.close();process.removeListener('SIGINT',interrupt);process.removeListener('SIGTERM',interrupt);
  try{
@@ -113,7 +119,7 @@ try{
  if(!result.source_cleanup)result.complete=false;
  result.broadcast_attempted=await readBroadcastAttempt(out,{digest,unit:trial.unit.name,eventId:trial.destination.event_id});
  result.acknowledged_frames=result.frames;
- cleanup.close();result.finished_at=new Date().toISOString();await save('live-result.json',result);
+ cleanup.close();result.absolute_cutoff_reached=Date.now()>=Date.parse(trial.cutoff_utc);result.finished_at=new Date().toISOString();await save('live-result.json',result);
 }
 console.log(JSON.stringify({output:out,complete:result.complete,frames:result.frames,broadcast_attempted:result.broadcast_attempted,
  viewer_playback_verified:false,source_cleanup:result.source_cleanup??false}));

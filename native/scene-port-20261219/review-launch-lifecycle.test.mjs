@@ -82,7 +82,7 @@ test('one launch separates outside preflight, inside worker, and outside startup
 });
 test('real launch call sites use the appropriate verification phase',async()=>{
  const text=name=>readFile(new URL(name,import.meta.url),'utf8');
- assert.match(await text('./run-native-live-trial.mjs'),/phase:'supervisor',invocation:encoder.identity.state.InvocationID/);
+ assert.match(await text('./run-native-live-trial.mjs'),/phase:'supervisor',invocation:identity.state.InvocationID/);
  assert.match(await text('./native-scene-worker.mjs'),/insideUnit:true/);
  assert.match(await text('./guarded-unit.mjs'),/production=await verifyLiveProduction\(args\[2\],\{signal\}\)/);
  assert.match(await text('./live-production-authority.mjs'),/phase='pre-launch'/);

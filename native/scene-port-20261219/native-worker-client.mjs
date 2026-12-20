@@ -10,6 +10,10 @@ import {PacketDecoder,encodePacket,qualificationLimits} from '../../scripts/brow
 import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
 import {abortable,onAbort,writeBytes} from './finite-io.mjs';
 export {nativeMonoMs} from './native-clock-sample.mjs';
+export async function admitReadyWorker(identity,ready,onReady){
+ assert.equal(ready.header.kind,'worker_ready');assert.equal(ready.payload.length,0);assert(BigInt(ready.header.native_ready_us)<=process.hrtime.bigint()/1000n);
+ await onReady({identity,ready:ready.header});
+}
 export async function withNativeSceneWorker({out,onReady=async()=>{},signal,cleanupSignal},body){
  signal?.throwIfAborted();
  const config=JSON.parse(await readFile(out+'/worker-config.json')),limits=qualificationLimits(config.mode);
@@ -23,8 +27,7 @@ export async function withNativeSceneWorker({out,onReady=async()=>{},signal,clea
   try{
   child.stdout.on('data',bytes=>inbox.push(bytes));child.once('error',fail);child.once('close',()=>{if(!finished)fail(Error('Native worker exited before controller acceptance'));});
   await writeBytes(child.stdin,'GONATIVE\n',workSignal);
-  const ready=await next();assert.equal(ready.header.kind,'worker_ready');assert.equal(ready.payload.length,0);assert(BigInt(ready.header.native_ready_us)<=process.hrtime.bigint()/1000n);
-  await onReady({identity,ready:ready.header});
+  const ready=await next();await admitReadyWorker(identity,ready,onReady);
   const api={
    identity,ready:ready.header,
    async begin({originUs,clock,rendererBindingSha256}){
