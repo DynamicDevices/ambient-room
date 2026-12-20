@@ -9,6 +9,7 @@ import {hostname,userInfo} from 'node:os';
 import {liveDeadlines} from './live-deadline.mjs';
 import {requireContainedPath} from './contained-path.mjs';
 import {verifierEnvironment} from './verifier-environment.mjs';
+import {requireSourceWindow} from './source-window.mjs';
 import {authorityVerifier as verifier,proposalDirectory} from './runtime-selection.mjs';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 export function requireSignedCa(trial,sources){
@@ -34,6 +35,8 @@ export async function verifyLiveProduction(configPath,{insideUnit=false,signal}=
  assert.deepEqual(trial.actor,{host:hostname(),user:userInfo().username,uid:process.getuid(),subject});
  assert.deepEqual(trial.configuration,{path:configPath,sha256:hash(raw)});
  assert.deepEqual(trial.source_closure,config.sources);
+ assert.deepEqual(trial.launcher,config.live_launcher,'Signed pre-import launcher required');
+ for(const path of [trial.launcher.path,trial.launcher.controller,trial.launcher.node])assert(/^[a-f0-9]{64}$/.test(config.sources[path]??''));
  assert.equal(trial.maximum_seconds_including_shutdown,600);assert.equal(trial.automatic_restart,false);
  assert.equal(trial.source_review_and_required_ci_passed,true);assert.equal(trial.protected_integration_complete,true);
  assert.equal(trial.network_change_approved,true);assert(trial.posture_review?.path&&trial.posture_review.sha256);
@@ -41,6 +44,7 @@ export async function verifyLiveProduction(configPath,{insideUnit=false,signal}=
  assert.equal(trial.destination.visibility,'unlisted');assert(trial.destination.channel_id&&trial.destination.event_id);
  assert.equal(trial.accepted_content_and_privacy_preserved,true);
  assert.equal(trial.audience_credit,'h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk: https://cheerlights.com/live/');
+ assert.deepEqual(trial.public_credit_readback,{url:'https://www.youtube.com/watch?v='+trial.destination.event_id,method:'GET',credentials:false,maximum_bytes:4194304});
  requireSignedCa(trial,config.sources);
  assert.equal(trial.machine_id.path,'/etc/machine-id');assert(/^[a-f0-9]{64}$/.test(trial.machine_id.sha256));
  async function bound(x){signal?.throwIfAborted();if(x&&typeof x==='object'){if(x.path&&x.sha256)assert.equal(hash(await readFile(x.path)),x.sha256,x.path);for(const v of Object.values(x))await bound(v);}}
@@ -48,6 +52,7 @@ export async function verifyLiveProduction(configPath,{insideUnit=false,signal}=
  const start=Date.parse(trial.start_not_before_utc),cutoff=Date.parse(trial.cutoff_utc),now=Date.now();
  assert(Number.isFinite(start)&&Number.isFinite(cutoff)&&start<=now&&now<cutoff);
  assert(cutoff<=Date.parse(grant.authority.expires_at)&&cutoff-start<=600000);
+ requireSourceWindow(grant.resources.source_window.current_window,{cutoffUtc:trial.cutoff_utc,stopSeconds:trial.unit.stop_seconds});
  const unit=trial.unit;assert(/^ambient-room-native-live-[a-zA-Z0-9-]+\.service$/.test(unit.name));
  const credential=trial.credential;
  assert(/^[a-zA-Z0-9_-]+$/.test(credential.name));

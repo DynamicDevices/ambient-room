@@ -11,11 +11,11 @@ import {proposalDirectory} from './runtime-selection.mjs';
 import {rendererBuildBinding} from './renderer-build-binding.mjs';
 import {resolve} from 'node:path';
 import {requireContainedPath} from './contained-path.mjs';
+import {requireRetainedProof} from './retained-proof.mjs';
 export async function readRetainedProof(priorProofPath){
  const raw=await readFile(priorProofPath).catch(()=>{throw Error('Required priorProofPath is unavailable; supply a retained completed native packet proof, never launch a replacement test');});
  const prior=JSON.parse(raw);
- assert(prior.complete&&prior.build.cleanup_accepted&&prior.native.cleanup_accepted&&prior.decode.cleanup_accepted,'Completed retained native proof required before creating output');
- return prior;
+ requireRetainedProof(prior);assert.equal(sha(await readFile(prior.native.tool)),prior.build.candidate_sha256,'Retained executable bytes changed');return prior;
 }
 export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}={}){
  requireContainedPath(productionProposal,proposalDirectory,{future:true});
@@ -38,7 +38,7 @@ export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}
  const deadline=Number(BigInt(config.local_deadline_us))/1000;
  await writeFile(out+'/worker-config.json',JSON.stringify(config,null,2)+'\n',{mode:0o600});
  await guardedUnit({out,name:'live-audio-prepare',tool:grant.resources.local_media_placement.installed_pyav.python.path,
-  args:['-E','-B','-X','pycache_prefix=/proc/ambient-room-no-bytecode',import.meta.dirname+'/local-media-peer.py','--prepare',out+'/worker-config.json'],seconds:150,
+  args:['-I','-S','-E','-B','-X','pycache_prefix=/proc/ambient-room-no-bytecode',import.meta.dirname+'/local-media-peer.py','--prepare',out+'/worker-config.json'],seconds:150,
   wholeDeadlineMonoMs:deadline,outputPath:out+'/audio-prepare.json'});
  const audio=JSON.parse(await readFile(config.media_stage+'/results/audio.json'));
  assert.equal(audio.accepted_audio_sha256,sha(files['accepted.m4a']));assert.equal(audio.cycle_sample_rate,48000);
@@ -46,6 +46,12 @@ export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}
  assert(audio.levels.length===12000&&audio.levels.every(row=>row.length===2&&row.every(v=>Number.isFinite(v)&&v>=0&&v<=1)));
  for(const name of ['audio-timeline.m4a','audio.json']){const path=config.media_stage+'/results/'+name;config.sources[path]=sha(await readFile(path));}
  const ca='/etc/ssl/certs/ca-certificates.crt';config.sources[ca]=sha(await readFile(ca));
+ // Put the small stdlib-only bootstrap outside the mutable project checkout.
+ // Read-only mode prevents accidental drift; it is not hostile-owner isolation.
+ const launcher=out+'/pre-import-launcher.py',controller=import.meta.dirname+'/run-native-live-trial.mjs';
+ await writeFile(launcher,await readFile(import.meta.dirname+'/pre-import-launcher.py'),{flag:'wx',mode:0o444});
+ for(const path of [launcher,controller,process.execPath])config.sources[path]=sha(await readFile(path));
+ config.live_launcher={path:launcher,sha256:config.sources[launcher],controller,node:process.execPath,receipt:out+'/pre-import-verified.json'};
  const manifest={schema:1,mode:config.mode,grant:digest,backend:'native-egl-vaapi-live-original-receiver',sources:config.sources,build:rendererBuildBinding(config),
   guest_peer_sha256:sha(files['browser-room-peer.py']),audio_sha256:sha(files['accepted.m4a']),fps:20,frames:12000,width:1920,height:1080};
  config.renderer_binding_sha256=sha(JSON.stringify(manifest));

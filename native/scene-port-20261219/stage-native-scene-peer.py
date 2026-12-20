@@ -62,7 +62,7 @@ def validate_startup(unit,stage,runtime):
   if actual['ActiveState']=='active' and actual['SubState']=='running' and int(actual['MainPID'])>0:
    try:cmdline=pathlib.Path('/proc/'+actual['MainPID']+'/cmdline').read_bytes()
    except FileNotFoundError:cmdline=b''
-   if cmdline.split(b'\0')==[b'/usr/bin/python3',b'-E',b'-B',str(stage/'browser-room-peer.py').encode(),b'']:
+   if cmdline.split(b'\0')==[b'/usr/bin/python3',b'-I',b'-S',b'-E',b'-B',str(stage/'browser-room-peer.py').encode(),b'']:
     return actual
   if time.monotonic()>=end:raise TimeoutError('owned peer executable not observed during bounded startup')
   time.sleep(.025)
@@ -110,7 +110,7 @@ fd=os.open(stage/'closure.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o644)
 with os.fdopen(fd,'w') as output:json.dump(closure,output);output.flush();os.fsync(output.fileno())
 for name in ['in.fifo','out.fifo']:os.mkfifo(stage/name,0o600);os.chown(stage/name,user.pw_uid,user.pw_gid)
 unit='ambient-'+stage.name
-args=['systemd-run','--unit='+unit,'--collect','--property=User=ambient','--property=Group=ambient','--property=CPUQuota=100%','--property=MemoryMax=512M','--property=MemorySwapMax=0','--property=TasksMax=32','--property=RuntimeMaxSec='+str(runtime),'--property=TimeoutStopSec=10','--property=KillMode=control-group','--property=NoNewPrivileges=yes','--property=CapabilityBoundingSet=','--property=UMask=0077','--property=LoadCredentialEncrypted=mqtt-password:/etc/ambient-room/mqtt-password.cred','--setenv=PYTHONDONTWRITEBYTECODE=1','/usr/bin/python3','-E','-B',str(stage/'browser-room-peer.py')]
+args=['systemd-run','--unit='+unit,'--collect','--property=User=ambient','--property=Group=ambient','--property=CPUQuota=100%','--property=MemoryMax=512M','--property=MemorySwapMax=0','--property=TasksMax=32','--property=RuntimeMaxSec='+str(runtime),'--property=TimeoutStopSec=10','--property=KillMode=control-group','--property=NoNewPrivileges=yes','--property=CapabilityBoundingSet=','--property=UMask=0077','--property=LoadCredentialEncrypted=mqtt-password:/etc/ambient-room/mqtt-password.cred','--setenv=PYTHONDONTWRITEBYTECODE=1','/usr/bin/python3','-I','-S','-E','-B',str(stage/'browser-room-peer.py')]
 code=1;actual={};failure=None
 # Share launch/cancel ordering with exact-owned cleanup. Once cancelled this
 # reserved stage can never launch, even if an SSH request arrives late.
@@ -133,7 +133,7 @@ finally:
   try:
    owned=dict(line.split('=',1) for line in subprocess.check_output(['systemctl','show',unit+'.service','-pActiveState','-pExecStart','-pInvocationID'],text=True,timeout=2).splitlines())
    if owned['ActiveState'] in ['activating','active','deactivating']:
-    assert ('argv[]=/usr/bin/python3 -E -B '+str(stage/'browser-room-peer.py')+' ;') in owned['ExecStart']
+    assert ('argv[]=/usr/bin/python3 -I -S -E -B '+str(stage/'browser-room-peer.py')+' ;') in owned['ExecStart']
     subprocess.run(['systemctl','stop',unit+'.service'],check=True,timeout=12)
    cleanup=dict(line.split('=',1) for line in subprocess.check_output(['systemctl','show',unit+'.service','-pActiveState','-pMainPID','-pControlGroup'],text=True,timeout=2).splitlines())
    assert cleanup['ActiveState'] in ['inactive','failed'] and cleanup['MainPID']=='0'
@@ -153,7 +153,7 @@ request=json.load(sys.stdin);target=request['target'];assert socket.gethostname(
 ct=str(target['ct']);assert ct.isdecimal()
 config=dict(line.split(': ',1) for line in subprocess.check_output(['pct','config',ct],text=True).splitlines() if ': ' in line)
 assert all(config.get(k)==v for k,v in {'unprivileged':'1','cores':'2','memory':'768','swap':'0'}.items())
-run=subprocess.run(['pct','exec',ct,'--','python3','-E','-B','-c',request['code']],input=json.dumps(request['package']).encode(),capture_output=True,timeout=40)
+run=subprocess.run(['pct','exec',ct,'--','python3','-I','-S','-E','-B','-c',request['code']],input=json.dumps(request['package']).encode(),capture_output=True,timeout=40)
 assert len(run.stdout)<=4096;sys.stdout.buffer.write(run.stdout);sys.stderr.buffer.write(run.stderr);raise SystemExit(run.returncode)
 '''
 package=json.loads(Path(sys.argv[1]).read_bytes())
@@ -177,7 +177,7 @@ if len(sys.argv)>2:
  stage=sys.argv[2];registration={'stage':stage,'unit':'ambient-'+stage.rsplit('/',1)[-1]+'.service'}
  assert 'registration' not in package or package['registration']==registration
  package['registration']=registration
-args=['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+target['address'],target['alias'],'python3 -E -B -c '+shlex.quote(HOST)]
+args=['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+target['address'],target['alias'],'python3 -I -S -E -B -c '+shlex.quote(HOST)]
 run=subprocess.run(args,input=json.dumps({'target':target,'code':'EXPECTED_DIGEST='+repr(DIGEST)+'\n'+GUEST,'package':package}).encode(),capture_output=True,timeout=50)
 assert len(run.stdout)<=4096
 if run.stdout:print(run.stdout.decode(),end='')

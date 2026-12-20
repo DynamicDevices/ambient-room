@@ -17,6 +17,11 @@ import {liveWorkWindowMs} from './live-shutdown-budget.mjs';
 process.umask(0o077);
 const configuration=process.argv[2],selected=await verifyLiveProduction(configuration);
 const {grant,trial,config,digest}=selected,out=config.output;
+const preImport=JSON.parse(await readFile(config.live_launcher.receipt));
+assert.equal(preImport.proposal_sha256,digest);assert.equal(preImport.controller_pid,process.pid);
+assert.equal(preImport.controller_sha256,config.sources[import.meta.filename]);assert.equal(preImport.verified_before_imports,true);
+assert.equal(preImport.public_credit_verified,true);assert.equal(preImport.event_id,trial.destination.event_id);assert.equal(preImport.channel_id,trial.destination.channel_id);
+assert(Number.isFinite(preImport.checked_at)&&Date.now()/1000>=preImport.checked_at&&Date.now()/1000-preImport.checked_at<=150,'Fresh actual public-credit readback required');
 liveWorkWindowMs(selected.cutoffMonoMs,Number(process.hrtime.bigint()/1000n)/1000,trial.unit.stop_seconds);
 assert.equal(configuration,out+'/worker-config.json');
 assert.equal(trial.controller.path,import.meta.filename);assert.equal(trial.controller.sha256,sha(await readFile(import.meta.filename)));
@@ -41,7 +46,7 @@ const startup=startupGate(Math.min(Number(process.hrtime.bigint()/1000n)/1000+15
 try{
  // The source observation uses the original admitted read-only observer and
  // credential boundary. No activation/guard/installation is replayed.
- result.source_window=await verifySourceWindow(grant,{signal});
+  result.source_window=await verifySourceWindow(grant,{signal,cutoffUtc:trial.cutoff_utc,stopSeconds:trial.unit.stop_seconds});
  const staged=await readFile(out+'/stage-request.private.json');
  assert.deepEqual(trial.source_stage_request,{path:out+'/stage-request.private.json',sha256:sha(staged)});
  source=await sourceConnection(out,{signal,cleanupSignal:cleanup.signal});result.source_registration=source.remote;

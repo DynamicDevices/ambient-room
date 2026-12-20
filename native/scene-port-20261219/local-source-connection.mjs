@@ -15,12 +15,14 @@ import {ownedSourceStopCode} from './source-cleanup.mjs';
 import {abortable,onAbort,writeBytes,runCommand,terminateChild,deadlineSignal} from './finite-io.mjs';
 import {SOURCE_VERIFY_MS,SOURCE_STOP_MS,SOURCE_FAILURE_READ_MS} from './live-shutdown-budget.mjs';
 import {knownHostName} from './ssh-known-host.mjs';
+import {requireSourceWindow} from './source-window.mjs';
 export const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
 // Repeated state JSON is losslessly compressed by the existing authenticated
 // SSH connection. No new endpoint, credential, trust or source-time change.
 const sourceSsh=grant=>['-T','-C','-o','ControlMaster=no','-o','ControlPath=none','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+grant.resources.proxmox.address,grant.resources.proxmox.alias];
 const run=async(tool,args,options={})=>{const r=await runCommand(tool,args,options);assert.equal(r.status,0,tool+' failed');return r.stdout;};
-export async function verifySourceWindow(grant,{signal}={}){
+export async function verifySourceWindow(grant,{signal,cutoffUtc=null,stopSeconds=10}={}){
+ requireSourceWindow(grant.resources.source_window.current_window,{cutoffUtc,stopSeconds});
  const path=grant.resources.local_media_placement.consumed_source_activation.path;
  const raw=await readFile(path);assert.equal(sha(raw),grant.resources.local_media_placement.consumed_source_activation.sha256);
  const window=grant.resources.source_window.current_window,ha=grant.resources.source_window.ha;
@@ -30,7 +32,8 @@ export async function verifySourceWindow(grant,{signal}={}){
  const haKnown=(await run('ssh-keygen',['-F',knownHostName(ha.address,Number(route.port))],{signal})).toString().split('\n').filter(l=>!l.startsWith('#')&&l.split(/\s+/)[1]==='ssh-ed25519').join('\n')+'\n';
  assert((await run('ssh-keygen',['-lf','-','-E','sha256'],{input:haKnown,signal})).toString().includes(ha.ed25519));
  const guardCode="import hashlib,json,sys\nif sys.flags.optimize:\n raise RuntimeError('Python optimisation is forbidden for source guard checks')\nfrom pathlib import Path;p=Path("+JSON.stringify(window.stage)+");r=json.loads((p/'guard-ready.json').read_bytes());assert r['deadline']=="+JSON.stringify(window.expires_at)+";assert r['script_sha256']=="+JSON.stringify(receipt.independent_expiry.script_sha256)+";assert hashlib.sha256((p/'restore.py').read_bytes()).hexdigest()==r['script_sha256'];assert r['pid']=="+Number(receipt.independent_expiry.pid)+";assert Path('/proc/'+str(r['pid'])+'/cmdline').read_bytes().split(b'\\0')[:2]==[b'python3',str(p/'restore.py').encode()];print('exact_source_guard_verified')";
- assert((await run('ssh',['-p',String(ha.port),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','ConnectTimeout=10',ha.user+'@'+ha.address,'systemctl is-active '+quote(window.expiry_guard+'.service')+' && docker exec homeassistant python3 -E -B -c '+quote(guardCode)],{signal})).toString().includes('exact_source_guard_verified'));
+ assert((await run('ssh',['-p',String(ha.port),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','ConnectTimeout=10',ha.user+'@'+ha.address,'systemctl is-active '+quote(window.expiry_guard+'.service')+' && docker exec homeassistant python3 -I -S -E -B -c '+quote(guardCode)],{signal})).toString().includes('exact_source_guard_verified'));
+ requireSourceWindow(window,{cutoffUtc,stopSeconds});
  return {receipt_sha256:sha(raw),guard_verified:true,activation_replayed:false};
 }
 export async function sourceConnection(out,{signal,cleanupSignal}={}){
@@ -50,10 +53,10 @@ export async function sourceConnection(out,{signal,cleanupSignal}={}){
   try{await verify({signal:cleanupSignal?AbortSignal.any([cleanupSignal,deadline.signal]):deadline.signal,minimumRemainingMs:SOURCE_VERIFY_MS+SOURCE_STOP_MS});}
   finally{deadline.close();}
   const code=ownedSourceStopCode(remote);
-  return (await run('ssh',[...sshBase,'pct exec '+ct+' -- python3 -E -B -c '+quote(code)],{signal:cleanupSignal,timeout:SOURCE_STOP_MS})).toString();
+  return (await run('ssh',[...sshBase,'pct exec '+ct+' -- python3 -I -S -E -B -c '+quote(code)],{signal:cleanupSignal,timeout:SOURCE_STOP_MS})).toString();
  };
  try{
-  const staged=await runCommand('/usr/bin/python3',['-E','-B',import.meta.dirname+'/stage-native-scene-peer.py',out+'/stage-request.private.json',expected.stage,...(config.live_production?[out+'/worker-config.json',process.execPath]:[])],{signal,timeout:60000,maxBuffer:65536});
+  const staged=await runCommand('/usr/bin/python3',['-I','-S','-E','-B',import.meta.dirname+'/stage-native-scene-peer.py',out+'/stage-request.private.json',expected.stage,...(config.live_production?[out+'/worker-config.json',process.execPath]:[])],{signal,timeout:60000,maxBuffer:65536});
   const reply=staged.stdout?.length?JSON.parse(staged.stdout):null;
   assert(reply&&reply.stage===expected.stage&&reply.unit===expected.unit,'Source response identity changed');
   remote=reply;ownedSourceStopCode(remote);

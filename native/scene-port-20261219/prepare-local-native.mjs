@@ -25,7 +25,7 @@ export async function prepareLocalNative({out,mode,synthetic,priorProofPath}){
  await copyFile(source,stage+'/accepted.m4a');
  assert.equal(sha(await readFile(stage+'/accepted.m4a')),'d914dff4eab0b5999af96974152581fbf35e524175a3f43630939cff02a93bef');
  config.sources[stage+'/accepted.m4a']=sha(await readFile(stage+'/accepted.m4a'));
- Object.assign(config,{local_admission:true,worktree:work,media_stage:stage,expires_at:grant.authority.expires_at,local_deadline_us:String(process.hrtime.bigint()/1000n+BigInt(mode==='diagnostic'?180:780)*1000000n)});
+ Object.assign(config,{pyav_site:site,local_admission:true,worktree:work,media_stage:stage,expires_at:grant.authority.expires_at,local_deadline_us:String(process.hrtime.bigint()/1000n+BigInt(mode==='diagnostic'?180:780)*1000000n)});
  const manifest={schema:1,mode,synthetic,backend:'native-local-original-admission-mux',sources:config.sources,build:rendererBuildBinding(config),grant:grant.proposal_sha256};
  config.renderer_binding_sha256=sha(JSON.stringify(manifest));
  // prepareNativeWorker created the private configuration in this new exclusive

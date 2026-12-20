@@ -51,6 +51,7 @@ def regular_bytes(path, maximum):
 
 
 def utc(value):
+    assert isinstance(value,str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z',value), 'explicit absolute UTC required'
     parsed=datetime.datetime.fromisoformat(value.replace('Z','+00:00'))
     assert parsed.utcoffset()==datetime.timedelta(0)
     return parsed.timestamp()
@@ -111,11 +112,17 @@ def authorise(config_path):
     assert destination['visibility']=='unlisted' and destination['ingestion_host']==INGEST and destination['port']==443
     assert destination['channel_id'] and destination['event_id']
     assert trial['audience_credit']==CREDIT and trial['accepted_content_and_privacy_preserved'] is True
+    credit=json.loads(regular_bytes(trial['launcher']['receipt'],16384)[0])
+    assert credit['proposal_sha256']==digest and credit['public_credit_verified'] is True
+    assert credit['event_id']==trial['destination']['event_id'] and credit['channel_id']==trial['destination']['channel_id']
+    assert 0<=time.time()-credit['checked_at']<=150, 'fresh audience credit readback required before credentials'
     assert trial['maximum_seconds_including_shutdown']==600 and trial['automatic_restart'] is False
     assert trial['network_change_approved'] is True and trial['posture_review']['path']
     now=time.time();cutoff=utc(trial['cutoff_utc'])
     assert utc(trial['start_not_before_utc'])<=now<cutoff<=utc(authority['expires_at'])
     assert cutoff-utc(trial['start_not_before_utc'])<=600
+    window=grant['resources']['source_window']['current_window']
+    assert now<utc(window['restore_start_at'])<=utc(window['expires_at']) and cutoff+84<utc(window['restore_start_at']), 'source restoration overlaps trial'
     # Every signed file binding is checked, not just the entrypoint. This also
     # pins the current CA store, review, CI/integration and containment review.
     def bound(value):
@@ -327,6 +334,7 @@ def arm_startup_deadline(config):
 
 
 def main():
+    assert sys.flags.isolated and sys.flags.no_site, 'isolated no-site startup required'
     assert sys.dont_write_bytecode and sys.pycache_prefix=='/proc/ambient-room-no-bytecode'
     assert not Path(sys.pycache_prefix).exists()
     config,trial=authorise(sys.argv[1])

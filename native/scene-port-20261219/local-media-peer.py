@@ -20,6 +20,11 @@ def load(config):
     assert config['local_admission'] is True
     for path, digest in config['sources'].items():
         assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==digest, path
+    # -I -S prevents startup hooks. Appending a verified package directory does
+    # not run site.addsitedir, .pth files, sitecustomize or usercustomize.
+    site=Path(config['pyav_site'])
+    assert site.is_absolute() and str(site/'av/__init__.py') in config['sources']
+    sys.path.append(str(site))
     work=Path(config['worktree'])
     sys.path.insert(0,str(work/'scripts/guest'))
     import browser_room_transport as transport
@@ -98,6 +103,7 @@ def accept(config, original, transport, stage, *, writer_factory=None):
 
 
 def main():
+    assert sys.flags.isolated and sys.flags.no_site, 'isolated no-site startup required'
     mode,config_path=sys.argv[1:];assert mode in ('--prepare','--accept','--finalise')
     config=json.loads(Path(config_path).read_bytes())
     check_deadline(config)

@@ -2,6 +2,40 @@
 
 ## Latest release-review disposition
 
+The current batch addresses review6430275833 on53b1408. Before importing project
+JavaScript, a stdlib-only Python bootstrap verifies the separate production
+signature, actor, configuration, recursive grant bindings and complete source
+closure. Offline preparation places a read-only bootstrap copy outside the
+checkout; the final grant must bind its exact path/SHA, Node/controller and
+receipt. The operator must verify the production signature AND independently
+check that literal signed bootstrap SHA with the installed trusted hash tool
+before starting it using `python3 -I -S -B`. Do not launch the JS controller
+directly. The startup receipt is bookkeeping, not substitute authority.
+
+This is the existing trusted-Framework model, not hostile-workstation containment:
+the signed development boundary explicitly says a Framework compromise can
+compromise both renderer and gate. Read-only owner-controlled files do not stop
+a compromised owner from changing them or racing verification. No root-owned
+executor, sandbox relaxation or claim of immutable hostile-owner protection is
+introduced. Source drift is checked before normal candidate imports; replacing
+the trusted bootstrap/OS/verifier itself is outside that accepted boundary.
+
+Python media/source/staging/cleanup launches use isolated no-site startup; only
+after complete hash verification is the explicitly bound PyAV directory added
+without processing `.pth`, sitecustomize or usercustomize. The source window must
+remain available beyond trial cutoff plus the84s cleanup reserve, using the
+earlier restoration START, not restoration completion. Retained proof requires
+actual successful nested build/native/decode receipts and matching executable.
+
+The bootstrap also refuses transmission without an actual matching public event
+description containing the Hans credit. ONE bounded, credential-free HTTPS GET
+of the exact `www.youtube.com/watch?v=EVENT` URL must be separately included in
+the final production grant/posture review. It rejects redirects, oversized or
+unparseable pages, wrong event/channel and missing credit. No public page read,
+YouTube API operation or broadcast is authorised or performed by DEV preparation.
+Required CI uses local fixtures only. Full-renderer CI compilation remains the
+explicit LOW limitation below; no dependency installation is performed.
+
 Follow-up review6430115528 on `db40d56` requested six corrections. The local
 protocol now sends one observation packet followed by its exactly matched video
 packet, serialising concurrent pair writes. Each packet retains the original

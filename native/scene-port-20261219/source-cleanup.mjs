@@ -20,7 +20,7 @@ fcntl.flock(lock,fcntl.LOCK_EX)
 fd=os.open(stage/'.cancelled',os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW,0o600);os.close(fd)
 s=dict(l.split('=',1) for l in subprocess.check_output(['systemctl','show',u,'-pActiveState','-pMainPID','-pInvocationID','-pExecStart'],text=True,timeout=2).splitlines())
 if s['ActiveState'] in ['active','activating','deactivating']:
- assert ${JSON.stringify('argv[]=/usr/bin/python3 -E -B '+remote.stage+'/browser-room-peer.py ;')} in s['ExecStart']
+ assert ${JSON.stringify('argv[]=/usr/bin/python3 -I -S -E -B '+remote.stage+'/browser-room-peer.py ;')} in s['ExecStart']
  expected=${JSON.stringify(remote.startup?.InvocationID??'')}
  assert not expected or s['InvocationID']==expected
  assert len(s['InvocationID'])==32
