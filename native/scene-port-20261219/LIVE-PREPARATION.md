@@ -33,6 +33,10 @@ receipts; this is not CI GPU-source coverage or a renderer execution claim.
 Adding SDK packages to hosted CI needs its own package-authority coverage.
 Keep this low-priority review finding visible rather than installing packages
 under the existing no-new-dependencies grant.
+A full-renderer build matching the final renderer sources is an existing release
+prerequisite, enforced by `prepareNativeWorker` and its source/build bindings.
+Parser-only CI never satisfies that prerequisite. Hosted full-renderer CI
+coverage remains deferred, not passed or silently waived.
 
 GPL-3.0-or-later. Assisted-by: Briar.
 h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk:

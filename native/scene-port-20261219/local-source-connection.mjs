@@ -41,7 +41,8 @@ export async function sourceConnection(out,{signal,cleanupSignal}={}){
  await writeFile(out+'/source-launch-intent.json',JSON.stringify(expected)+'\n',{flag:'wx',mode:0o600});
  let remote={...expected,startup:{}};
  const stop=async()=>{
-  await verify({signal:cleanupSignal});
+  // Bounded20s SSH stop, after fresh verification; no new workload is launched.
+  await verify({signal:cleanupSignal,minimumRemainingMs:40000});
   const code=ownedSourceStopCode(remote);
   return (await run('ssh',[...sshBase,'pct exec '+ct+' -- python3 -c '+quote(code)],{signal:cleanupSignal,timeout:20000})).toString();
  };
@@ -94,7 +95,8 @@ export async function sourceConnection(out,{signal,cleanupSignal}={}){
   await abortable(first,signal);
   return {remote,ready:ready.header,clock,feed,
    async finish(){stopping=true;const receipt=await abortable(finished,signal);pipe.stdin.end();const[code]=await abortable(closed,signal);assert.equal(code,0);await consuming;inbox.end();
-    await verify({signal});const raw=await read('result.json');const saved=JSON.parse(raw);assert.deepEqual(saved,receipt);
+    // Two20s bounded reads, not another780s workload reservation.
+    await verify({signal,minimumRemainingMs:60000});const raw=await read('result.json');const saved=JSON.parse(raw);assert.deepEqual(saved,receipt);
     await writeFile(out+'/source-result.json',raw,{flag:'wx',mode:0o600});await writeFile(out+'/source-startup.private.json',await read('source.json'),{flag:'wx',mode:0o600});
     return saved;
    },

@@ -27,7 +27,19 @@ s=dict(l.split('=',1) for l in subprocess.check_output(['systemctl','show',u,'-p
 assert s['ActiveState'] in ['inactive','failed'] and s['MainPID']=='0'
 g=s['ControlGroup'];p=pathlib.Path('/sys/fs/cgroup')/g.lstrip('/')/'cgroup.procs'
 assert not g or not p.exists() or not p.read_text().strip()
-print(json.dumps(s))`;
+print(json.dumps(dict(s,unit=u,stage=str(stage),cgroup_empty=True)))`;
+}
+export function sourceCleanupAccepted(receipt,registration){
+ if(!receipt||!registration)return false;
+ ownedSourceStopCode(registration); // Enforce the exact reserved stage/unit grammar.
+ return receipt.unit===registration.unit&&receipt.stage===registration.stage&&
+  ['inactive','failed'].includes(receipt.ActiveState)&&receipt.MainPID==='0'&&receipt.cgroup_empty===true;
+}
+export async function readSourceCleanup(out,registration){
+ try{
+  const {readFile}=await import('node:fs/promises');
+  return sourceCleanupAccepted(JSON.parse(await readFile(out+'/source-cleanup.json')),registration);
+ }catch{return false;}
 }
 export async function finishAndCloseSource(source,finish){
  const result={finish_attempted:finish,finish_ok:null,cleanup_ok:false};

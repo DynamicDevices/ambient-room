@@ -10,16 +10,18 @@ import {verifyLiveProduction} from './live-production-authority.mjs';
 import {WorkerWireBudget} from './worker-wire-budget.mjs';
 import {abortable,onAbort,writeBytes,runCommand,terminateChild,deadlineSignal} from './finite-io.mjs';
 import {developmentProposal,developmentDigest,executionSubject,authorityVerifier,requireRuntimeSelection} from './runtime-selection.mjs';
+import {requireAuthorityWindow} from './authority-window.mjs';
 export const proposal=developmentProposal;
 export const digest=developmentDigest;
 export const sha=x=>createHash('sha256').update(x).digest('hex');
-export async function verify({signal}={}){
+export async function verify({signal,minimumRemainingMs=780000}={}){
  requireRuntimeSelection();
  const before=await readFile(proposal),v=await runCommand(authorityVerifier,['--verify',proposal],{signal,timeout:20000,maxBuffer:4096});assert.equal(v.status,0);assert(v.stdout.includes('VERIFIED_PROPOSAL_SHA256='+digest));assert((await readFile(proposal)).equals(before));
  const grant=JSON.parse(before),actor=grant.resources.live_trial_workflow.actor;assert.equal(grant.proposal_sha256,digest);
  assert.deepEqual(actor,{host:hostname(),user:userInfo().username,uid:process.getuid(),subject:executionSubject});
- assert.equal(grant.authority.subject,executionSubject);assert(Date.now()+780000<Date.parse(grant.authority.expires_at));
- async function bound(x){signal?.throwIfAborted();if(x&&typeof x==='object'){if(x.path&&x.sha256)assert.equal(sha(await readFile(x.path)),x.sha256,x.path);for(const v of Object.values(x))await bound(v);}}await bound(grant);return grant;
+ assert.equal(grant.authority.subject,executionSubject);requireAuthorityWindow(grant.authority.expires_at,minimumRemainingMs);
+ async function bound(x){signal?.throwIfAborted();if(x&&typeof x==='object'){if(x.path&&x.sha256)assert.equal(sha(await readFile(x.path)),x.sha256,x.path);for(const v of Object.values(x))await bound(v);}}await bound(grant);
+ signal?.throwIfAborted();requireAuthorityWindow(grant.authority.expires_at,minimumRemainingMs);return grant;
 }
 async function show(unit,names,signal){const x=await runCommand('/usr/bin/systemctl',['--user','show',unit,...names.map(x=>'-p'+x)],{signal,timeout:5000,maxBuffer:65536});assert.equal(x.status,0);return Object.fromEntries(x.stdout.toString().trim().split('\n').map(s=>{const i=s.indexOf('=');return [s.slice(0,i),s.slice(i+1)];}));}
 export async function processProof(pid,tool,expectedHash){

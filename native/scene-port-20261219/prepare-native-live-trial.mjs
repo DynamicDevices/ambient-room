@@ -10,13 +10,18 @@ import {sourceOnlyPeer,sourceOnlyTransport,sourceClosure} from './source-only-pe
 import {proposalDirectory} from './runtime-selection.mjs';
 import {rendererBuildBinding} from './renderer-build-binding.mjs';
 import {resolve} from 'node:path';
+export async function readRetainedProof(priorProofPath){
+ const raw=await readFile(priorProofPath).catch(()=>{throw Error('Required priorProofPath is unavailable; supply a retained completed native packet proof, never launch a replacement test');});
+ const prior=JSON.parse(raw);
+ assert(prior.complete&&prior.build.cleanup_accepted&&prior.native.cleanup_accepted&&prior.decode.cleanup_accepted,'Completed retained native proof required before creating output');
+ return prior;
+}
 export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}={}){
  assert(typeof productionProposal==='string'&&productionProposal.startsWith(proposalDirectory));
  await assert.rejects(access(productionProposal),e=>e.code==='ENOENT');
  const grant=await verify(),root=grant.resources.private_evidence,work=grant.resources.source_worktree;
  assert(typeof priorProofPath==='string'&&resolve(priorProofPath)===priorProofPath&&priorProofPath.startsWith(root+'/')&&priorProofPath.endsWith('/result.json'),'Supply the retained priorProofPath as the second CLI argument');
- const prior=JSON.parse(await readFile(priorProofPath));
- assert(prior.complete&&prior.build.cleanup_accepted&&prior.native.cleanup_accepted&&prior.decode.cleanup_accepted,'Completed retained native proof required before creating output');
+ await readRetainedProof(priorProofPath);
  const out=await mkdtemp(root+'/native-live-trial-'),save=(name,value)=>writeFile(out+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
  const config=await prepareLocalNative({out,mode:'ten-minute-qualification',synthetic:false,priorProofPath});
  const files={};

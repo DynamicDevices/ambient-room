@@ -8,7 +8,7 @@ import {processProof,sha} from './guarded-unit.mjs';
 import {withNativeSceneWorker} from './native-worker-client.mjs';
 import {sourceConnection,verifySourceWindow} from './local-source-connection.mjs';
 import {localFrameWindow} from './local-frame-window.mjs';
-import {finishAndCloseSource} from './source-cleanup.mjs';
+import {finishAndCloseSource,readSourceCleanup} from './source-cleanup.mjs';
 import {playerSnapshot} from '../../public/room-player-display.js';
 import {deadlineSignal} from './finite-io.mjs';
 import {readBroadcastAttempt} from './broadcast-attempt.mjs';
@@ -19,7 +19,7 @@ const {grant,trial,config,digest}=selected,out=config.output;
 assert.equal(configuration,out+'/worker-config.json');
 assert.equal(trial.controller.path,import.meta.filename);assert.equal(trial.controller.sha256,sha(await readFile(import.meta.filename)));
 const result={schema:1,complete:false,broadcast_attempted:null,viewer_playback_verified:false,listener_acceptance:false,
- sustained_media_complete:false,finite_stop_requested:false,
+ sustained_media_complete:false,finite_stop_requested:false,source_cleanup:false,
  proposal_sha256:digest,output:out,frames:0,channel_id:trial.destination.channel_id,event_id:trial.destination.event_id};
 const save=(name,value)=>writeFile(out+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
 const cancellation=new AbortController(),signal=cancellation.signal;
@@ -96,9 +96,14 @@ try{
   result.source_finalisation_attempted=ending.finish_attempted;
   assert(ending.cleanup_ok,'Source cleanup failed');
   if(!ending.finish_ok)result.complete=false;
-  const cleanup=JSON.parse(await readFile(out+'/source-cleanup.json'));
-  assert(['inactive','failed'].includes(cleanup.ActiveState)&&cleanup.MainPID==='0');result.source_cleanup=true;
- }catch{result.source_cleanup=false;result.complete=false;}
+ }catch{result.complete=false;}
+ // Startup can throw before assigning source even after its owned cleanup
+ // succeeded. Recover that exact reserved-stage receipt, never omit the field.
+ try{
+  const registration=JSON.parse(await readFile(out+'/stage-request.private.json')).registration;
+  result.source_cleanup=await readSourceCleanup(out,registration);
+ }catch{result.source_cleanup=false;}
+ if(!result.source_cleanup)result.complete=false;
  result.broadcast_attempted=await readBroadcastAttempt(out,{digest,unit:trial.unit.name,eventId:trial.destination.event_id});
  result.acknowledged_frames=result.frames;
  cleanup.close();result.finished_at=new Date().toISOString();await save('live-result.json',result);

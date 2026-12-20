@@ -2,13 +2,59 @@
 // Required CI only, without live sources, GPU, stream keys or broadcasting.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {readFile} from 'node:fs/promises';
+import {readFile,mkdtemp,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {startupGate} from './startup-gate.mjs';
 import {rendererBuildBinding} from './renderer-build-binding.mjs';
 import {NativePacketInbox} from './native-packet-inbox-10fps-20261218.mjs';
-import {finishAndCloseSource} from './source-cleanup.mjs';
+import {finishAndCloseSource,sourceCleanupAccepted,readSourceCleanup} from './source-cleanup.mjs';
+import {requireAuthorityWindow} from './authority-window.mjs';
+import {readRetainedProof} from './prepare-native-live-trial.mjs';
 const code=name=>readFile(new URL('./'+name,import.meta.url),'utf8');
+
+test('600s production cutoff retains bounded finalisation/cleanup with minimum staging admission',()=>{
+ const started=Date.parse('2026-12-20T10:00:00Z'),expiry=new Date(started+920001).toISOString();
+ requireAuthorityWindow(expiry,780000,started);
+ const cutoff=started+600000;
+ assert.throws(()=>requireAuthorityWindow(expiry,780000,cutoff),/remaining authority/);
+ requireAuthorityWindow(expiry,60000,cutoff); // Two20s bounded finalisation reads.
+ requireAuthorityWindow(expiry,40000,cutoff+60000); // One20s bounded SSH cleanup.
+ for(const budget of [40000,60000]){
+  assert.throws(()=>requireAuthorityWindow(expiry,budget,Date.parse(expiry)),/remaining authority/);
+  assert.throws(()=>requireAuthorityWindow(expiry,budget,Date.parse(expiry)-budget+1),/remaining authority/);
+ }
+ for(const budget of [0,-1,Infinity,NaN])assert.throws(()=>requireAuthorityWindow(expiry,budget,started));
+});
+test('late-phase verification preserves fresh full verification and checks budget after binding reads',async()=>{
+ const verifier=await code('guarded-unit.mjs'),source=await code('local-source-connection.mjs');
+ assert.match(verifier,/minimumRemainingMs=780000/);
+ assert.equal(verifier.match(/requireAuthorityWindow\(grant.authority.expires_at,minimumRemainingMs\)/g).length,2);
+ assert.match(verifier,/await bound\(grant\);[\s\S]*requireAuthorityWindow/);
+ for(const text of ['authorityVerifier','--verify','executionSubject','await bound(grant)'])assert(verifier.includes(text));
+ assert.match(source,/verify\(\{signal:cleanupSignal,minimumRemainingMs:40000\}\)/);
+ assert.match(source,/verify\(\{signal,minimumRemainingMs:60000\}\)/);
+});
+test('missing retained proof gives the documented prerequisite error',async()=>{
+ const out=await mkdtemp(join(tmpdir(),'ambient-missing-proof-ci-'));
+ await assert.rejects(readRetainedProof(join(out,'missing','result.json')),/Required priorProofPath is unavailable;.*never launch a replacement test/);
+});
+test('source bootstrap failure recovers only its exact owned cleanup proof',async()=>{
+ const out=await mkdtemp(join(tmpdir(),'ambient-source-cleanup-ci-'));
+ const registration={stage:'/var/lib/ambient-room/diagnostics/browser-ten-minute-20261218-fixture',unit:'ambient-browser-ten-minute-20261218-fixture.service'};
+ const receipt={...registration,ActiveState:'inactive',MainPID:'0',ControlGroup:'',cgroup_empty:true};
+ assert.equal(await readSourceCleanup(out,registration),false);
+ await writeFile(join(out,'source-cleanup.json'),JSON.stringify(receipt));
+ assert.equal(await readSourceCleanup(out,registration),true);
+ for(const change of [{unit:'unrelated.service'},{stage:registration.stage+'other'},{MainPID:'123'},{ActiveState:'active'},{cgroup_empty:false}])assert.equal(sourceCleanupAccepted({...receipt,...change},registration),false);
+ assert.equal(sourceCleanupAccepted(undefined,registration),false);
+ assert.equal(sourceCleanupAccepted(receipt,undefined),false);
+ await writeFile(join(out,'source-cleanup.json'),'malformed');assert.equal(await readSourceCleanup(out,registration),false);
+ const controller=await code('run-native-live-trial.mjs');
+ assert.match(controller,/source_cleanup:false/);
+ assert.match(controller,/result.source_cleanup=await readSourceCleanup\(out,registration\)/);
+});
 
 test('live source staging independently verifies production cutoff and reserves both stop intervals',async()=>{
  const stager=await code('stage-native-scene-peer.py'),body=await code('native-source-peer-body.py'),controller=await code('run-native-live-trial.mjs');
@@ -23,7 +69,7 @@ test('live source staging independently verifies production cutoff and reserves 
 });
 test('live preparation validates proof before mkdir and CLI forwards the explicit argument',async()=>{
  const live=await code('prepare-native-live-trial.mjs');
- assert(live.indexOf('const prior=JSON.parse')<live.indexOf('const out=await mkdtemp'));
+ assert(live.indexOf('await readRetainedProof(priorProofPath)')<live.indexOf('const out=await mkdtemp'));
  assert.match(live,/prepareNativeLiveTrial\(process.argv\[2\],\{priorProofPath:process.argv\[3\]\}\)/);
 });
 test('media helpers block cache reads as well as writes and suppress native credential logging',async()=>{
