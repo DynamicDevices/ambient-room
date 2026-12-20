@@ -2,6 +2,20 @@
 
 ## Latest release-review disposition
 
+Review6430683464 on2bb92fe: update the stale required-CI assertion to the
+actual bounded verification calls and shared budgets. Worker preparation no
+longer reads private historical FIFO helpers, and removes their old bindings
+from the copied runtime closure without modifying the retained proof itself.
+The repository reply-inbox remains included by normal source enumeration.
+The separate worktree package.json and transitive public/room-state.js are now
+bound alongside its transport/contract/player modules, independent of the scene
+archive. CI checks the actual relative-import closure and absent-private-files
+preparation. Source completion and transport exit are distinct: close always
+destroys/reaps the exact local SSH child, even after source_complete followed
+by finalisation failure. Required CI covers that case with a local child that
+ignores TERM; no live source/network/credential operation is used by the fixture.
+These are corrections within the same resource/clock/finalisation limits.
+
 Review6430459872 on dc29460: the supervisor stays OUTSIDE the production
 unit. Pre-launch verification checks the signed contract and proves the unit
 name is unused; only guardedUnit creates that unit. The worker verifies the

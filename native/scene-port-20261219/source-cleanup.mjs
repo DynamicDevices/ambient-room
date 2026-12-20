@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
 import assert from 'node:assert/strict';
+import {terminateChild} from './finite-io.mjs';
+export async function closeSourceTransport(child){
+ // A valid source_complete packet does not prove that the local SSH process
+ // exited. Always close/reap it; terminateChild is a no-op after actual exit.
+ child.stdin.destroy();await terminateChild(child);
+}
 export function ownedSourceStopCode(remote){
  assert(remote&&/^\/var\/lib\/ambient-room\/diagnostics\/browser-ten-minute-20261218-[a-z0-9_]+$/.test(remote.stage));
  assert.equal(remote.unit,'ambient-'+remote.stage.split('/').at(-1)+'.service');

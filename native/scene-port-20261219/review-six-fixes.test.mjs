@@ -12,6 +12,7 @@ import {NativePacketInbox} from './native-packet-inbox-10fps-20261218.mjs';
 import {finishAndCloseSource,sourceCleanupAccepted,readSourceCleanup} from './source-cleanup.mjs';
 import {requireAuthorityWindow} from './authority-window.mjs';
 import {readRetainedProof} from './prepare-native-live-trial.mjs';
+import {SOURCE_VERIFY_MS,SOURCE_STOP_MS,SOURCE_FAILURE_READ_MS} from './live-shutdown-budget.mjs';
 const code=name=>readFile(new URL('./'+name,import.meta.url),'utf8');
 
 test('600s production cutoff retains bounded finalisation/cleanup with minimum staging admission',()=>{
@@ -19,9 +20,10 @@ test('600s production cutoff retains bounded finalisation/cleanup with minimum s
  requireAuthorityWindow(expiry,780000,started);
  const cutoff=started+600000;
  assert.throws(()=>requireAuthorityWindow(expiry,780000,cutoff),/remaining authority/);
- requireAuthorityWindow(expiry,60000,cutoff); // Two20s bounded finalisation reads.
- requireAuthorityWindow(expiry,40000,cutoff+60000); // One20s bounded SSH cleanup.
- for(const budget of [40000,60000]){
+ const finishBudget=SOURCE_VERIFY_MS+2*SOURCE_FAILURE_READ_MS,stopBudget=SOURCE_VERIFY_MS+SOURCE_STOP_MS;
+ requireAuthorityWindow(expiry,finishBudget,cutoff); // Verification plus two result reads.
+ requireAuthorityWindow(expiry,stopBudget,cutoff+finishBudget); // Fresh verification plus SSH stop.
+ for(const budget of [stopBudget,finishBudget]){
   assert.throws(()=>requireAuthorityWindow(expiry,budget,Date.parse(expiry)),/remaining authority/);
   assert.throws(()=>requireAuthorityWindow(expiry,budget,Date.parse(expiry)-budget+1),/remaining authority/);
  }
@@ -34,7 +36,8 @@ test('late-phase verification preserves fresh full verification and checks budge
  assert.match(verifier,/await bound\(grant\);[\s\S]*requireAuthorityWindow/);
  for(const text of ['authorityVerifier','--verify','executionSubject','await bound(grant)'])assert(verifier.includes(text));
  assert.match(source,/minimumRemainingMs:SOURCE_VERIFY_MS\+SOURCE_STOP_MS/);
- assert.match(source,/verify\(\{signal,minimumRemainingMs:60000\}\)/);
+ assert.match(source,/minimumRemainingMs:SOURCE_VERIFY_MS\+2\*SOURCE_FAILURE_READ_MS/);
+ assert.match(source,/signal:AbortSignal.any\(\[signal,verification.signal\]\)/);
 });
 test('missing retained proof gives the documented prerequisite error',async()=>{
  const out=await mkdtemp(join(tmpdir(),'ambient-missing-proof-ci-'));

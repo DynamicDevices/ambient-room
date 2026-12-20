@@ -9,13 +9,24 @@ import {freezeSceneInputs} from './scene-inputs.mjs';
 import {runtimeProfilePath,executionSubject} from './runtime-selection.mjs';
 import {requireContainedPath} from './contained-path.mjs';
 import {requireRetainedProof} from './retained-proof.mjs';
+export const WORKTREE_INPUTS=Object.freeze(['package.json','scripts/browser-room-transport.mjs','public/room-contract.js','public/room-state.js','public/room-player-display.js']);
+export function retainedWorkerSources(priorSources,root){
+ const sources={...priorSources};
+ // Historical proof keeps its original bytes. These retired helpers are not
+ // runtime dependencies; do not carry their private paths into a new closure.
+ for(const name of ['four-reply-inbox-20261218.mjs','four-frame-batch-window-20261218.mjs'])delete sources[root+'/'+name];
+ return sources;
+}
+export async function bindWorkerWorktree(sources,work){
+ for(const name of WORKTREE_INPUTS){const path=work+'/'+name;sources[path]=sha(await readFile(path));}
+}
 export async function prepareNativeWorker({out,mode,synthetic,priorProofPath}){
  const grant=await verify(),port=import.meta.dirname,root=grant.resources.private_evidence,work=grant.resources.native_renderer.source_worktree;
  assert(typeof priorProofPath==='string'&&resolve(priorProofPath)===priorProofPath&&priorProofPath.startsWith(root+'/')&&priorProofPath.endsWith('/result.json'),'Supply priorProofPath: the retained completed native packet proof result.json under the signed private evidence directory; see LIVE-PREPARATION.md');
  requireContainedPath(priorProofPath,root,{nested:true});
  const prior=dirname(priorProofPath),raw=await readFile(priorProofPath).catch(()=>{throw Error('Required priorProofPath is unavailable; supply a retained completed native packet proof, never launch a replacement test');}),proof=JSON.parse(raw);
  requireRetainedProof(proof);
- const sources={...proof.sources};
+ const sources=retainedWorkerSources(proof.sources,root);
  sources[priorProofPath]=sha(raw);
  Object.assign(sources,await freezeSceneInputs(grant.resources.renderer_assets.archive));
  sources[runtimeProfilePath]=sha(await readFile(runtimeProfilePath));
@@ -32,7 +43,7 @@ export async function prepareNativeWorker({out,mode,synthetic,priorProofPath}){
   if(/\.(cpp|hpp|h)$/.test(name))nativeChanged||=actual!==proof.sources[path];
   sources[path]=actual;
  }
- for(const path of [work+'/scripts/browser-room-transport.mjs',work+'/public/room-contract.js',work+'/public/room-player-display.js',root+'/four-reply-inbox-20261218.mjs',root+'/four-frame-batch-window-20261218.mjs'])sources[path]=sha(await readFile(path));
+ await bindWorkerWorktree(sources,work);
  let binary=prior+'/geometry-diagnostic',build=proof.build;
  if(nativeChanged){
   // Necessary offline compilation, not a renderer/qualification launch. Old

@@ -11,7 +11,7 @@ import {sampleNativeClock} from './native-clock-sample.mjs';
 import {NativeSourceFeed} from './native-source-feed.mjs';
 import {PacketDecoder,encodePacket,clockBounds,remoteNowBounds} from '../../scripts/browser-room-transport.mjs';
 import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
-import {ownedSourceStopCode} from './source-cleanup.mjs';
+import {ownedSourceStopCode,closeSourceTransport} from './source-cleanup.mjs';
 import {abortable,onAbort,writeBytes,runCommand,terminateChild,deadlineSignal} from './finite-io.mjs';
 import {SOURCE_VERIFY_MS,SOURCE_STOP_MS,SOURCE_FAILURE_READ_MS,SOURCE_FINISH_MS} from './live-shutdown-budget.mjs';
 import {knownHostName} from './ssh-known-host.mjs';
@@ -114,7 +114,7 @@ export async function sourceConnection(out,{signal,cleanupSignal}={}){
     await writeFile(out+'/source-result.json',raw,{flag:'wx',mode:0o600});await writeFile(out+'/source-startup.private.json',await read('source.json'),{flag:'wx',mode:0o600});
     return saved;
    },
-   async close(){off();if(!complete){fail(Error('Source closing'));pipe.stdin.destroy();await terminateChild(pipe);}const cleanup=JSON.parse(await stop());await writeFile(out+'/source-cleanup.json',JSON.stringify(cleanup,null,2)+'\n',{flag:'wx',mode:0o600});if(!complete)try{await writeFile(out+'/source-failure.json',await read('result.json',cleanupSignal),{flag:'wx',mode:0o600});}catch{}await writeFile(out+'/source-transport.stderr',stderr,{flag:'wx',mode:0o600});}
+   async close(){off();if(!complete)fail(Error('Source closing'));await closeSourceTransport(pipe);const cleanup=JSON.parse(await stop());await writeFile(out+'/source-cleanup.json',JSON.stringify(cleanup,null,2)+'\n',{flag:'wx',mode:0o600});if(!complete)try{await writeFile(out+'/source-failure.json',await read('result.json',cleanupSignal),{flag:'wx',mode:0o600});}catch{}await writeFile(out+'/source-transport.stderr',stderr,{flag:'wx',mode:0o600});}
   };
- }catch(e){off();fail(e);pipe.stdin.destroy();await terminateChild(pipe);const cleanup=JSON.parse(await stop());await writeFile(out+'/source-cleanup.json',JSON.stringify(cleanup,null,2)+'\n',{flag:'wx',mode:0o600});throw e;}
+ }catch(e){off();fail(e);await closeSourceTransport(pipe);const cleanup=JSON.parse(await stop());await writeFile(out+'/source-cleanup.json',JSON.stringify(cleanup,null,2)+'\n',{flag:'wx',mode:0o600});throw e;}
 }
