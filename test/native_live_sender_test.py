@@ -161,7 +161,7 @@ class ContractTests(unittest.TestCase):
                    'credential':{'name':'fixture-key','path':'/fixture-credentials/fixture-key','destination_event_id':'fixture-event'},
                    'ca_file':{'sha256':hashlib.sha256(Path(sender.CA_FILE).read_bytes()).hexdigest()}}
             writer=sender.LiveWriter.__new__(sender.LiveWriter)
-            writer.config=config;writer.trial=trial;writer.audio=SimpleNamespace(streams=SimpleNamespace(audio=[object()]))
+            writer.config=config;writer.trial=trial;writer.fps=20;writer.audio=SimpleNamespace(streams=SimpleNamespace(audio=[object()]))
             video=SimpleNamespace(streams=SimpleNamespace(video=[SimpleNamespace(codec_context=SimpleNamespace(name='h264',width=1920,height=1080))]))
             def opening(value,*args,**kwargs):
                 if isinstance(value,str):
@@ -308,7 +308,7 @@ class RealMuxTests(unittest.TestCase):
             distribution=importlib.metadata.distribution('av')
             sources={str(Path(distribution.locate_file(p)).resolve()):hashlib.sha256(Path(distribution.locate_file(p)).read_bytes()).hexdigest()
                      for p in distribution.files if Path(distribution.locate_file(p)).is_file()}
-            config={'output':str(stage),'_live_proposal_sha256':'a'*64,'media_stage':str(stage),'sources':sources,'_live_pyav':{'version':'19.1.0','module':{'path':av.__file__}}}
+            config={'mode':'ten-minute-qualification','output':str(stage),'_live_proposal_sha256':'a'*64,'media_stage':str(stage),'sources':sources,'_live_pyav':{'version':'19.1.0','module':{'path':av.__file__}}}
             trial={'unit':{'name':'fixture.service'},'credential':{'path':'/fixture-credentials/fixture-key','name':'fixture-key','destination_event_id':'fixture-event'},'destination':{'event_id':'fixture-event'},'ca_file':{'path':sender.CA_FILE,'sha256':hashlib.sha256(Path(sender.CA_FILE).read_bytes()).hexdigest()}}
             fake_info=SimpleNamespace(st_uid=sender.os.getuid(),st_mode=0o100400)
             guest=str(SOURCE.parents[2]/'scripts/guest')

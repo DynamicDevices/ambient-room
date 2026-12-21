@@ -26,7 +26,8 @@ export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}
  requireContainedPath(priorProofPath,root,{nested:true});
  await readRetainedProof(priorProofPath);
  const out=await mkdtemp(root+'/native-live-trial-'),save=(name,value)=>writeFile(out+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
- const config=await prepareLocalNative({out,mode:'ten-minute-qualification',synthetic:false,priorProofPath});
+ assert.deepEqual(grant.resources.native10_live_preparation?.profile.fps,10,'Signed native10 development profile required');
+ const config=await prepareLocalNative({out,mode:'native-ten-minute-10fps',synthetic:false,priorProofPath});
  const files={};
  const paho=await runCommand('/usr/bin/python3',['-I','-S','-E','-B',import.meta.dirname+'/stage-native-scene-peer.py','--source-dependencies'],{timeout:60000,maxBuffer:16384});
  assert.equal(paho.status,0,'Existing CT105 Paho metadata required; never install a replacement');
@@ -60,7 +61,7 @@ export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}
  config.live_launcher={path:launcher,sha256:config.sources[launcher],controller,node:process.execPath,receipt:out+'/pre-import-verified.json'};
  config.shutdown_budget=import.meta.dirname+'/live-shutdown-budget.json';
  const manifest={schema:1,mode:config.mode,grant:digest,backend:'native-egl-vaapi-live-original-receiver',sources:config.sources,build:rendererBuildBinding(config),
-  guest_peer_sha256:sha(files['browser-room-peer.py']),audio_sha256:sha(files['accepted.m4a']),fps:20,frames:12000,width:1920,height:1080};
+  guest_peer_sha256:sha(files['browser-room-peer.py']),audio_sha256:sha(files['accepted.m4a']),fps:10,frames:6000,width:1920,height:1080};
  config.renderer_binding_sha256=sha(JSON.stringify(manifest));
  const closure=sourceClosure({mode:config.mode,subject:grant.authority.subject,
   expires_at:grant.authority.expires_at,renderer_binding_sha256:config.renderer_binding_sha256,manifest,

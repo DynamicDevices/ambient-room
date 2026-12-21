@@ -67,7 +67,7 @@ def validate_startup(unit,stage,runtime):
     return actual
   if time.monotonic()>=end:raise TimeoutError('owned peer executable not observed during bounded startup')
   time.sleep(.025)
-request=json.load(sys.stdin);closure=request['closure'];assert closure['mode']=='ten-minute-qualification'
+request=json.load(sys.stdin);closure=request['closure'];assert closure['mode'] in ('ten-minute-qualification','native-ten-minute-10fps')
 runtime=890
 if 'production_cutoff_utc' in closure:
  cutoff=datetime.datetime.fromisoformat(closure['production_cutoff_utc'].replace('Z','+00:00')).timestamp()

@@ -14,6 +14,7 @@ import {requireAuthorityWindow} from './authority-window.mjs';
 import {WORKER_SHOW_MS,WORKER_STOP_MS} from './live-shutdown-budget.mjs';
 import {verifierEnvironment} from './verifier-environment.mjs';
 import {LIVE_INTERPRETER_UNSET,requireAddressFamilies,liveCpuContract,requireCpuMax} from './live-unit-contract.mjs';
+import {qualificationLimits} from '../../scripts/browser-room-transport.mjs';
 export const proposal=developmentProposal;
 export const digest=developmentDigest;
 export const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -41,7 +42,7 @@ export async function guardedUnit({out,name,tool,args,seconds=170,wholeDeadlineM
  if(sharedWorker){
   assert.equal(args[2],out+'/worker-config.json');
   const config=JSON.parse(await readFile(args[2]));
-  sharedFrames=config.mode==='diagnostic'?320:12000;
+  sharedFrames=qualificationLimits(config.mode).frames;
   if(config.live_production){
    production=await verifyLiveProduction(args[2],{signal});
    seconds=production.trial.unit.runtime_seconds;

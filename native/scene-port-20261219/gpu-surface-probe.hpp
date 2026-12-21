@@ -18,9 +18,9 @@ struct ProbeCodec{
  AVBufferRef *device=nullptr,*frames=nullptr;AVCodecContext* codec=nullptr;AVFrame* frame=nullptr;AVPacket* packet=nullptr;
  ~ProbeCodec(){av_packet_free(&packet);av_frame_free(&frame);avcodec_free_context(&codec);av_buffer_unref(&frames);av_buffer_unref(&device);}
 };
-static void gpuSurfaceProbe(EGLDisplay display,GLuint roomTexture=0,int frameCount=8,const std::function<void()>& render={},bool dynamicState=false,bool livePackets=false){
- require(livePackets?(frameCount==320||frameCount==12000):(frameCount==8||frameCount==1200),"Only exact finite native profiles supported");
- const int fps=roomTexture?20:10; // Original synthetic diagnostic remains10fps.
+static void gpuSurfaceProbe(EGLDisplay display,GLuint roomTexture=0,int frameCount=8,const std::function<void()>& render={},bool dynamicState=false,bool livePackets=false,bool native10=false){
+ require(native10?(livePackets&&roomTexture&&frameCount==6000):livePackets?(frameCount==320||frameCount==12000):(frameCount==8||frameCount==1200),"Only exact finite native profiles supported");
+ const int fps=native10?10:roomTexture?20:10; // Legacy profiles unchanged.
  const char* extensions=eglQueryString(display,EGL_EXTENSIONS);require(extensions&&std::string(extensions).find("EGL_EXT_image_dma_buf_import")!=std::string::npos,"EGL DMA-BUF import unavailable");
  auto createImage=reinterpret_cast<PFNEGLCREATEIMAGEKHRPROC>(eglGetProcAddress("eglCreateImageKHR"));
  auto destroyImage=reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(eglGetProcAddress("eglDestroyImageKHR"));
@@ -44,7 +44,7 @@ static void gpuSurfaceProbe(EGLDisplay display,GLuint roomTexture=0,int frameCou
  auto drain=[&](){for(;;){const int status=avcodec_receive_packet(p.codec,p.packet);if(status==AVERROR(EAGAIN)||status==AVERROR_EOF)break;avcheck(status,"VAAPI packet");require(p.packet->size>0&&p.packet->size<=16777216,"Encoded message bound");require(p.packet->pts==packets&&p.packet->dts==packets,"Encoded frame order changed");if(packets==0)require(p.packet->flags&AV_PKT_FLAG_KEY,"Initial encoded frame is not keyframe");output+=p.packet->size;require(output<=(livePackets&&frameCount==320?16777216:450000000),"Encoded cumulative bound");std::cout.write(reinterpret_cast<char*>(p.packet->data),p.packet->size);if(livePackets){std::cout.flush();std::cerr<<"0, "<<packets<<", "<<packets<<", 1, "<<p.packet->size<<", 0x"<<std::hex<<av_adler32_update(0,p.packet->data,p.packet->size)<<std::dec<<"\n"<<std::flush;}require(bool(std::cout),"Encoded output failed");packets++;av_packet_unref(p.packet);}};
  using Clock=std::chrono::steady_clock;auto origin=Clock::now();
  if(livePackets){
-  std::cerr<<"#tb 0: 1/20\nPORT_SCENE_ENCODER_READY "<<std::chrono::duration_cast<std::chrono::microseconds>(origin.time_since_epoch()).count()<<"\n"<<std::flush;
+  std::cerr<<"#tb 0: 1/"<<fps<<"\nPORT_SCENE_ENCODER_READY "<<std::chrono::duration_cast<std::chrono::microseconds>(origin.time_since_epoch()).count()<<"\n"<<std::flush;
   std::string begin;std::getline(std::cin,begin);require(begin.rfind("BEGIN ",0)==0,"Once-only native origin required");
   size_t used=0;const auto micros=std::stoull(begin.substr(6),&used);require(used==begin.size()-6,"Invalid native origin");
   origin=Clock::time_point(std::chrono::microseconds(micros));const auto lag=std::chrono::duration<double,std::milli>(Clock::now()-origin).count();require(lag>=0&&lag<=2000,"Unbounded or future native origin");

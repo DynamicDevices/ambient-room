@@ -270,6 +270,9 @@ class LiveWriter:
         import av
         av.logging.set_level(-8) # AV_LOG_QUIET, including PyAV without a QUIET constant.
         self.av=av;self.config=config;self.trial=trial;self.original=original
+        from browser_room_transport import qualification_limits, frame_duration_us
+        self.frames=qualification_limits(config['mode'])['frames']
+        self.frame_us=frame_duration_us(config['mode']);self.fps=1000000//self.frame_us
         self.output=None;self.audio=None;self.sequence=0;self.audio_count=0
         self.audio_digest=hashlib.sha256();self.pending=None
 
@@ -309,7 +312,7 @@ class LiveWriter:
 
     def begin(self,first):
         ai=self.audio.streams.audio[0]
-        with self.av.open(io.BytesIO(first),format='h264',options={'framerate':'20'}) as video:
+        with self.av.open(io.BytesIO(first),format='h264',options={'framerate':str(self.fps)}) as video:
             assert len(video.streams.video)==1
             vi=video.streams.video[0]
             assert vi.codec_context.name=='h264' and vi.codec_context.width==1920 and vi.codec_context.height==1080
@@ -347,23 +350,23 @@ class LiveWriter:
             self.pending=next(self.audio_packets,None)
 
     def write_frame(self,header,payload):
-        assert header['sequence']==self.sequence and header['pts_us']==self.sequence*50000 and header['duration_us']==50000
+        assert header['sequence']==self.sequence and header['pts_us']==self.sequence*self.frame_us and header['duration_us']==self.frame_us
         if self.output is None:
             assert self.sequence==0 and header['keyframe']
             self.begin(payload)
-        self.emit_audio(Fraction(self.sequence,20))
+        self.emit_audio(Fraction(self.sequence,self.fps))
         packet=self.av.Packet(payload)
-        packet.pts=packet.dts=header['pts_us'];packet.duration=50000
+        packet.pts=packet.dts=header['pts_us'];packet.duration=self.frame_us
         packet.time_base=Fraction(1,1000000);packet.is_keyframe=header['keyframe'];packet.stream=self.vo
         self.output.mux(packet)
         # Supply this frame's audio immediately, including audio at zero. Do
         # not leave video in libav's interleave queue awaiting the next frame.
-        self.emit_audio(Fraction(self.sequence+1,20))
+        self.emit_audio(Fraction(self.sequence+1,self.fps))
         self.sequence+=1
         return len(payload)
 
     def finish(self,frames):
-        assert frames==self.sequence==12000 and self.output is not None
+        assert frames==self.sequence==self.frames and self.output is not None
         self.emit_audio(Fraction(600))
         expected=json.loads((Path(self.config['media_stage'])/'results/audio.json').read_bytes())
         assert self.pending is None and self.audio_count==28125
@@ -394,7 +397,7 @@ def main():
     assert sys.dont_write_bytecode and sys.pycache_prefix=='/proc/ambient-room-no-bytecode'
     assert not Path(sys.pycache_prefix).exists()
     config,trial=authorise(sys.argv[1])
-    assert config['mode']=='ten-minute-qualification' and config['local_admission'] is True
+    assert config['mode'] in ('ten-minute-qualification','native-ten-minute-10fps') and config['local_admission'] is True
     def interrupted(*_):raise TimeoutError('finite live stop')
     signal.signal(signal.SIGTERM,interrupted);signal.signal(signal.SIGALRM,interrupted)
     arm_startup_deadline(config)

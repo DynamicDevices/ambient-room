@@ -20,13 +20,14 @@ struct Texture {uint32_t id=0,width=0,height=0;std::vector<unsigned char> rgba;}
 // left/right/top/bottom/normalBias/bias/radius/shadowIntensity.
 struct Light {uint32_t type=0,node=0;bool cast=false;std::array<float,25> v{};uint32_t width=0,height=0;};
 struct Frame {uint32_t sequence=0;double seconds=0;std::vector<Node> nodes;std::vector<Material> materials;std::vector<Texture> textures;std::vector<Light> lights;float exposure=1;bool shadowDirty=false;};
-inline Frame read(std::istream& wire,uint32_t expected,uint32_t nodeCount,uint32_t drawCount,const std::vector<std::pair<uint32_t,uint32_t>>& sizes,bool lit=false){
+inline Frame read(std::istream& wire,uint32_t expected,uint32_t nodeCount,uint32_t drawCount,const std::vector<std::pair<uint32_t,uint32_t>>& sizes,bool lit=false,int fps=20){
+ check(fps==10||fps==20,"Explicit native state cadence required");
  check(nodeCount>0&&nodeCount<=10000&&drawCount>0&&drawCount<=10000&&sizes.size()<=64,"State asset bounds");
  const uint32_t length=scalar<uint32_t>(wire);check(length>=28&&length<=16777212,"State message byte bound");
  std::string bytes(length,'\0');wire.read(bytes.data(),length);check(bool(wire),"Truncated state body");std::istringstream in(bytes,std::ios::in|std::ios::binary);
  char magic[4]{};in.read(magic,4);check(std::memcmp(magic,lit?"ARF2":"ARF1",4)==0,"Wrong state message magic");
  Frame f;f.sequence=scalar<uint32_t>(in);f.seconds=scalar<double>(in);
- check(f.sequence==expected&&expected<12000&&std::isfinite(f.seconds)&&f.seconds==expected/20.,"State sequence or20fps timestamp mismatch");
+ check(f.sequence==expected&&expected<uint32_t(fps*600)&&std::isfinite(f.seconds)&&f.seconds==expected/double(fps),"State sequence or profile timestamp mismatch");
  const auto nc=scalar<uint32_t>(in),dc=scalar<uint32_t>(in),tc=scalar<uint32_t>(in);
  check(nc<=nodeCount&&dc<=drawCount&&tc<=sizes.size(),"State update count bound");
  if(expected==0)check(nc==nodeCount&&dc==drawCount,"Initial state must cover every node/material");

@@ -40,7 +40,7 @@ def admitted_grant(closure):
     legacy='2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078'
     mode=closure.get('mode','diagnostic')
     return (closure.get('subject')=='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e'
-            and (mode=='ten-minute-qualification' and closure.get('proposal_sha256')==current
+            and (mode in ('ten-minute-qualification','native-ten-minute-10fps') and closure.get('proposal_sha256')==current
                  or mode=='diagnostic' and closure.get('proposal_sha256') in (legacy,current)))
 
 
@@ -53,7 +53,7 @@ def load_frozen_modules(stage):
     if not admitted_grant(closure):
         raise PermissionError('exact diagnostic grant required')
     names=['lamp_state','room_state','lamp_mqtt','room_mqtt','browser_room_transport']
-    if closure.get('mode')=='ten-minute-qualification':names.append('browser_qualification_media')
+    if closure.get('mode') in ('ten-minute-qualification','native-ten-minute-10fps'):names.append('browser_qualification_media')
     for name in names:
         path=stage/(name+'.py');info=path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022 or hashlib.sha256(path.read_bytes()).hexdigest()!=closure['files'][name+'.py']:
@@ -202,11 +202,12 @@ def complete_result(output, path, result):
 
 
 def video_packet_timing(index, ticks, mode='diagnostic'):
-    from browser_room_transport import qualification_limits
+    from browser_room_transport import qualification_limits, frame_duration_us
     maximum=qualification_limits(mode)['frames']
     require(type(index) is int and 0<=index<maximum,'finite video sequence required')
     require(type(ticks) is int and ticks>0,'positive demuxed video duration required')
-    return index*ticks,Fraction(1,20*ticks)
+    fps=1000000//frame_duration_us(mode)
+    return index*ticks,Fraction(1,fps*ticks)
 
 
 def audio_timeline(packets, seconds):
@@ -225,11 +226,13 @@ def audio_timeline(packets, seconds):
             for p in packets if p.dts*p.time_base-begin<seconds]
 
 
-def decoded_video_time(frame, index):
+def decoded_video_time(frame, index, mode='diagnostic'):
+    from browser_room_transport import frame_duration_us
     require(frame.width==1920 and frame.height==1080 and frame.pts is not None,
             'decoded video dimensions/PTS changed')
     when=frame.pts*frame.time_base
-    require(when==Fraction(index,20),'decoded video is not exact20fps')
+    fps=1000000//frame_duration_us(mode)
+    require(when==Fraction(index,fps),'decoded video is not exact profile cadence')
     return when
 
 
@@ -273,7 +276,7 @@ def copy_stream(output, stream):
 def prepare_audio(stage, mode='diagnostic'):
     from browser_room_transport import qualification_limits
     qualification_limits(mode)
-    if mode=='ten-minute-qualification':
+    if mode in ('ten-minute-qualification','native-ten-minute-10fps'):
         from browser_qualification_media import prepare_long_audio
         return prepare_long_audio(stage,save,copy_stream,measured_levels)
     import av
@@ -301,14 +304,15 @@ def prepare_audio(stage, mode='diagnostic'):
 
 def mux_decode(stage, frames, mode='diagnostic'):
     import av
-    from browser_room_transport import qualification_limits
+    from browser_room_transport import qualification_limits, frame_duration_us
     require(type(frames) is int and 0<frames<=qualification_limits(mode)['frames'],'finite frame count required')
     result = {}
-    seconds = Fraction(frames,20)
+    fps=1000000//frame_duration_us(mode)
+    seconds = Fraction(frames,fps)
     target=stage/'results/preview.mp4'
-    if mode=='ten-minute-qualification':
+    if mode in ('ten-minute-qualification','native-ten-minute-10fps'):
         from browser_qualification_media import mux_long
-        mux_long(stage,frames,copy_stream,video_packet_timing)
+        mux_long(stage,frames,copy_stream,video_packet_timing,mode=mode)
     else:
         with av.open(str(stage/'results/actual.h264'), format='h264', options={'framerate':'20'}) as video_in, av.open(str(stage/'results/audio-timeline.m4a')) as audio_in:
             require(len(video_in.streams.video)==1 and len(audio_in.streams.audio)==1,'one actual video/audio stream required')
@@ -340,7 +344,7 @@ def mux_decode(stage, frames, mode='diagnostic'):
         require(len(media.streams.video)==1 and len(media.streams.audio)==1,'combined streams missing')
         video=media.streams.video[0];video.codec_context.thread_count=1
         for frame in media.decode(video):
-            when=decoded_video_time(frame,len(timestamps))
+            when=decoded_video_time(frame,len(timestamps),mode=mode)
             timestamps.append(when)
             if first is None:first=frame
     require(len(timestamps)==frames,'full video decode incomplete')
@@ -363,10 +367,10 @@ def mux_decode(stage, frames, mode='diagnostic'):
                 peaks[channel]=max(peaks[channel],max(abs(v) for v in values))
                 energy[channel]+=sum(v*v for v in values)
             count+=1;samples+=frame.samples
-    coverage.finish(Fraction(frames,20))
+    coverage.finish(Fraction(frames,fps))
     require(count>0 and all(value>0 for value in energy),'both audio channels must contain actual sound')
-    require(measured_levels(target,frames)==json.loads((stage/'results/audio.json').read_bytes())['levels'],'decoded soundtrack/player measurement mismatch')
-    result.update(full_decode=True,decoded_video_frames=frames,width=1920,height=1080,video_fps=20,
+    require(measured_levels(target,frames*20//fps)==json.loads((stage/'results/audio.json').read_bytes())['levels'],'decoded soundtrack/player measurement mismatch')
+    result.update(full_decode=True,decoded_video_frames=frames,width=1920,height=1080,video_fps=fps,
                   decoded_audio_frames=count,decoded_audio_samples=samples,sample_rate=sample_rate,
                   decoded_audio_start_seconds=float(coverage.start),decoded_audio_end_seconds=float(coverage.end),
                   decoded_audio_boundary_tolerance_samples=1024,

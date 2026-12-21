@@ -19,17 +19,25 @@ from room_state import MAX_SNAPSHOT_BYTES, TOPICS, record, unique
 
 MAX_ENCODED_BYTES = 16 * 1024 * 1024
 FRAME_US = 50000
+NATIVE10_MODE = 'native-ten-minute-10fps'
 MAX_LAG_MS = 2000
 
 
 def qualification_limits(mode='diagnostic'):
-    require(type(mode) is str and mode in ('diagnostic','ten-minute-qualification'),
+    require(type(mode) is str and mode in ('diagnostic','ten-minute-qualification',NATIVE10_MODE),
             'known finite qualification mode required')
+    if mode == NATIVE10_MODE:
+        return {'mode':mode,'frames':6000,'video_bytes':450000000,'active_seconds':602,'guest_seconds':900}
     return ({'mode':mode,'frames':320,'video_bytes':MAX_ENCODED_BYTES,'active_seconds':16,'guest_seconds':180}
             if mode=='diagnostic' else
             {'mode':mode,'frames':12000,'video_bytes':450000000,'active_seconds':602,'guest_seconds':900})
 VIDEO_FIELDS = frozenset(('schema', 'kind', 'sequence', 'pts_us', 'duration_us',
                           'keyframe', 'source_sha256', 'observation_sha256', 'payload_sha256'))
+
+
+def frame_duration_us(mode='diagnostic'):
+    qualification_limits(mode)
+    return 100000 if mode == NATIVE10_MODE else FRAME_US
 
 
 def sha(raw):
@@ -193,7 +201,7 @@ class VideoReceiver:
         require(not self.failed and not self.ended, 'receiver failed or ended')
         fresh_observation(original_bytes, now_ms)
         key = sha(original_bytes)
-        if self.limits['mode']=='ten-minute-qualification' and key not in self.observations and len(self.observations)>=4:
+        if self.limits['mode']!='diagnostic' and key not in self.observations and len(self.observations)>=4:
             # Only four in-flight observations; retain all channel watermarks.
             del self.observations[next(iter(self.observations))]
         require(key in self.observations or len(self.observations) < 320,
@@ -211,8 +219,9 @@ class VideoReceiver:
             require(type(header['sequence']) is int and header['sequence'] == self.sequence
                     and self.sequence < self.limits['frames'], 'missing or reordered frame')
             require(type(header['pts_us']) is int and type(header['duration_us']) is int
-                    and header['pts_us'] == self.sequence * FRAME_US and header['duration_us'] == FRAME_US,
-                    'original20fps timestamps required')
+                    and header['pts_us'] == self.sequence * frame_duration_us(self.limits['mode'])
+                    and header['duration_us'] == frame_duration_us(self.limits['mode']),
+                    'signed-profile timestamps required')
             require(type(header['keyframe']) is bool and (self.sequence != 0 or header['keyframe']),
                     'initial keyframe required')
             require(type(payload) is bytes and 0<len(payload)<=MAX_ENCODED_BYTES and self.bytes + len(payload) <= self.limits['video_bytes'],
@@ -228,7 +237,7 @@ class VideoReceiver:
                         or row['observed_at'] == before['observed_at'] and row == before,
                         'regressing or conflicting source observation')
             require(finite(mono) and mono >= self.origin_mono, 'monotonic clock discontinuity')
-            lag = (mono - self.origin_mono) * 1000 - self.sequence * 50
+            lag = (mono - self.origin_mono) * 1000 - self.sequence * frame_duration_us(self.limits['mode']) / 1000
             require(self.limits['mode']=='diagnostic' or mono-self.origin_mono<=self.limits['active_seconds'],
                     'finite active deadline exceeded')
             require(0 <= lag <= MAX_LAG_MS, 'future or late video frame')
