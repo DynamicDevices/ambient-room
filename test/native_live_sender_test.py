@@ -23,6 +23,21 @@ sender=importlib.util.module_from_spec(spec);spec.loader.exec_module(sender)
 
 
 class ContractTests(unittest.TestCase):
+    def test_refusal_exposes_only_fixed_fields_and_bound_source_line(self):
+        marker='rtmps://invalid/PRIVATE-KEY'
+        code=compile('raise RuntimeError('+repr(marker)+')',str(SOURCE),'exec')
+        try:
+            exec(code,{})
+        except RuntimeError as error:
+            record=sender.safe_failure_record(error)
+        self.assertEqual(record,{'complete':False,'phase':'native-live-sender',
+                                 'error':'refused-or-stopped','source_line':1})
+        self.assertNotIn(marker,json.dumps(record))
+        try:
+            raise RuntimeError(marker)
+        except RuntimeError as error:
+            self.assertIsNone(sender.safe_failure_record(error)['source_line'])
+
     def test_address_family_order_does_not_change_exact_unit_permissions(self):
         expected={'RestrictAddressFamilies':'AF_UNIX AF_INET AF_INET6','MemoryMax':'536870912'}
         sender.require_unit_properties({'RestrictAddressFamilies':'AF_INET AF_INET6 AF_UNIX','MemoryMax':'536870912'},expected)
