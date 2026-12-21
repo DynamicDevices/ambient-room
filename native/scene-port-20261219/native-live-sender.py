@@ -33,6 +33,16 @@ CA_FILE='/etc/ssl/certs/ca-certificates.crt'
 CREDIT='h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk: https://cheerlights.com/live/'
 
 
+def require_unit_properties(actual,expected):
+    for key,value in expected.items():
+        if key=='RestrictAddressFamilies':
+            assert isinstance(actual[key],str) and isinstance(value,str)
+            assert actual[key].strip() and value.strip()
+            assert set(actual[key].split())==set(value.split()),key
+        else:
+            assert actual[key]==value,key
+
+
 def shutdown_reserve(config):
     path=config['shutdown_budget'];raw=Path(path).read_bytes()
     assert hashlib.sha256(raw).hexdigest()==config['sources'][path], 'shutdown budget changed'
@@ -169,7 +179,7 @@ def authorise(config_path):
                           *['-p'+key for key in sorted(keys)]],capture_output=True,timeout=5,check=True)
     assert len(shown.stdout)<=4096
     actual=dict(line.split('=',1) for line in shown.stdout.decode().splitlines())
-    assert all(actual[key]==value for key,value in unit['properties'].items())
+    require_unit_properties(actual,unit['properties'])
     assert actual['ActiveState']=='active' and actual['SubState']=='running'
     assert actual['MemoryMax']=='536870912' and actual['MemorySwapMax']=='0' and actual['TasksMax']=='32'
     assert actual['CPUQuotaPerSecUSec']=='1s' and actual['KillMode']=='control-group'
