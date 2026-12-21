@@ -6,13 +6,25 @@ import {readFile,mkdtemp,writeFile,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {boundInput,verifySceneInputs,sceneInputPaths} from './scene-inputs.mjs';
+import {boundInput,verifySceneInputs,sceneInputPaths,scenePackageRoot} from './scene-inputs.mjs';
+import {createRequire} from 'node:module';
 import {primitiveFlags,validPrimitiveCount,LINE_SEGMENTS,LINE_STRIP,LINE_LOOP,SPRITE} from './scene-primitives.mjs';
 test('scene inputs are refused when missing or mutated before consumption',async()=>{
  const path=new URL('./scene-inputs.mjs',import.meta.url).pathname,bytes=await readFile(path),sha=createHash('sha256').update(bytes).digest('hex');
  assert.deepEqual(await boundInput(path,{[path]:sha}),bytes);
  await assert.rejects(boundInput(path,{}),/Missing signed input/);
  await assert.rejects(boundInput(path,{[path]:'0'.repeat(64)}),/Changed signed input/);
+});
+test('export-restricted package manifests are bound without importing package code',async()=>{
+ const archive=await mkdtemp(join(tmpdir(),'ambient-scene-exports-ci-'));
+ await writeFile(join(archive,'package.json'),'{}');
+ const dir=join(archive,'node_modules','three');await mkdir(join(dir,'build'),{recursive:true});
+ await writeFile(join(dir,'package.json'),JSON.stringify({name:'three',exports:{'.':'./build/three.cjs'}}));
+ await writeFile(join(dir,'build','three.cjs'),'throw Error("package code must not execute");');
+ const require=createRequire(join(archive,'package.json'));
+ assert.throws(()=>require.resolve('three/package.json'),{code:'ERR_PACKAGE_PATH_NOT_EXPORTED'});
+ assert.equal(await scenePackageRoot(require,'three'),dir);
+ await assert.rejects(scenePackageRoot(require,'missing-package'),{code:'MODULE_NOT_FOUND'});
 });
 test('a newly introduced scene module is not silently accepted by a prior closure',async()=>{
  const archive=await mkdtemp(join(tmpdir(),'ambient-scene-input-ci-'));
