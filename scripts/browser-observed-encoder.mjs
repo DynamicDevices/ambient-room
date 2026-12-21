@@ -12,6 +12,7 @@ import {validateDrawCounters} from './room-render-benchmark.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 
 export async function observedEncoder({evaluate,sceneSha256,rendererBindingSha256=sceneSha256,clockNow,signal,mode='diagnostic',onActiveDeadline}){
+ assert(mode==='diagnostic'||mode==='ten-minute-qualification','Browser encoder supports only legacy browser profiles; native10 requires the native encoder');
  const limits=qualificationLimits(mode);
  assert(mode==='diagnostic'||typeof onActiveDeadline==='function','Independent active browser cutoff required');
  assert(typeof evaluate==='function'&&typeof clockNow==='function','Private evaluator and bounded source clock required');

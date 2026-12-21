@@ -43,7 +43,7 @@ const stop=(reason='operator-stop')=>{
 const interrupt=()=>stop('operator-stop');
 process.once('SIGINT',interrupt);process.once('SIGTERM',interrupt);
 // Reserve the complete sequential shutdown path inside the absolute cutoff. This
-// intentional finite trial stop is NOT a successful 12000-frame qualification.
+// intentional finite trial stop is NOT a full configured-profile qualification.
 const cutoff=setTimeout(()=>{result.shutdown_reserve_started=true;stop('work-window-elapsed');},liveWorkWindowMs(selected.cutoffMonoMs,Number(process.hrtime.bigint()/1000n)/1000,trial.unit.stop_seconds));
 const startup=startupGate(Math.min(Number(process.hrtime.bigint()/1000n)/1000+150000,Number(BigInt(config.live_startup_deadline_us))/1000),()=>stop('startup-deadline'));
 try{
