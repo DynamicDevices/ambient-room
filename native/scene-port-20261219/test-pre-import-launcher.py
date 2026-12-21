@@ -2,6 +2,7 @@
 # Mandatory CI fixtures only. Never invoke main or a real grant/source/network.
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,28 @@ bootstrap=importlib.util.module_from_spec(spec);spec.loader.exec_module(bootstra
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_refusal_reports_safe_reason_and_source_location_without_launch(self):
+        output=io.StringIO()
+        try:
+            bootstrap.credit_from_page('unavailable','event123456','channel','credit')
+        except ValueError as error:
+            bootstrap.report_refusal(error,{'phase':'public-event-credit'},output)
+        result=json.loads(output.getvalue().split(': ',1)[1])
+        self.assertEqual(result['phase'],'public-event-credit')
+        self.assertEqual(result['error_type'],'ValueError')
+        self.assertEqual(result['reason'],'public event description unavailable')
+        self.assertEqual(result['location']['function'],'credit_from_page')
+        self.assertGreater(result['location']['line'],0)
+
+    def test_refusal_never_prints_untrusted_exception_or_subprocess_output(self):
+        secret='fixture-secret-must-not-appear'
+        for error in [ValueError(secret),RuntimeError(secret),
+                      subprocess.CalledProcessError(1,[secret],output=secret,stderr=secret)]:
+            output=io.StringIO()
+            bootstrap.report_refusal(error,{'phase':'signature-verification'},output)
+            self.assertNotIn(secret,output.getvalue())
+            self.assertNotIn('reason',json.loads(output.getvalue().split(': ',1)[1]))
+
     def test_bootstrap_and_sender_share_hash_bound_shutdown_paths(self):
         path=Path(__file__).with_name('live-shutdown-budget.json')
         config={'shutdown_budget':str(path),'sources':{str(path):hashlib.sha256(path.read_bytes()).hexdigest()}}
