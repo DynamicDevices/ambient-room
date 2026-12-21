@@ -131,6 +131,47 @@ class ContractTests(unittest.TestCase):
         self.assertIs(caught.exception,cleanup)
         writer.audio.close.assert_called_once()
 
+    def test_enter_refusal_survives_failing_audio_cleanup(self):
+        primary=AssertionError('rtmps://invalid/PRIVATE-KEY')
+        cleanup=OSError(32,'rtmps://invalid/PRIVATE-KEY')
+        class Streams:
+            @property
+            def audio(self):raise primary
+        audio=SimpleNamespace(streams=Streams(),close=Mock(side_effect=cleanup))
+        writer=object.__new__(sender.LiveWriter)
+        writer.config={'media_stage':'/unused-ci-fixture'}
+        writer.audio=None
+        writer.av=SimpleNamespace(open=Mock(return_value=audio))
+        try:
+            writer.__enter__()
+        except AssertionError as caught:
+            self.assertIs(caught,primary)
+            self.assertIs(caught.__cause__,cleanup)
+            record=sender.safe_failure_record(caught)
+        else:self.fail('startup refusal was suppressed')
+        audio.close.assert_called_once()
+        self.assertEqual(record['error_kind'],'assertion')
+        self.assertEqual(record['cause']['error_kind'],'os')
+        self.assertEqual(record['cause']['errno'],32)
+        self.assertNotIn('PRIVATE-KEY',json.dumps(record))
+        self.assertEqual(set(record),{'complete','phase','error','source_line','error_kind','errno','cause'})
+
+    def test_emitted_json_keeps_fixed_prefix_and_only_safe_details(self):
+        marker='rtmps://invalid/PRIVATE-KEY'
+        read_fd,write_fd=os.pipe()
+        try:
+            sender.emit_failure_record(write_fd,OSError(32,marker,marker))
+            raw=os.read(read_fd,4096)
+        finally:
+            os.close(write_fd);os.close(read_fd)
+        self.assertTrue(raw.startswith(b'{"complete":false,"phase":"native-live-sender","error":"refused-or-stopped",'))
+        self.assertTrue(raw.endswith(b'\n'))
+        record=json.loads(raw)
+        self.assertEqual(record,{'complete':False,'phase':'native-live-sender',
+                                'error':'refused-or-stopped','source_line':None,
+                                'error_kind':'os','errno':32})
+        self.assertNotIn(marker.encode(),raw)
+
     def test_address_family_order_does_not_change_exact_unit_permissions(self):
         expected={'RestrictAddressFamilies':'AF_UNIX AF_INET AF_INET6','MemoryMax':'536870912'}
         sender.require_unit_properties({'RestrictAddressFamilies':'AF_INET AF_INET6 AF_UNIX','MemoryMax':'536870912'},expected)

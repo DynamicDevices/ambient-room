@@ -83,6 +83,14 @@ def safe_failure_record(error):
     return record
 
 
+def emit_failure_record(failure_fd,error):
+    record=safe_failure_record(error)
+    details={key:record[key] for key in ('source_line','error_kind','errno','cause') if key in record}
+    # Keep the fixed wire prefix covered by the mandatory logging safety gate.
+    os.write(failure_fd,b'{"complete":false,"phase":"native-live-sender","error":"refused-or-stopped",'+
+             json.dumps(details,separators=(',',':')).encode('ascii')[1:]+b'\n')
+
+
 def shutdown_reserve(config):
     path=config['shutdown_budget'];raw=Path(path).read_bytes()
     assert hashlib.sha256(raw).hexdigest()==config['sources'][path], 'shutdown budget changed'
@@ -440,6 +448,6 @@ if __name__=='__main__':
     try:main()
     except BaseException as error:
         # Only the allowlisted record; never exception text or a traceback.
-        os.write(failure_fd,(json.dumps(safe_failure_record(error),separators=(',',':'))+'\n').encode('ascii'))
+        emit_failure_record(failure_fd,error)
         raise SystemExit(1)
     finally:os.close(failure_fd)
