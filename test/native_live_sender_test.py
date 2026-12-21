@@ -100,6 +100,39 @@ class ContractTests(unittest.TestCase):
             error=OSError();error.errno=number
             self.assertIsNone(sender.safe_failure_record(error)['errno'])
 
+    def test_refusal_reports_only_fixed_bound_module_label_and_deepest_line(self):
+        paths=[(SOURCE.parent/'local-media-peer.py','local-admission'),
+               (SOURCE.parents[2]/'scripts/guest/browser_room_transport.py','transport'),
+               (SOURCE.parents[2]/'scripts/guest/browser-room-peer.py','original-peer'),
+               (SOURCE.parents[2]/'scripts/guest/browser_qualification_media.py','media')]
+        marker='rtmps://invalid/PRIVATE-KEY'
+        for path,label in paths:
+            nested=compile('raise AssertionError(marker)',str(path),'exec')
+            outer=compile('exec(nested)',str(SOURCE),'exec')
+            try:exec(outer,{'nested':nested,'marker':marker})
+            except AssertionError as error:
+                record=sender.safe_failure_record(error)
+            self.assertEqual(record['source_line'],1)
+            self.assertEqual(record['failure_site'],{'module':label,'line':1})
+            read_fd,write_fd=os.pipe()
+            try:
+                # Exercise the fixed-prefix output, not just its safe dictionary.
+                try:exec(outer,{'nested':nested,'marker':marker})
+                except AssertionError as error:sender.emit_failure_record(write_fd,error)
+                emitted=json.loads(os.read(read_fd,4096))
+            finally:os.close(write_fd);os.close(read_fd)
+            self.assertEqual(emitted,record)
+            self.assertNotIn(str(path),json.dumps(emitted))
+            self.assertNotIn(marker,json.dumps(emitted))
+
+    def test_unlisted_traceback_path_is_not_serialised_or_labelled(self):
+        path='/private/PRIVATE-KEY.py'
+        try:exec(compile('raise ValueError("PRIVATE-KEY")',path,'exec'),{})
+        except ValueError as error:record=sender.safe_failure_record(error)
+        self.assertNotIn('failure_site',record)
+        self.assertIsNone(record['source_line'])
+        self.assertNotIn('PRIVATE-KEY',json.dumps(record))
+
     def test_mux_refusal_survives_failing_trailer_cleanup_and_audio_still_closes(self):
         writer=object.__new__(sender.LiveWriter)
         writer.output=Mock();writer.audio=Mock()
