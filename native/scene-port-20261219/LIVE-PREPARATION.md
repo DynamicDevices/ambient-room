@@ -131,13 +131,17 @@ The final renderer manifest binds the executable SHA-256, compiler SHA-256 and
 exact build arguments as well as the full source closure, guest and audio hashes.
 Old test/compile receipts alone do not establish live or audience acceptance.
 
-CI limitation: the portable native test compiles the parser/frustum/primitives,
-not the complete EGL/GLES/VAAPI renderer. Full renderer compilation currently
-uses the installed SDK on the admitted development host and exact-source build
-receipts; this is not CI GPU-source coverage or a renderer execution claim.
+CI compiles the portable parser/frustum/primitives and validates the checked-in
+`renderer-build-receipt.json` against every current renderer source/header and
+the complete recorded EGL/GLES/VAAPI/libav link arguments. The full renderer was
+compiled on the admitted development host using its existing installed SDK.
+Before recording the portable receipt, the actual retained binary SHA, eight
+source hashes and successful compiler-unit cleanup were independently checked
+against the original full receipts. Their hashes remain in the portable record.
+This is retained exact-source build evidence, not hosted renderer compilation,
+GPU execution or viewer acceptance.
 Adding SDK packages to hosted CI needs its own package-authority coverage.
-Keep this low-priority review finding visible rather than installing packages
-under the existing no-new-dependencies grant.
+Do not install packages under the existing no-new-dependencies grant.
 A full-renderer build matching the final renderer sources is an existing release
 prerequisite, enforced by `prepareNativeWorker` and its source/build bindings.
 Parser-only CI never satisfies that prerequisite. Hosted full-renderer CI
@@ -184,6 +188,16 @@ Hosted full-renderer/raster/font coverage remains deferred as described above;
 the exact-source full host build is still a preparation prerequisite. Near-expiry
 source staging can still refuse safely; preserve the existing floors/refusal
 and do not promise successful launch near expiry or retry unchanged.
+
+Review6437572660 on073529f: the workflow-permission claim conflicts with the
+successful source publications because reviewer and publisher are distinct.
+The workflow diff has nevertheless been removed. Repository CI setup writes
+the equivalent PYTHONDONTWRITEBYTECODE/PYTHONPYCACHEPREFIX settings through the
+existing runner's GITHUB_ENV file before the unchanged later Python step.
+CI checks both that export and the later interpreter's actual settings; it does
+not rerun both Python suites or change workflow/App permissions. The LOW full
+renderer finding uses the review's retained exact-source host-build alternative
+above. No SDK installation, renderer execution or production acceptance claimed.
 
 CI's isolated Paho import now uses an unchanged source-byte copy of the real
 installed CI dependency in a private, owned fixture. It does not chmod the
