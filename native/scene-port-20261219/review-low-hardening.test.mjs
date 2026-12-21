@@ -3,10 +3,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
-import {LIVE_INTERPRETER_UNSET,requireCleanLiveEnvironment,requireRunningLiveUnit} from './live-unit-contract.mjs';
+import {LIVE_INTERPRETER_UNSET,requireAddressFamilies,requireCleanLiveEnvironment,requireRunningLiveUnit} from './live-unit-contract.mjs';
 import {sourceOnlyPeer,sourceClosure} from './source-only-peer.mjs';
 import {nonMultiplexedSshArgs} from './local-source-connection.mjs';
 import {digest} from './guarded-unit.mjs';
+
+test('systemd family order is immaterial but the signed family set stays exact',async()=>{
+ const expected='AF_UNIX AF_INET AF_INET6';
+ requireAddressFamilies('AF_INET AF_INET6 AF_UNIX',expected);
+ requireAddressFamilies('AF_UNIX','AF_UNIX');
+ for(const actual of ['AF_UNIX','AF_INET AF_UNIX','AF_UNIX AF_INET AF_INET6 AF_PACKET','',undefined])assert.throws(()=>requireAddressFamilies(actual,expected));
+ assert.throws(()=>requireAddressFamilies('AF_UNIX AF_INET','AF_UNIX'));
+ const invocation='a'.repeat(32),unit={name:'ambient-room-native-live-ci.service',properties:{RestrictAddressFamilies:expected,MemoryMax:'536870912'}};
+ const state={RestrictAddressFamilies:'AF_INET AF_INET6 AF_UNIX',MemoryMax:'536870912',ActiveState:'active',SubState:'running',MainPID:'123',InvocationID:invocation,ControlGroup:'/user.slice/'+unit.name};
+ requireRunningLiveUnit(state,unit,{invocation});
+ assert.throws(()=>requireRunningLiveUnit({...state,MemoryMax:'1073741824'},unit,{invocation}));
+ assert.throws(()=>requireRunningLiveUnit({...state,RestrictAddressFamilies:expected+' AF_PACKET'},unit,{invocation}));
+ const guarded=await readFile(new URL('./guarded-unit.mjs',import.meta.url),'utf8');
+ assert.match(guarded,/requireAddressFamilies\(state\.RestrictAddressFamilies,families\)/);
+});
 import {runCommand} from './finite-io.mjs';
 const code=name=>readFile(new URL(name,import.meta.url),'utf8');
 

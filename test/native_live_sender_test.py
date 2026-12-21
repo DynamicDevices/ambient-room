@@ -23,6 +23,15 @@ sender=importlib.util.module_from_spec(spec);spec.loader.exec_module(sender)
 
 
 class ContractTests(unittest.TestCase):
+    def test_address_family_order_does_not_change_exact_unit_permissions(self):
+        expected={'RestrictAddressFamilies':'AF_UNIX AF_INET AF_INET6','MemoryMax':'536870912'}
+        sender.require_unit_properties({'RestrictAddressFamilies':'AF_INET AF_INET6 AF_UNIX','MemoryMax':'536870912'},expected)
+        for families in ['AF_UNIX','AF_INET AF_UNIX','AF_INET AF_INET6 AF_UNIX AF_PACKET','',None]:
+            with self.subTest(families=families),self.assertRaises(AssertionError):
+                sender.require_unit_properties({'RestrictAddressFamilies':families,'MemoryMax':'536870912'},expected)
+        with self.assertRaises(AssertionError):
+            sender.require_unit_properties({'RestrictAddressFamilies':'AF_INET AF_INET6 AF_UNIX','MemoryMax':'1073741824'},expected)
+
     def test_native_stderr_is_discarded_but_fixed_failure_record_survives(self):
         tree=ast.parse(SOURCE.read_text())
         helper=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='quiet_native_stderr')
