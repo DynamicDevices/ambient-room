@@ -12,7 +12,7 @@ import tempfile
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 spec=importlib.util.spec_from_file_location('bootstrap_ci',Path(__file__).with_name('pre-import-launcher.py'))
 bootstrap=importlib.util.module_from_spec(spec);spec.loader.exec_module(bootstrap)
@@ -50,6 +50,16 @@ class BoundaryTests(unittest.TestCase):
             path=Path(directory);trial,observed=self.studio_fixture(path)
             now=bootstrap.utc(observed['observed_at'])+1
             self.assertIn('description_sha256',bootstrap.verify_studio_preflight(trial,now=now))
+            for value in ['public','private']:
+                setup=json.loads(Path(trial['event_setup']['path']).read_text());setup['visibility']=value
+                raw=json.dumps(setup).encode();Path(trial['event_setup']['path']).write_bytes(raw);trial['event_setup']['sha256']=hashlib.sha256(raw).hexdigest()
+                changed={**observed,'visibility':value,'setup_receipt':trial['event_setup']}
+                raw=json.dumps(changed).encode();Path(trial['studio_preflight']['path']).write_bytes(raw);trial['studio_preflight']['sha256']=hashlib.sha256(raw).hexdigest()
+                with self.assertRaisesRegex(ValueError,'unlisted'):bootstrap.verify_studio_preflight({**trial,'destination':{**trial['destination'],'visibility':value}},now=now)
+            trial,observed=self.studio_fixture(path)
+            changed={**observed,'description':'GPL-3.0-or-later. '+trial['audience_credit']}
+            raw=json.dumps(changed).encode();Path(trial['studio_preflight']['path']).write_bytes(raw);trial['studio_preflight']['sha256']=hashlib.sha256(raw).hexdigest()
+            with self.assertRaisesRegex(ValueError,'credit'):bootstrap.verify_studio_preflight(trial,now=now)
             for key,value in [('event_id','wrong'),('channel_id','wrong'),('auto_start',True),('auto_stop',False),('description','no credit'),('observed_at','2026-12-21T11:00:00Z')]:
                 changed={**observed,key:value};raw=json.dumps(changed).encode();Path(trial['studio_preflight']['path']).write_bytes(raw);trial['studio_preflight']['sha256']=hashlib.sha256(raw).hexdigest()
                 with self.assertRaises(ValueError):bootstrap.verify_studio_preflight(trial,now=now)
@@ -81,6 +91,22 @@ class BoundaryTests(unittest.TestCase):
             with patch.object(bootstrap.os,'pidfd_open',side_effect=ProcessLookupError),patch.object(bootstrap.signal,'pidfd_send_signal') as send:
                 with self.assertRaises(ProcessLookupError):bootstrap.request_controller_stop(trial,config,digest)
                 send.assert_not_called()
+            config['live_launcher']={'node':str(Path(directory)/'node'),'controller':str(Path(directory)/'controller')}
+            trial['configuration']={'path':str(Path(directory)/'worker-config.json')}
+            config['sources']={config['live_launcher']['node']:'f'*64}
+            preimport=bootstrap.read_json(trial['launcher']['receipt']);preimport['controller_starttime_ticks']='42'
+            Path(trial['launcher']['receipt']).write_text(json.dumps(preimport))
+            base=MagicMock();base.__truediv__.side_effect=lambda key:{'status':SimpleNamespace(read_text=lambda:'Uid:\t'+('\t'.join([str(os.getuid())]*4))+'\n'),'exe':SimpleNamespace(resolve=lambda:Path(config['live_launcher']['node']).resolve()),'cmdline':SimpleNamespace(read_bytes=lambda:('\0'.join([config['live_launcher']['node'],'--max-old-space-size=256',config['live_launcher']['controller'],trial['configuration']['path']])+'\0').encode())}[key]
+            real_path=Path
+            for identity in ['42','different-start-time']:
+                with patch.object(bootstrap,'Path',side_effect=lambda p:base if str(p)=='/proc/123' else real_path(p)),patch.object(bootstrap,'process_starttime',return_value=identity),patch.object(bootstrap,'sha',return_value='f'*64),patch.object(bootstrap.os,'pidfd_open',return_value=77),patch.object(bootstrap.os,'close') as close,patch.object(bootstrap.signal,'pidfd_send_signal') as send:
+                    if identity=='42':
+                        bootstrap.request_controller_stop(trial,config,digest)
+                        send.assert_called_once_with(77,bootstrap.signal.SIGTERM)
+                    else:
+                        with self.assertRaisesRegex(ValueError,'process identity'):bootstrap.request_controller_stop(trial,config,digest)
+                        send.assert_not_called()
+                    close.assert_called_once_with(77)
 
     def test_refusal_reports_safe_reason_and_source_location_without_launch(self):
         output=io.StringIO()
@@ -94,6 +120,26 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(result['reason'],'public event description unavailable')
         self.assertEqual(result['location']['function'],'credit_from_page')
         self.assertGreater(result['location']['line'],0)
+        for reason in ['actual Studio evidence required','signed setup association required','current production startup required','fresh Studio ingest required','controller process identity required','unlisted Studio visibility required']:
+            output=io.StringIO();bootstrap.report_refusal(ValueError(reason),{'phase':'fixture'},output)
+            self.assertEqual(json.loads(output.getvalue().split(': ',1)[1])['reason'],reason)
+
+    def test_main_public_refusals_stop_after_authentication_not_before(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);config_path=root/'worker-config.json';digest='d'*64
+            launcher={'path':str(Path(bootstrap.__file__).absolute()),'sha256':'a'*64,'controller':str(root/'controller.mjs'),'receipt':str(root/'pre-import-verified.json')}
+            config={'output':str(root),'live_launcher':launcher,'sources':{launcher['path']:'a'*64,launcher['controller']:'a'*64}}
+            raw=json.dumps(config).encode();raw_hash=hashlib.sha256(raw).hexdigest()
+            trial={'launcher':launcher,'controller':{'path':launcher['controller'],'sha256':'a'*64},'configuration':{'path':str(config_path),'sha256':raw_hash},'source_closure':config['sources'],'cutoff_utc':'2099-01-01T00:00:00Z'}
+            grant={'resources':{'native_live_trial':trial}}
+            selected=(config_path,raw,config,grant,trial,digest,True,{})
+            for failure in ['closure','time']:
+                with patch.object(bootstrap,'read_authenticated_trial',return_value=selected),patch.object(bootstrap,'shutdown_reserve',return_value=149),patch.object(bootstrap,'verify_closure',side_effect=ValueError('fixture closure')),patch.object(bootstrap.time,'monotonic',side_effect=[100,99] if failure=='closure' else [100,251]),patch.object(bootstrap.signal,'signal'),patch.object(bootstrap.signal,'setitimer'),patch.object(bootstrap,'request_controller_stop') as stop:
+                    with self.assertRaises((ValueError,TimeoutError)):bootstrap.main()
+                    stop.assert_called_once_with(trial,config,digest)
+            with patch.object(bootstrap,'read_authenticated_trial',side_effect=ValueError('unauthenticated')),patch.object(bootstrap,'request_controller_stop') as stop:
+                with self.assertRaises(ValueError):bootstrap.main()
+                stop.assert_not_called()
 
     def test_refusal_never_prints_untrusted_exception_or_subprocess_output(self):
         secret='fixture-secret-must-not-appear'

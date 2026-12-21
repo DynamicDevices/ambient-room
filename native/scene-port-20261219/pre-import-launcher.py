@@ -105,10 +105,11 @@ def verify_studio_preflight(trial,now=None):
     for key in ['event_id','channel_id','studio_url','visibility','auto_start','auto_stop']:
         if observed.get(key)!=expected[key] or setup.get(key)!=expected[key]:raise ValueError('Studio event or setting mismatch')
     if observed.get('auto_start') is not False or observed.get('auto_stop') is not True:raise ValueError('manual Go live and automatic stop required')
+    if observed.get('visibility')!='unlisted':raise ValueError('unlisted Studio visibility required')
     if setup.get('created') is not True or setup.get('description_readback_verified') is not True:raise ValueError('signed setup association required')
     if observed.get('channel_association')!='signed-setup-and-current-studio' or observed.get('setup_receipt')!=trial['event_setup']:raise ValueError('signed setup association required')
     description=observed.get('description')
-    if not isinstance(description,str) or trial['audience_credit'] not in description or 'GPL-3.0-or-later' not in description:raise ValueError('Studio audience credit missing')
+    if not isinstance(description,str) or trial['audience_credit'] not in description or 'GPL-3.0-or-later' not in description or 'original stereo music' not in description.casefold():raise ValueError('Studio audience credit missing')
     if not 0<=now-utc(observed['observed_at'])<=150:raise ValueError('fresh Studio readback required')
     if observed.get('evidence')!=trial['studio_evidence']:raise ValueError('Studio evidence binding mismatch')
     for binding in trial['studio_evidence'].values():
@@ -218,6 +219,15 @@ def report_refusal(error, progress, stream):
         'public event metadata unavailable', 'fresh Studio readback required',
         'Studio audience credit missing', 'Studio event or setting mismatch',
         'actual Studio ingest required', 'current ingest invocation required',
+        'actual Studio evidence required', 'signed setup association required',
+        'current production startup required', 'actual first-frame startup required',
+        'fresh Studio ingest required', 'controller process identity required',
+        'unlisted Studio visibility required', 'Studio evidence binding mismatch',
+        'Studio ingest identity mismatch', 'actual Studio ingest evidence required',
+        'explicit Studio-first production approval required',
+        'exact post-ingest evidence paths required', 'exact Studio evidence required',
+        'manual Go live and automatic stop required', 'evidence JSON bound',
+        'evidence binding changed', 'unit evidence bound',
         'production preflight whole deadline', 'production window closed',
         'insufficient preflight and shutdown window',
     }
@@ -239,8 +249,7 @@ def report_refusal(error, progress, stream):
     print('Production bootstrap refused: ' + json.dumps(result, ensure_ascii=True), file=stream)
 
 
-def main(progress=None):
-    progress = {} if progress is None else progress
+def read_authenticated_trial(progress):
     progress['phase'] = 'configuration'
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
         raise RuntimeError('isolated no-site non-optimised bootstrap required')
@@ -267,6 +276,28 @@ def main(progress=None):
     if trial['actor']!=actor or grant['authority']['subject']!=actor['subject']:raise ValueError('wrong production actor')
     if trial['configuration']!={'path':str(config_path),'sha256':hashlib.sha256(raw).hexdigest()}:raise ValueError('configuration changed')
     if trial['source_closure']!=config['sources']:raise ValueError('exact source closure required')
+    return config_path,raw,config,grant,trial,digest,public_mode,env
+
+
+def main(progress=None):
+    progress = {} if progress is None else progress
+    # Never signal a workload using unauthenticated configuration. Once the
+    # signature, actor and exact configuration are established, EVERY later
+    # public-mode refusal must request verified owned-controller cleanup.
+    selected=read_authenticated_trial(progress)
+    config_path,raw,config,grant,trial,digest,public_mode,env=selected
+    try:
+        return run_authenticated_trial(*selected,progress)
+    except BaseException:
+        signal.setitimer(signal.ITIMER_REAL,0)
+        if public_mode:
+            try:request_controller_stop(trial,config,digest)
+            except BaseException:print('Owned controller stop could not be verified; reconcile exact unit cleanup',file=sys.stderr)
+        raise
+    finally:signal.setitimer(signal.ITIMER_REAL,0)
+
+
+def run_authenticated_trial(config_path,raw,config,grant,trial,digest,public_mode,env,progress):
     reserve=shutdown_reserve(config)
     preflight_end=time.monotonic()+min(150,utc(trial['cutoff_utc'])-time.time()-reserve)
     def expired(*_):raise TimeoutError('production preflight whole deadline')
@@ -305,12 +336,7 @@ def main(progress=None):
         remaining=min(10,preflight_end-time.monotonic())
         if remaining<=0:raise ValueError('insufficient preflight and shutdown window')
         signal.setitimer(signal.ITIMER_REAL,remaining)
-        try:verify_post_ingest_public(trial,config,digest)
-        except BaseException:
-            try:request_controller_stop(trial,config,digest)
-            except BaseException:print('Owned controller stop could not be verified; reconcile exact unit cleanup',file=sys.stderr)
-            raise
-        finally:signal.setitimer(signal.ITIMER_REAL,0)
+        verify_post_ingest_public(trial,config,digest)
         return
     progress['phase']='studio-preflight'
     try:studio=verify_studio_preflight(trial)

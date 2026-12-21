@@ -89,12 +89,14 @@ remain available beyond trial cutoff plus the shared cleanup reserve, using the
 earlier restoration START, not restoration completion. Retained proof requires
 actual successful nested build/native/decode receipts and matching executable.
 
-The bootstrap also refuses transmission without an actual matching public event
-description containing the Hans credit. ONE bounded, credential-free HTTPS GET
-of the exact `www.youtube.com/watch?v=EVENT` URL must be separately included in
-the final production grant/posture review. It rejects redirects, oversized or
-unparseable pages, wrong event/channel and missing credit. No public page read,
-YouTube API operation or broadcast is authorised or performed by DEV preparation.
+Before transmission the bootstrap requires fresh bound Studio evidence with
+literal unlisted visibility and the accepted original stereo music/GPL/Hans
+description. After actual first-frame acceptance and Studio ingest, ONE bounded,
+credential-free HTTPS GET of the exact `www.youtube.com/watch?v=EVENT` URL must
+pass before Go live. This order and read require separate exact production
+approval. Redirects, oversized/unparseable pages, wrong identity or missing
+public credit refuse Go live and request verified owned-controller cleanup.
+No public read, YouTube operation or broadcast is performed by DEV preparation.
 Required CI uses local fixtures only. Full-renderer CI compilation remains the
 explicit LOW limitation below; no dependency installation is performed.
 
