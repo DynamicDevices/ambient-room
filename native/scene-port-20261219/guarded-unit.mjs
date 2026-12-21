@@ -7,7 +7,7 @@ import {once} from 'node:events';
 import {createHash,randomBytes} from 'node:crypto';
 import {hostname,userInfo} from 'node:os';
 import {verifyLiveProduction} from './live-production-authority.mjs';
-import {WorkerWireBudget} from './worker-wire-budget.mjs';
+import {WorkerWireBudget,signedEncodedVideoLimit} from './worker-wire-budget.mjs';
 import {abortable,onAbort,writeBytes,runCommand,terminateChild,deadlineSignal} from './finite-io.mjs';
 import {developmentProposal,developmentDigest,executionSubject,authorityVerifier,requireRuntimeSelection} from './runtime-selection.mjs';
 import {requireAuthorityWindow} from './authority-window.mjs';
@@ -67,7 +67,7 @@ export async function guardedUnit({out,name,tool,args,seconds=170,wholeDeadlineM
   for(const [path,hash]of Object.entries(config.sources))assert.equal(sha(await readFile(path)),hash,path);
  }
  if(encodedVideo)assert((sharedWorker||generatedBuild&&['--scene-encode-probe','--scene-headroom','--scene-perspective-preview','--scene-state-probe','--scene-state-headroom','--scene-live-diagnostic','--scene-live-qualification'].includes(args[0]))&&outputPath,'Only explicit owned encoded scene modes get the signed cumulative video bound');
- const rawOutputBound=encodedVideo?grant.resources.native_renderer.media.cumulative_encoded_video_bytes_max:16777216;
+ const rawOutputBound=encodedVideo?signedEncodedVideoLimit(grant):16777216;
  const wireBudget=sharedWorker?new WorkerWireBudget(sharedFrames,rawOutputBound):null;
  const outputBound=wireBudget?.maximumWireBytes??rawOutputBound;
  const unit=production?.trial.unit.name??'ambient-room-native-encode-20261218-'+name+'-'+randomBytes(5).toString('hex')+'.service';
