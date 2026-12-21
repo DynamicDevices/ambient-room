@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {NativeLiveAdmission} from './native-live-admission.mjs';
+import {sharedWorkerFrameLimit} from './guarded-unit.mjs';
 import {Native20PacketInbox,Native10PacketInbox} from './native-20fps-packets.mjs';
 import {adler0} from './native-packet-inbox-10fps-20261218.mjs';
 import {roomSource} from '../../public/room-contract.js';
@@ -37,6 +38,12 @@ test('native10 admits6000 distinct100ms frames with unchanged source/clock/ACK g
   f.a.targetAck({sequence:i,pts_us:i*100000,lag_ms:1});
  }
  assert.equal(f.a.finish(6000).frames,6000);assert.equal(f.clocks,6000*4);
+});
+test('the actual shared-worker gate admits native10 and rejects unknown modes',()=>{
+ assert.equal(sharedWorkerFrameLimit(NATIVE10_MODE),6000);
+ assert.equal(sharedWorkerFrameLimit('ten-minute-qualification'),12000);
+ assert.equal(sharedWorkerFrameLimit('diagnostic'),320);
+ for(const mode of [undefined,null,'native10','unbounded',6000])assert.throws(()=>sharedWorkerFrameLimit(mode));
 });
 test('ten-fps packet decoder refuses20fps metadata rather than retiming it',()=>{
  const inbox=new Native10PacketInbox({onPacket:()=>assert.fail('wrong cadence emitted')});

@@ -385,6 +385,15 @@ def mux_decode(stage, frames, mode='diagnostic'):
     return result
 
 
+def peer_phase_seconds(mode, phase):
+    from browser_room_transport import qualification_limits
+    limits=qualification_limits(mode)
+    require(phase in ('startup','active','finish'),'known peer phase required')
+    if phase=='startup':return 180 if mode=='diagnostic' else 150
+    if mode=='diagnostic':return None
+    return limits['active_seconds'] if phase=='active' else 150
+
+
 def run(stage):
     os.umask(0o077)
     result={'schema':1,'complete':False,'actual_state':True,'live_admission':False,'phase':'closure'}
@@ -397,12 +406,13 @@ def run(stage):
         require(admitted_grant(closure),'wrong action-bound subject/grant')
         from browser_room_transport import qualification_limits
         mode=closure.get('mode','diagnostic');limits=qualification_limits(mode);result['mode']=mode
+        long_profile=mode!='diagnostic'
         parsed_expiry=datetime.datetime.fromisoformat(closure['expires_at'].replace('Z','+00:00'))
         require(parsed_expiry.tzinfo is not None,'timezone-aware signed expiry required')
         expiry=parsed_expiry.timestamp()
         require(time.time()+limits['guest_seconds']+10<expiry,'insufficient grant/teardown window')
         whole_end=min(trial_started+limits['guest_seconds'],time.monotonic()+expiry-time.time()-2)
-        deadline=PeerDeadline(expiry,150 if mode=='ten-minute-qualification' else 180);deadline.arm()
+        deadline=PeerDeadline(expiry,peer_phase_seconds(mode,'startup'));deadline.arm()
         for name,expected in closure['files'].items():
             path=stage/name;info=path.stat()
             require(path.parent==stage and not path.is_symlink() and info.st_uid==0 and not info.st_mode&0o022,'source ownership drift')
@@ -424,7 +434,7 @@ def run(stage):
         with DeadlineFIFO(stage/'out.fifo','w',deadline.remaining) as output,DeadlineFIFO(stage/'in.fifo','r',deadline.remaining) as incoming:
             header,payload=read_packet(incoming);command_header(header,'start');require(not payload,'start required')
             result['phase']='prepare-accepted-audio';audio_metadata=prepare_audio(stage,mode)
-            if mode=='ten-minute-qualification':
+            if long_profile:
                 from browser_qualification_media import public_audio_metadata
             password=(Path(os.environ['CREDENTIALS_DIRECTORY'])/'mqtt-password').read_text().strip()
             observer=RoomSubscriber(**config,password=password);password=None
@@ -458,7 +468,7 @@ def run(stage):
             result['source_freshness_acceptance']=True;result['disconnect_reconnect_acceptance']=True
             write_packet(output,{'schema':1,'kind':'ready','fresh_channels':len(recovered['records']),
                                  'optional_colour_absent':not any(row['channel']=='cheerlights.color' for row in recovered['records']),
-                                 'reconnected':True},json.dumps(public_audio_metadata(audio_metadata,0) if mode=='ten-minute-qualification' else audio_metadata,separators=(',',':')).encode())
+                                 'reconnected':True},json.dumps(public_audio_metadata(audio_metadata,0,mode=mode) if long_profile else audio_metadata,separators=(',',':')).encode())
             result['phase']='paired-real-video'
             receiver=None;rows=[];anchor_wall=time.time();anchor_mono=time.monotonic()
             with (stage/'results/actual.h264').open('xb') as video:
@@ -480,7 +490,8 @@ def run(stage):
                             require(receiver is None,'single video origin required')
                             result['video_resources_before']=resource_usage(group)
                             origin=time.monotonic()
-                            if mode=='ten-minute-qualification':deadline.end=min(whole_end,origin+limits['active_seconds'])
+                            active_seconds=peer_phase_seconds(mode,'active')
+                            if active_seconds is not None:deadline.end=min(whole_end,origin+active_seconds)
                             receiver=VideoReceiver(closure['renderer_binding_sha256'],origin,mode=mode)
                         require(receiver is not None,'video origin required')
                         snapshot=observer.snapshot();raw=json.dumps(snapshot,separators=(',',':'),allow_nan=False).encode()
@@ -494,18 +505,19 @@ def run(stage):
                             row=receiver.admit(frame_header,frame_payload,now_ms=time.time()*1000,mono=time.monotonic(),connected=observer.state.connected)
                             video.write(frame_payload);rows.append({**frame_header,**row});admitted.append(row)
                         if kind=='video':
-                            extra={'audio_levels':public_audio_metadata(audio_metadata,receiver.sequence)['levels']} if mode=='ten-minute-qualification' else {}
+                            extra={'audio_levels':public_audio_metadata(audio_metadata,receiver.sequence,mode=mode)['levels']} if long_profile else {}
                             write_packet(output,{'schema':1,'kind':'ack',**admitted[0],**extra})
                         else:
                             snapshot=observer.snapshot();raw=json.dumps(snapshot,separators=(',',':'),allow_nan=False).encode()
                             key=receiver.remember(raw,time.time()*1000)
-                            extra={'audio_levels':public_audio_metadata(audio_metadata,receiver.sequence)['levels']} if mode=='ten-minute-qualification' else {}
+                            extra={'audio_levels':public_audio_metadata(audio_metadata,receiver.sequence,mode=mode)['levels']} if long_profile else {}
                             write_packet(output,{'schema':1,'kind':'batch_ack','frames':admitted,'observation_sha256':key,**extra},raw)
                     elif kind=='finish':
                         command_header(header,'finish',frames=limits['frames'])
                         require(not payload and receiver is not None,'complete finite finish required')
                         result.update(receiver.finish(limits['frames']))
-                        if mode=='ten-minute-qualification':deadline.end=min(whole_end,time.monotonic()+150)
+                        final_seconds=peer_phase_seconds(mode,'finish')
+                        if final_seconds is not None:deadline.end=min(whole_end,time.monotonic()+final_seconds)
                         break
                     else:raise ValueError('unsupported paired command')
             close_observer(observer,deadline)

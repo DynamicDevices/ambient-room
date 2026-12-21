@@ -52,7 +52,7 @@ int main(){try{
  check(valid(13,3)&&valid(segments,2)&&valid(strip,3)&&valid(loop,4)&&valid(sprite,6),"Valid native primitive refused");
  check(!valid(13,2)&&!valid(segments,3)&&!valid(strip,1)&&!valid(loop,0)&&!valid(sprite,4)&&!valid(strip|loop,4)&&!valid(32768,3),"Invalid native primitive accepted");
  std::cout<<"NATIVE_PRIMITIVE_TESTS_PASS count=12\n";
- for(const char* mode:{"--scene-live-diagnostic","--scene-live-qualification","--scene-state-probe","--scene-state-headroom"})check(!ambient_profile::perspectivePreview(mode),"Live/dynamic output narrowed to perspective");
+ for(const char* mode:{"--scene-live-diagnostic","--scene-live-qualification","--scene-live-native10-qualification","--scene-state-probe","--scene-state-headroom"})check(!ambient_profile::perspectivePreview(mode),"Live/dynamic output narrowed to perspective");
  check(ambient_profile::perspectivePreview("--scene-perspective-preview"),"Explicit perspective diagnostic unavailable");
- std::cout<<"NATIVE_PROJECTION_TESTS_PASS count=5\n";return 0;
+ std::cout<<"NATIVE_PROJECTION_TESTS_PASS count=6\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}}

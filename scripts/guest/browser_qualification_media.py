@@ -101,12 +101,17 @@ def prepare_long_audio(stage, save, copy_stream, measured_levels):
     return result
 
 
-def public_audio_metadata(metadata, sequence):
+def public_audio_metadata(metadata, sequence, mode='ten-minute-qualification'):
     # Keep every response inside the original metadata/message guard. The full
     # measured level table is private on disk, never one cumulative CDP packet.
-    require(type(sequence) is int and 0<=sequence<=12000,'bounded player level sequence required')
+    from browser_room_transport import qualification_limits, frame_duration_us
+    limits=qualification_limits(mode)
+    require(mode!='diagnostic','long-profile public metadata required')
+    require(type(sequence) is int and 0<=sequence<=limits['frames'],'bounded player level sequence required')
+    # Measurements remain20Hz; select at each admitted VIDEO-frame time.
+    stride=20//(1000000//frame_duration_us(mode));index=sequence*stride
     result={k:metadata[k] for k in ['accepted_audio_sha256','duration_seconds','cycle_samples','cycle_sample_rate']}
-    result['levels']=metadata['levels'][sequence:sequence+4]
+    result['levels']=metadata['levels'][index:index+4*stride:stride]
     require(len(json.dumps(result).encode())<=16384,'bounded soundtrack metadata required')
     return result
 
