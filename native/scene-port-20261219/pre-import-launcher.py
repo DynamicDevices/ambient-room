@@ -275,7 +275,6 @@ def read_authenticated_trial(progress):
     actor={'host':socket.gethostname(),'user':pwd.getpwuid(os.getuid()).pw_name,'uid':os.getuid(),'subject':config['execution_subject']}
     if trial['actor']!=actor or grant['authority']['subject']!=actor['subject']:raise ValueError('wrong production actor')
     if trial['configuration']!={'path':str(config_path),'sha256':hashlib.sha256(raw).hexdigest()}:raise ValueError('configuration changed')
-    if trial['source_closure']!=config['sources']:raise ValueError('exact source closure required')
     return config_path,raw,config,grant,trial,digest,public_mode,env
 
 

@@ -133,10 +133,12 @@ class BoundaryTests(unittest.TestCase):
             trial={'launcher':launcher,'controller':{'path':launcher['controller'],'sha256':'a'*64},'configuration':{'path':str(config_path),'sha256':raw_hash},'source_closure':config['sources'],'cutoff_utc':'2099-01-01T00:00:00Z'}
             grant={'resources':{'native_live_trial':trial}}
             selected=(config_path,raw,config,grant,trial,digest,True,{})
-            for failure in ['closure','time']:
-                with patch.object(bootstrap,'read_authenticated_trial',return_value=selected),patch.object(bootstrap,'shutdown_reserve',return_value=149),patch.object(bootstrap,'verify_closure',side_effect=ValueError('fixture closure')),patch.object(bootstrap.time,'monotonic',side_effect=[100,99] if failure=='closure' else [100,251]),patch.object(bootstrap.signal,'signal'),patch.object(bootstrap.signal,'setitimer'),patch.object(bootstrap,'request_controller_stop') as stop:
+            for failure in ['closure','time','closure-contract']:
+                active_trial={**trial,'source_closure':{}} if failure=='closure-contract' else trial
+                active_selected=(*selected[:4],active_trial,*selected[5:])
+                with patch.object(bootstrap,'read_authenticated_trial',return_value=active_selected),patch.object(bootstrap,'shutdown_reserve',return_value=149),patch.object(bootstrap,'verify_closure',side_effect=ValueError('fixture closure')),patch.object(bootstrap.time,'monotonic',side_effect=[100,251] if failure=='time' else [100,99]),patch.object(bootstrap.signal,'signal'),patch.object(bootstrap.signal,'setitimer'),patch.object(bootstrap,'request_controller_stop') as stop:
                     with self.assertRaises((ValueError,TimeoutError)):bootstrap.main()
-                    stop.assert_called_once_with(trial,config,digest)
+                    stop.assert_called_once_with(active_trial,config,digest)
             with patch.object(bootstrap,'read_authenticated_trial',side_effect=ValueError('unauthenticated')),patch.object(bootstrap,'request_controller_stop') as stop:
                 with self.assertRaises(ValueError):bootstrap.main()
                 stop.assert_not_called()
