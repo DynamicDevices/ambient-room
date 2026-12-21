@@ -22,6 +22,8 @@ import sys
 import tempfile
 import threading
 import time
+if sys.flags.optimize:
+    raise RuntimeError('Python optimisation is forbidden for source admission')
 
 # The protected stage deliberately has no directory-list permission for the
 # worker (0711). FileFinder scans directory names, so normal sibling imports
@@ -33,15 +35,26 @@ def validate_stage(stage):
         raise PermissionError('root-owned execute-only0711 diagnostic stage required')
 
 
+def admitted_grant(closure):
+    current='eb583eea32038786105da1bb2771077860da52265bf1c6c75056e690b2caf644'
+    legacy='2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078'
+    mode=closure.get('mode','diagnostic')
+    return (closure.get('subject')=='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e'
+            and (mode=='ten-minute-qualification' and closure.get('proposal_sha256')==current
+                 or mode=='diagnostic' and closure.get('proposal_sha256') in (legacy,current)))
+
+
 def load_frozen_modules(stage):
     validate_stage(stage)
     path=stage/'closure.json';info=path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
         raise PermissionError('protected closure required')
     closure=json.loads(path.read_bytes())
-    if closure['proposal_sha256']!='2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078' or closure['subject']!='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e':
+    if not admitted_grant(closure):
         raise PermissionError('exact diagnostic grant required')
-    for name in ['lamp_state','room_state','lamp_mqtt','room_mqtt','browser_room_transport']:
+    names=['lamp_state','room_state','lamp_mqtt','room_mqtt','browser_room_transport']
+    if closure.get('mode')=='ten-minute-qualification':names.append('browser_qualification_media')
+    for name in names:
         path=stage/(name+'.py');info=path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022 or hashlib.sha256(path.read_bytes()).hexdigest()!=closure['files'][name+'.py']:
             raise PermissionError('frozen module binding changed')
@@ -181,15 +194,17 @@ def complete_result(output, path, result):
     result.update(complete=True,phase='complete')
     try:
         save(path,result)
-        write_packet(output,{'schema':1,'kind':'complete','frames':320,'full_decode':True,'stereo':True})
+        write_packet(output,{'schema':1,'kind':'complete','frames':result.get('frames',320),'full_decode':True,'stereo':True})
     except Exception:
         result['complete']=False
         save(path,result,failure=True)
         raise
 
 
-def video_packet_timing(index, ticks):
-    require(type(index) is int and 0<=index<320,'finite video sequence required')
+def video_packet_timing(index, ticks, mode='diagnostic'):
+    from browser_room_transport import qualification_limits
+    maximum=qualification_limits(mode)['frames']
+    require(type(index) is int and 0<=index<maximum,'finite video sequence required')
     require(type(ticks) is int and ticks>0,'positive demuxed video duration required')
     return index*ticks,Fraction(1,20*ticks)
 
@@ -243,7 +258,9 @@ def measured_levels(path, frames=320):
                     if 0<=bucket<frames:levels[bucket][channel]=max(levels[bucket][channel],abs(value))
     require(any(max(row)>0 for row in levels),'actual measured music missing')
     # Explicit measurement quantisation, not synthetic motion or a pass tolerance.
-    return [[round(value,6) for value in row] for row in levels]
+    # AAC reconstruction can overshoot digital full scale. Display meters
+    # saturate at1; this does not change the decoded or transmitted soundtrack.
+    return [[round(min(1.,value),6) for value in row] for row in levels]
 
 
 def copy_stream(output, stream):
@@ -253,7 +270,12 @@ def copy_stream(output, stream):
     return modern(stream) if callable(modern) else output.add_stream(template=stream)
 
 
-def prepare_audio(stage):
+def prepare_audio(stage, mode='diagnostic'):
+    from browser_room_transport import qualification_limits
+    qualification_limits(mode)
+    if mode=='ten-minute-qualification':
+        from browser_qualification_media import prepare_long_audio
+        return prepare_long_audio(stage,save,copy_stream,measured_levels)
     import av
     target=stage/'results/audio-timeline.m4a'
     with av.open(str(stage/'accepted.m4a')) as source:
@@ -277,37 +299,42 @@ def prepare_audio(stage):
     return result
 
 
-def mux_decode(stage, frames):
+def mux_decode(stage, frames, mode='diagnostic'):
     import av
-    require(type(frames) is int and 0<frames<=320,'finite frame count required')
+    from browser_room_transport import qualification_limits
+    require(type(frames) is int and 0<frames<=qualification_limits(mode)['frames'],'finite frame count required')
     result = {}
     seconds = Fraction(frames,20)
     target=stage/'results/preview.mp4'
-    with av.open(str(stage/'results/actual.h264'), format='h264', options={'framerate':'20'}) as video_in, av.open(str(stage/'results/audio-timeline.m4a')) as audio_in:
-        require(len(video_in.streams.video)==1 and len(audio_in.streams.audio)==1,'one actual video/audio stream required')
-        vi,ai=video_in.streams.video[0],audio_in.streams.audio[0]
-        require(vi.codec_context.name=='h264' and vi.codec_context.width==1920 and vi.codec_context.height==1080,'actual1080p AVC required')
-        require(ai.codec_context.name=='aac' and ai.codec_context.channels==2,'accepted stereo AAC required')
-        vi.codec_context.thread_count=1;ai.codec_context.thread_count=1
-        video_packets=[packet for packet in video_in.demux(vi) if packet.size]
-        audio_packets=[packet for packet in audio_in.demux(ai) if packet.size and packet.pts is not None and packet.dts is not None]
-        require(len(video_packets)==frames and audio_packets,'complete demux required')
-        timeline=audio_timeline(audio_packets,seconds)
-        with av.open(str(target),'w',format='mp4',options={'movflags':'+faststart'}) as output:
-            vo=copy_stream(output,vi);ao=copy_stream(output,ai)
-            vo.time_base=Fraction(1,20);schedule=[]
-            for index,original in enumerate(video_packets):
-                # Raw AnnexB VUI can advertise1200000fps. The admitted chunks
-                # explicitly carry50ms/frame; express that recorded duration
-                # using the packet's read-only duration ticks, not the VUI rate.
-                timestamp,base=video_packet_timing(index,original.duration)
-                packet=original;packet.pts=packet.dts=timestamp
-                packet.time_base=base;packet.stream=vo
-                schedule.append((Fraction(index,20),0,packet))
-            for when,pts,dts,packet in timeline:
-                packet.pts=pts;packet.dts=dts;packet.stream=ao
-                schedule.append((when,1,packet))
-            for _,_,packet in sorted(schedule,key=lambda item:(item[0],item[1])):output.mux(packet)
+    if mode=='ten-minute-qualification':
+        from browser_qualification_media import mux_long
+        mux_long(stage,frames,copy_stream,video_packet_timing)
+    else:
+        with av.open(str(stage/'results/actual.h264'), format='h264', options={'framerate':'20'}) as video_in, av.open(str(stage/'results/audio-timeline.m4a')) as audio_in:
+            require(len(video_in.streams.video)==1 and len(audio_in.streams.audio)==1,'one actual video/audio stream required')
+            vi,ai=video_in.streams.video[0],audio_in.streams.audio[0]
+            require(vi.codec_context.name=='h264' and vi.codec_context.width==1920 and vi.codec_context.height==1080,'actual1080p AVC required')
+            require(ai.codec_context.name=='aac' and ai.codec_context.channels==2,'accepted stereo AAC required')
+            vi.codec_context.thread_count=1;ai.codec_context.thread_count=1
+            video_packets=[packet for packet in video_in.demux(vi) if packet.size]
+            audio_packets=[packet for packet in audio_in.demux(ai) if packet.size and packet.pts is not None and packet.dts is not None]
+            require(len(video_packets)==frames and audio_packets,'complete demux required')
+            timeline=audio_timeline(audio_packets,seconds)
+            with av.open(str(target),'w',format='mp4',options={'movflags':'+faststart'}) as output:
+                vo=copy_stream(output,vi);ao=copy_stream(output,ai)
+                vo.time_base=Fraction(1,20);schedule=[]
+                for index,original in enumerate(video_packets):
+                    # Raw AnnexB VUI can advertise1200000fps. The admitted chunks
+                    # explicitly carry50ms/frame; express that recorded duration
+                    # using the packet's read-only duration ticks, not the VUI rate.
+                    timestamp,base=video_packet_timing(index,original.duration)
+                    packet=original;packet.pts=packet.dts=timestamp
+                    packet.time_base=base;packet.stream=vo
+                    schedule.append((Fraction(index,20),0,packet))
+                for when,pts,dts,packet in timeline:
+                    packet.pts=pts;packet.dts=dts;packet.stream=ao
+                    schedule.append((when,1,packet))
+                for _,_,packet in sorted(schedule,key=lambda item:(item[0],item[1])):output.mux(packet)
     timestamps=[];first=None
     with av.open(str(target)) as media:
         require(len(media.streams.video)==1 and len(media.streams.audio)==1,'combined streams missing')
@@ -338,7 +365,7 @@ def mux_decode(stage, frames):
             count+=1;samples+=frame.samples
     coverage.finish(Fraction(frames,20))
     require(count>0 and all(value>0 for value in energy),'both audio channels must contain actual sound')
-    require(measured_levels(target)==json.loads((stage/'results/audio.json').read_bytes())['levels'],'decoded soundtrack/player measurement mismatch')
+    require(measured_levels(target,frames)==json.loads((stage/'results/audio.json').read_bytes())['levels'],'decoded soundtrack/player measurement mismatch')
     result.update(full_decode=True,decoded_video_frames=frames,width=1920,height=1080,video_fps=20,
                   decoded_audio_frames=count,decoded_audio_samples=samples,sample_rate=sample_rate,
                   decoded_audio_start_seconds=float(coverage.start),decoded_audio_end_seconds=float(coverage.end),
@@ -346,7 +373,11 @@ def mux_decode(stage, frames):
                   stereo=True,channel_peak=peaks,channel_rms=[(v/samples)**.5 for v in energy],
                   accepted_audio_sha256=sha((stage/'accepted.m4a').read_bytes()),audio_packet_copy=True)
     for name in ['preview.mp4','still.png','actual.h264']:
-        path=stage/'results'/name;result[name]={'bytes':path.stat().st_size,'sha256':sha(path.read_bytes())}
+        path=stage/'results'/name
+        digest=hashlib.sha256()
+        with path.open('rb') as source:
+            for raw in iter(lambda:source.read(65536),b''):digest.update(raw)
+        result[name]={'bytes':path.stat().st_size,'sha256':digest.hexdigest()}
     return result
 
 
@@ -359,11 +390,15 @@ def run(stage):
         validate_stage(stage)
         info=(stage/'closure.json').stat();require(info.st_uid==0 and not info.st_mode&0o022,'protected closure required')
         closure=json.loads((stage/'closure.json').read_bytes())
-        require(closure['proposal_sha256']=='2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078'
-                and closure['subject']=='codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e','wrong action-bound subject/grant')
-        expiry=datetime.datetime.fromisoformat(closure['expires_at'].replace('Z','+00:00')).timestamp()
-        require(time.time()+190<expiry,'insufficient grant/teardown window')
-        deadline=PeerDeadline(expiry);deadline.arm()
+        require(admitted_grant(closure),'wrong action-bound subject/grant')
+        from browser_room_transport import qualification_limits
+        mode=closure.get('mode','diagnostic');limits=qualification_limits(mode);result['mode']=mode
+        parsed_expiry=datetime.datetime.fromisoformat(closure['expires_at'].replace('Z','+00:00'))
+        require(parsed_expiry.tzinfo is not None,'timezone-aware signed expiry required')
+        expiry=parsed_expiry.timestamp()
+        require(time.time()+limits['guest_seconds']+10<expiry,'insufficient grant/teardown window')
+        whole_end=min(trial_started+limits['guest_seconds'],time.monotonic()+expiry-time.time()-2)
+        deadline=PeerDeadline(expiry,150 if mode=='ten-minute-qualification' else 180);deadline.arm()
         for name,expected in closure['files'].items():
             path=stage/name;info=path.stat()
             require(path.parent==stage and not path.is_symlink() and info.st_uid==0 and not info.st_mode&0o022,'source ownership drift')
@@ -384,7 +419,9 @@ def run(stage):
         result['phase']='paired-fifo-open'
         with DeadlineFIFO(stage/'out.fifo','w',deadline.remaining) as output,DeadlineFIFO(stage/'in.fifo','r',deadline.remaining) as incoming:
             header,payload=read_packet(incoming);command_header(header,'start');require(not payload,'start required')
-            result['phase']='prepare-accepted-audio';audio_metadata=prepare_audio(stage)
+            result['phase']='prepare-accepted-audio';audio_metadata=prepare_audio(stage,mode)
+            if mode=='ten-minute-qualification':
+                from browser_qualification_media import public_audio_metadata
             password=(Path(os.environ['CREDENTIALS_DIRECTORY'])/'mqtt-password').read_text().strip()
             observer=RoomSubscriber(**config,password=password);password=None
             condition=threading.Condition();proof=ReconnectProof()
@@ -417,7 +454,7 @@ def run(stage):
             result['source_freshness_acceptance']=True;result['disconnect_reconnect_acceptance']=True
             write_packet(output,{'schema':1,'kind':'ready','fresh_channels':len(recovered['records']),
                                  'optional_colour_absent':not any(row['channel']=='cheerlights.color' for row in recovered['records']),
-                                 'reconnected':True},json.dumps(audio_metadata,separators=(',',':')).encode())
+                                 'reconnected':True},json.dumps(public_audio_metadata(audio_metadata,0) if mode=='ten-minute-qualification' else audio_metadata,separators=(',',':')).encode())
             result['phase']='paired-real-video'
             receiver=None;rows=[];anchor_wall=time.time();anchor_mono=time.monotonic()
             with (stage/'results/actual.h264').open('xb') as video:
@@ -438,7 +475,9 @@ def run(stage):
                         if kind=='begin':
                             require(receiver is None,'single video origin required')
                             result['video_resources_before']=resource_usage(group)
-                            receiver=VideoReceiver(closure['renderer_binding_sha256'],time.monotonic())
+                            origin=time.monotonic()
+                            if mode=='ten-minute-qualification':deadline.end=min(whole_end,origin+limits['active_seconds'])
+                            receiver=VideoReceiver(closure['renderer_binding_sha256'],origin,mode=mode)
                         require(receiver is not None,'video origin required')
                         snapshot=observer.snapshot();raw=json.dumps(snapshot,separators=(',',':'),allow_nan=False).encode()
                         key=receiver.remember(raw,time.time()*1000)
@@ -450,21 +489,26 @@ def run(stage):
                         for frame_header,frame_payload in frames:
                             row=receiver.admit(frame_header,frame_payload,now_ms=time.time()*1000,mono=time.monotonic(),connected=observer.state.connected)
                             video.write(frame_payload);rows.append({**frame_header,**row});admitted.append(row)
-                        if kind=='video':write_packet(output,{'schema':1,'kind':'ack',**admitted[0]})
+                        if kind=='video':
+                            extra={'audio_levels':public_audio_metadata(audio_metadata,receiver.sequence)['levels']} if mode=='ten-minute-qualification' else {}
+                            write_packet(output,{'schema':1,'kind':'ack',**admitted[0],**extra})
                         else:
                             snapshot=observer.snapshot();raw=json.dumps(snapshot,separators=(',',':'),allow_nan=False).encode()
                             key=receiver.remember(raw,time.time()*1000)
-                            write_packet(output,{'schema':1,'kind':'batch_ack','frames':admitted,'observation_sha256':key},raw)
+                            extra={'audio_levels':public_audio_metadata(audio_metadata,receiver.sequence)['levels']} if mode=='ten-minute-qualification' else {}
+                            write_packet(output,{'schema':1,'kind':'batch_ack','frames':admitted,'observation_sha256':key,**extra},raw)
                     elif kind=='finish':
-                        command_header(header,'finish',frames=320)
+                        command_header(header,'finish',frames=limits['frames'])
                         require(not payload and receiver is not None,'complete finite finish required')
-                        result.update(receiver.finish(320));break
+                        result.update(receiver.finish(limits['frames']))
+                        if mode=='ten-minute-qualification':deadline.end=min(whole_end,time.monotonic()+150)
+                        break
                     else:raise ValueError('unsupported paired command')
             close_observer(observer,deadline)
             result['network_thread_stopped']=True;observer=None
             result['video_resources_after']=resource_usage(group)
             save(stage/'results/frames.json',rows);result['max_target_lag_ms']=max(row['lag_ms'] for row in rows)
-            result['phase']='actual-mux-full-decode';result['media']=mux_decode(stage,320)
+            result['phase']='actual-mux-full-decode';result['media']=mux_decode(stage,limits['frames'],mode)
             result['whole_trial_resources']=resource_usage(group)
             result['whole_trial_seconds']=time.monotonic()-trial_started
             complete_result(output,stage/'results/result.json',result)

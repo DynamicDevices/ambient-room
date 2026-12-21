@@ -6,12 +6,13 @@ import array
 import math
 import io
 import datetime
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import os
 from fractions import Fraction
 from pathlib import Path
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -30,6 +31,30 @@ peer.sha=sha
 
 
 class PeerGuards(unittest.TestCase):
+    def test_padded_aac_packet_supports_pyav11_read_only_duration(self):
+        from browser_qualification_media import padded_aac_packet
+        class Packet:
+            def __init__(self,raw):self.raw=raw
+            @property
+            def duration(self):return 0
+            def __bytes__(self):return self.raw
+        original=Packet(b'unchanged-aac-access-unit')
+        result=padded_aac_packet(SimpleNamespace(Packet=Packet),original,1024,'audio-stream')
+        self.assertEqual(bytes(result),bytes(original));self.assertIsNot(result,original)
+        self.assertEqual((result.pts,result.dts,result.time_base,result.stream),(1024,1024,Fraction(1,48000),'audio-stream'))
+        self.assertEqual(result.duration,0) # Let the codec/muxer derive1024.
+
+    def test_decoded_audio_meter_saturates_overshoot_without_changing_samples(self):
+        values=array.array('f',[1.25,-1.5,.1])
+        frame=SimpleNamespace(layout=SimpleNamespace(name='stereo'),format=SimpleNamespace(name='fltp'),
+                              pts=0,time_base=Fraction(1,48000),sample_rate=48000,samples=3,
+                              planes=[values.tobytes(),values.tobytes()])
+        audio=SimpleNamespace(codec_context=SimpleNamespace(thread_count=0))
+        media=SimpleNamespace(streams=SimpleNamespace(audio=[audio]),decode=lambda _:iter([frame]))
+        with patch.dict(sys.modules,{'av':SimpleNamespace(open=lambda _:nullcontext(media))}):
+            self.assertEqual(peer.measured_levels('unused',1),[[1.,1.]])
+        self.assertEqual(values[0],1.25);self.assertEqual(values[1],-1.5)
+
     def test_observer_shutdown_joins_captured_real_thread_with_remaining_deadline(self):
         stop=threading.Event()
         thread=threading.Thread(target=lambda:(stop.wait(),time.sleep(.02)))
@@ -94,7 +119,7 @@ class PeerGuards(unittest.TestCase):
         # Unit orchestration only: no MQTT, credentials, cgroups or media access.
         from room_state import TOPICS, source
         from browser_room_transport import fresh_observation, video_batch, VIDEO_FIELDS
-        for invalid_start in [False,True]:
+        for mode,invalid_start in [(m,b) for m in ['diagnostic','ten-minute-qualification'] for b in [False,True]]:
             with self.subTest(invalid_start=invalid_start),tempfile.TemporaryDirectory() as tmp:
                 base=Path(tmp);stage=base/'stage';stage.mkdir();(stage/'results').mkdir()
                 ca=base/'ca';ca.write_bytes(b'fixture-ca')
@@ -103,9 +128,10 @@ class PeerGuards(unittest.TestCase):
                 hashes={audio:'d914dff4eab0b5999af96974152581fbf35e524175a3f43630939cff02a93bef',
                     config_bytes:'e2249975786a3c4f30878421f1dee30d162941150c9e6d37876600b0e22799d6',
                     b'fixture-ca':'62e376f17588859bdeb4e90d28790dcf31beb5ef38d7c3a66eddd7d1064f6d51'}
-                closure={'proposal_sha256':'2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078',
+                frames=12000 if mode=='ten-minute-qualification' else 320
+                closure={'proposal_sha256':'eb583eea32038786105da1bb2771077860da52265bf1c6c75056e690b2caf644','mode':mode,
                     'subject':'codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e',
-                    'expires_at':datetime.datetime.fromtimestamp(time.time()+600,datetime.timezone.utc).isoformat(),
+                    'expires_at':datetime.datetime.fromtimestamp(time.time()+1200,datetime.timezone.utc).isoformat(),
                     'renderer_binding_sha256':'a'*64,'files':{'accepted.m4a':hashes[audio]}}
                 (stage/'closure.json').write_text(json.dumps(closure))
                 (stage/'closure.json').chmod(0o644)
@@ -126,15 +152,18 @@ class PeerGuards(unittest.TestCase):
                 observer=SimpleNamespace(client=client,state=state,start=lambda:client.on_connect(),close=Mock(),snapshot=lambda:{'schema':1,'records':records if state.connected else []})
                 receiver=Mock();receiver.remember.return_value='b'*64
                 receiver.admit.side_effect=[{'sequence':0,'lag_ms':1},{'sequence':1,'lag_ms':1}]
-                receiver.finish.return_value={'frames':320,'bytes':2}
+                receiver.sequence=2
+                receiver.finish.return_value={'frames':frames,'bytes':2}
                 frame_header={key:0 for key in VIDEO_FIELDS};frame_header['kind']='video'
                 batch={'schema':1,'kind':'video_batch','frames':[{'header':frame_header,'bytes':1}]}
                 commands=[({'schema':True if invalid_start else 1,'kind':'start'},b''),
                     ({'schema':1,'kind':'clock','nonce':'fixture'},b''),({'schema':1,'kind':'begin'},b''),({'schema':1,'kind':'state'},b''),
-                    (frame_header,b'x'),(batch,b'y'),({'schema':1,'kind':'finish','frames':320},b'')]
+                    (frame_header,b'x'),(batch,b'y'),({'schema':1,'kind':'finish','frames':frames},b'')]
                 packets=[]
                 def write(output,header,payload=b''):
                     if header['kind']=='complete':self.assertTrue(json.loads((stage/'results/result.json').read_text())['complete'])
+                    if mode=='ten-minute-qualification' and header['kind'] in ['ack','batch_ack']:
+                        self.assertEqual(header['audio_levels'],[[.1,.2]]*4)
                     packets.append(header['kind'])
                 paths={'/var/lib/ambient-room/diagnostics':base,'/proc/self/cgroup':proc,'/sys/fs/cgroup':base/'cgroup','/opt/ambient-room/tall-lamp.json':config}
                 stat_original=Path.stat
@@ -150,7 +179,7 @@ class PeerGuards(unittest.TestCase):
                         RoomSubscriber=lambda **_:observer,TOPICS=TOPICS,sha=lambda raw:hashes.get(raw,sha(raw)),
                         DeadlineFIFO=Mock(side_effect=lambda *_:io.BytesIO()),read_packet=Mock(side_effect=commands),
                         write_packet=write,fresh_observation=fresh_observation,VideoReceiver=Mock(return_value=receiver),
-                        video_batch=video_batch,prepare_audio=Mock(return_value={}),mux_decode=Mock(return_value={'full_decode':True,'stereo':True}),
+                        video_batch=video_batch,prepare_audio=Mock(return_value={'accepted_audio_sha256':'f'*64,'duration_seconds':600,'cycle_samples':48000,'cycle_sample_rate':48000,'levels':[[.1,.2]]*12000}),mux_decode=Mock(return_value={'full_decode':True,'stereo':True}),
                         resource_usage=Mock(return_value={}),create=True))
                     status=peer.run(stage)
                 receipt=json.loads((stage/'results/result.json').read_text())
@@ -160,7 +189,15 @@ class PeerGuards(unittest.TestCase):
                     self.assertEqual(packets,['ready','clock','state','state','ack','batch_ack','complete'])
                     source_receipt=json.loads((stage/'results/source.json').read_text())
                     self.assertTrue(source_receipt['disconnect_cleared']);self.assertEqual(source_receipt['connect_generation'],3)
-                    receiver.finish.assert_called_once_with(320);observer.close.assert_called_once()
+                    receiver.finish.assert_called_once_with(frames);observer.close.assert_called_once()
+
+    def test_long_mode_never_uses_legacy600second_grant(self):
+        closure={'subject':'codex-thread:01a275c5-eaed-7c93-a546-29bc5e3c039e','proposal_sha256':'2617289dd76595aad1b598e2a4d8c02666c8181a92c0a532af7cdea3be4d2078'}
+        self.assertTrue(peer.admitted_grant(closure))
+        closure['mode']='ten-minute-qualification';self.assertFalse(peer.admitted_grant(closure))
+        closure['proposal_sha256']='eb583eea32038786105da1bb2771077860da52265bf1c6c75056e690b2caf644'
+        self.assertTrue(peer.admitted_grant(closure))
+        closure['subject']='other';self.assertFalse(peer.admitted_grant(closure))
 
     def test_packet_copy_supports_existing_and_modern_pyav_without_reencoding(self):
         source=object();copied=object()
@@ -324,6 +361,65 @@ class PeerGuards(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec('av'), 'existing PyAV required; never install for this fixture')
 class PeerMediaFixtures(unittest.TestCase):
     """Synthetic local regression media, NOT accepted artwork or live proof."""
+    def test_short_final_aac_packet_has600seconds_of_padded_contiguous_copied_audio(self):
+        import av
+        import browser_qualification_media as media
+        budget=peer.PeerDeadline(time.time()+550,seconds=500);budget.arm()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                stage=Path(tmp);(stage/'results').mkdir()
+                # The existing CI ffmpeg encoder explicitly trims by sample
+                # count. PyAV19's encoder/mux combination padded this fixture
+                # itself, so it never exercised the claimed short final packet.
+                subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i',
+                    'aevalsrc=0.1*sin(2*PI*220*t)|0.1*sin(2*PI*330*t):s=48000',
+                    '-af','atrim=end_sample='+str(800*1024+512),'-c:a','aac','-threads','1',
+                    str(stage/'accepted.m4a')],check=True,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+                with av.open(str(stage/'accepted.m4a')) as source:
+                    original_packets=[p for p in source.demux(source.streams.audio[0]) if p.size]
+                    self.assertEqual(original_packets[-1].duration,512)
+                metadata=media.prepare_long_audio(stage,peer.save,peer.copy_stream,peer.measured_levels)
+                self.assertEqual(metadata['final_padding_samples_in_cycle'],512)
+                self.assertEqual(len(metadata['levels']),12000);self.assertEqual(metadata['copied_packets'],28125)
+                self.assertTrue(all(max(row)>0 for row in metadata['levels']))
+                self.assertEqual(metadata['accepted_audio_sha256'],sha((stage/'accepted.m4a').read_bytes()))
+                coverage=peer.AudioCoverage();digest=__import__('hashlib').sha256();count=0
+                with av.open(str(stage/'results/audio-timeline.m4a')) as decoded:
+                    decoded.streams.audio[0].codec_context.thread_count=1
+                    for frame in decoded.decode(decoded.streams.audio[0]):coverage.admit(frame)
+                coverage.finish(Fraction(600));self.assertEqual(coverage.samples,600*48000)
+                with av.open(str(stage/'results/audio-timeline.m4a')) as copied:
+                    for packet in copied.demux(copied.streams.audio[0]):
+                        if packet.size:
+                            self.assertEqual(packet.time_base,Fraction(1,48000))
+                            self.assertEqual(packet.pts,count*1024);self.assertEqual(packet.dts,count*1024)
+                            self.assertEqual(packet.duration,1024)
+                            media.packet_digest(digest,packet);count+=1
+                self.assertEqual(count,28125);self.assertEqual(digest.hexdigest(),metadata['packet_payload_digest'])
+                # Encode one synthetic IDR and repeat its immutable AnnexB bytes.
+                # This exercises every streaming mux/decode packet without costly
+                # repeated synthetic encoding, and is never a scene fidelity proof.
+                with av.open(str(stage/'one.h264'),'w',format='h264') as output:
+                    stream=output.add_stream('libx264',rate=20)
+                    stream.codec_context.width=1920;stream.codec_context.height=1080
+                    stream.codec_context.pix_fmt='yuv420p';stream.codec_context.thread_count=1
+                    stream.codec_context.options={'preset':'ultrafast','tune':'zerolatency'}
+                    frame=av.VideoFrame(1920,1080,'yuv420p')
+                    for plane in frame.planes:plane.update(bytes(plane.buffer_size))
+                    frame.pts=0;frame.time_base=Fraction(1,20)
+                    for packet in stream.encode(frame):output.mux(packet)
+                    for packet in stream.encode():output.mux(packet)
+                encoded=(stage/'one.h264').read_bytes()
+                with (stage/'results/actual.h264').open('wb') as output:
+                    for _ in range(12000):output.write(encoded)
+                result=peer.mux_decode(stage,12000,'ten-minute-qualification')
+                self.assertTrue(result['full_decode']);self.assertTrue(result['stereo'])
+                self.assertEqual(result['decoded_video_frames'],12000)
+                self.assertEqual(result['decoded_audio_samples'],600*48000)
+                self.assertEqual(result['decoded_audio_end_seconds'],600)
+                with self.assertRaises(ValueError):media.mux_long(stage,11999,peer.copy_stream,peer.video_packet_timing)
+        finally:budget.close()
+
     def test_prepare_mux_and_full_decode_preserve_stereo_and_exact_timeline(self):
         import av
         # Bound fixture generation/decoding, including on an existing guest.

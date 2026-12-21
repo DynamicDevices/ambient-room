@@ -33,6 +33,39 @@ function mock({draw=()=>{},afterOutput=()=>{},supports=true,normalise=config=>co
 }
 const clockNow=()=>({earliest:Date.now()-1,latest:Date.now()+1});
 
+test('long mode requires and arms an independent602s cutoff, then clears it on finish',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ await assert.rejects(observedEncoder({...mock(),sceneSha256:source,clockNow,signal:new AbortController().signal,mode:'ten-minute-qualification'}),/Independent active/);
+ for(const finish of [false,true]){
+  let stopped=0;const encoder=await observedEncoder({...mock(),sceneSha256:source,clockNow,signal:new AbortController().signal,mode:'ten-minute-qualification',onActiveDeadline:()=>stopped++});
+  await encoder.frame(fixture());
+  if(finish)await encoder.finish(1);
+  t.mock.timers.tick(601999);assert.equal(stopped,0);
+  t.mock.timers.tick(1);assert.equal(stopped,finish?0:1);
+  if(!finish)await assert.rejects(encoder.finish(1),/failed/);
+ }
+});
+
+test('abort and abandonment clear the active cutoff and context listener',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ for(const aborted of [false,true]){
+  const controller=new AbortController(),browser=mock();let stopped=0;
+  const encoder=await observedEncoder({...browser,sceneSha256:source,clockNow,signal:controller.signal,mode:'ten-minute-qualification',onActiveDeadline:()=>stopped++});
+  await encoder.frame(fixture());
+  if(aborted)controller.abort();else await encoder.close();
+  t.mock.timers.tick(602000);assert.equal(stopped,0);assert.equal(browser.listeners(),0);
+ }
+});
+
+test('browser enforces cumulative and queued byte caps before allocating output',async()=>{
+ for(const [field,value]of [['bytes',450000000],['queuedBytes',16777216]]){
+  const browser=mock(),encoder=await observedEncoder({...browser,sceneSha256:source,clockNow,signal:new AbortController().signal,mode:'ten-minute-qualification',onActiveDeadline:()=>{}});
+  await browser.evaluate(`window.__ambientObservedEncoder.${field}=${value}`);
+  await assert.rejects(encoder.frame(fixture()),/overflow/);
+  assert.equal(browser.counts().closed,1);assert.equal(browser.listeners(),0);
+ }
+});
+
 test('lost contexts and missing/zero/fractional draws cannot be encoded',async()=>{
  await assert.rejects(observedEncoder({...mock({initiallyLost:true}),sceneSha256:source,clockNow,signal:AbortSignal.timeout(2000)}),/Live room WebGL/);
  for(const drawn of [{calls:0},{triangles:0},{calls:.5},{triangles:.5},{gpu_completion_barrier:false}]){

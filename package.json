@@ -10,7 +10,7 @@
     "prestart": "npm run build",
     "start": "node server.mjs",
     "pretest": "npm run build",
-    "test": "node --test test/*.test.mjs scripts/*.test.mjs",
+    "test": "node --test test/*.test.mjs scripts/*.test.mjs native/scene-port-20261219/ci-adapter-units.test.mjs",
     "render:panorama": "npm run build && node scripts/render-panorama.mjs",
     "encode:trial": "node scripts/encode-panorama-trial.mjs",
     "build:trial": "esbuild public/trial.js --bundle --format=esm --legal-comments=linked --outfile=artifacts/trial.bundle.js",
