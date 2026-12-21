@@ -126,9 +126,11 @@ def authorise(config_path):
     assert destination['channel_id'] and destination['event_id']
     assert trial['audience_credit']==CREDIT and trial['accepted_content_and_privacy_preserved'] is True
     credit=json.loads(regular_bytes(trial['launcher']['receipt'],16384)[0])
-    assert credit['proposal_sha256']==digest and credit['public_credit_verified'] is True
+    assert trial.get('verification_order')=='studio-before-ingest-public-before-go-live' and trial.get('go_live_requires_public_proof') is True
+    assert credit['proposal_sha256']==digest and credit['studio_preflight_verified'] is True and credit['public_credit_verified'] is False
+    assert credit['studio_preflight_sha256']==trial['studio_preflight']['sha256']
     assert credit['event_id']==trial['destination']['event_id'] and credit['channel_id']==trial['destination']['channel_id']
-    assert 0<=time.time()-credit['checked_at']<=150, 'fresh audience credit readback required before credentials'
+    assert 0<=time.time()-credit['studio_readback_at']<=150, 'fresh Studio credit readback required before credentials'
     assert trial['maximum_seconds_including_shutdown']==600 and trial['automatic_restart'] is False
     assert trial['network_change_approved'] is True and trial['posture_review']['path']
     now=time.time();cutoff=utc(trial['cutoff_utc'])

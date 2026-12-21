@@ -1,5 +1,32 @@
 # Offline native live preparation
 
+## Studio-first production verification
+
+This order needs explicit signed posture approval and a later exact production
+grant for the integrated source; old production grants cannot select it. Before
+ingest bind fresh actual Studio evidence to the exact event/channel, signed setup
+association, unlisted visibility, auto-start OFF/auto-stop ON and GPL/music/Hans
+description. The frozen stdlib bootstrap verifies that evidence before project
+imports. It does NOT claim anonymous public verification has passed.
+
+After real first-frame acceptance and actual Studio ingest, save the exact
+`studio-ingest-observed.json`, `studio-ingest-state.txt` and `studio-ingest.png`
+in the signed output. Run the same independently hash-verified frozen bootstrap
+with `python3 -I -S -B BOOTSTRAP --verify-public-after-ingest CONFIG`. It verifies
+signature/closure/window and current startup/unit/Studio evidence, exclusively
+reserves its ONE public GET, and records success or refusal. On refusal it asks
+the exact PID/starttime/executable/argv/UID-verified controller to stop through
+a pidfd; the controller owns the existing bounded sender/source cleanup. Verify
+that cleanup; a failed stop check is not successful cleanup or permission to retry.
+
+Before a separately confirmed browser Go live action, run the read-only
+`node native/scene-port-20261219/live-production-authority.mjs CONFIG` gate. It
+requires fresh successful public identity/credit proof for this same signed
+attempt and still-running exact invocation. Missing/unavailable/wrong public
+data blocks Go live; there is no silent fallback to Studio or another read.
+Anonymous metadata may still be unavailable after ingest. Keep auto-start OFF,
+stop on refusal and never treat ingest or a first ACK as audience acceptance.
+
 ## Latest release-review disposition
 
 Review6430683464 on2bb92fe: update the stale required-CI assertion to the

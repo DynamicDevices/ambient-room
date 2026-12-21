@@ -46,6 +46,14 @@ export async function verifyLiveProduction(configPath,{phase='pre-launch',inside
  assert.equal(trial.destination.ingestion_host,'a.rtmps.youtube.com');assert.equal(trial.destination.port,443);
  assert.equal(trial.destination.visibility,'unlisted');assert(trial.destination.channel_id&&trial.destination.event_id);
  assert.equal(trial.accepted_content_and_privacy_preserved,true);
+ assert.equal(trial.verification_order,'studio-before-ingest-public-before-go-live');
+ assert.equal(trial.go_live_requires_public_proof,true);
+ assert.equal(trial.studio_preflight?.path,config.output+'/studio-preflight.json');
+ assert(/^[a-f0-9]{64}$/.test(trial.studio_preflight.sha256));
+ for(const [key,name]of [['state','studio-preflight-state.txt'],['screenshot','studio-preflight.png']]){
+  assert.equal(trial.studio_evidence?.[key]?.path,config.output+'/'+name);assert(/^[a-f0-9]{64}$/.test(trial.studio_evidence[key].sha256));
+ }
+ assert.deepEqual(trial.post_ingest_verification,{intent:config.output+'/public-credit-intent.json',studio_observation:config.output+'/studio-ingest-observed.json',receipt:config.output+'/public-credit-result.json'});
  assert.equal(trial.audience_credit,'h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk: https://cheerlights.com/live/');
  assert.deepEqual(trial.public_credit_readback,{url:'https://www.youtube.com/watch?v='+trial.destination.event_id,method:'GET',credentials:false,maximum_bytes:4194304});
  requireSignedCa(trial,config.sources);
@@ -71,7 +79,7 @@ export async function verifyLiveProduction(configPath,{phase='pre-launch',inside
  for(const [k,v]of Object.entries({ActiveState:'active',SubState:'running',CPUQuotaPerSecUSec:'1s',MemoryMax:'536870912',MemorySwapMax:'0',TasksMax:'32',KillMode:'control-group',Restart:'no',LimitCORE:'0'}))assert.equal(p[k],v,k);
  assert.deepEqual(new Set(p.RestrictAddressFamilies.split(' ')),new Set(['AF_UNIX','AF_INET','AF_INET6']));
  assert.equal(unit.stop_seconds,10);assert(Number.isSafeInteger(unit.runtime_seconds)&&unit.runtime_seconds>0&&unit.runtime_seconds+10<=600);
- let unitEnteredUs=null;
+ let unitEnteredUs=null,unitState=null;
  if(phase==='pre-launch'){
   // The supervisor stays outside. guardedUnit creates the signed unit ONCE;
   // neither preflight nor the worker creates another unit with this name.
@@ -82,10 +90,41 @@ export async function verifyLiveProduction(configPath,{phase='pre-launch',inside
   const keys=new Set([...Object.keys(p),'ActiveState','SubState','MainPID','ActiveEnterTimestampMonotonic','ControlGroup','InvocationID']);
   const shown=await runCommand('/usr/bin/systemctl',['--user','show',unit.name,...[...keys].map(k=>'-p'+k)],{signal,timeout:5000,maxBuffer:4096});assert.equal(shown.status,0);
   const state=Object.fromEntries(shown.stdout.toString().trim().split('\n').map(l=>{const i=l.indexOf('=');return[l.slice(0,i),l.slice(i+1)];}));
+  unitState=state;
   requireRunningLiveUnit(state,unit,{insideUnit:phase==='in-unit',invocation,cgroup:phase==='in-unit'?await readFile('/proc/self/cgroup','utf8'):null});
   unitEnteredUs=BigInt(state.ActiveEnterTimestampMonotonic);
  }
  const clock=liveDeadlines(trial,grant.authority,{unitEnteredUs});
  Object.assign(config,clock);
- return {grant,trial,config,digest,cutoffMonoMs:clock.cutoffMonoMs};
+ return {grant,trial,config,digest,unitState,cutoffMonoMs:clock.cutoffMonoMs};
+}
+
+export function requirePublicGoLiveProof(trial,digest,proof,startup,unitState,{now=Date.now()/1000}={}){
+ assert.equal(trial.go_live_requires_public_proof,true);
+ assert(proof&&proof.verified===true,'Actual public proof required before Go live');
+ assert.equal(proof.proposal_sha256,digest);assert.equal(startup.proposal_sha256,digest);assert.equal(startup.validated,true);
+ for(const key of ['event_id','channel_id'])assert.equal(proof[key],trial.destination[key]);
+ assert(Number.isSafeInteger(proof.controller_pid)&&proof.controller_pid>0);assert.equal(proof.controller_pid,startup.controller_pid);
+ assert(/^[a-f0-9]{64}$/.test(proof.description_sha256??''));
+ assert(Number.isFinite(proof.checked_at)&&0<=now-proof.checked_at&&now-proof.checked_at<=150,'Fresh public proof required');
+ assert.equal(startup.worker.unit,trial.unit.name);assert.equal(unitState.ActiveState,'active');assert.equal(unitState.SubState,'running');
+ assert(/^[a-f0-9]{32}$/.test(proof.worker_invocation??''));
+ assert.equal(proof.worker_invocation,startup.worker.state.InvocationID);assert.equal(proof.worker_invocation,unitState.InvocationID);
+ assert.equal(unitState.MainPID,startup.worker.state.MainPID);
+}
+
+export async function verifyPublicGoLiveProof(configPath){
+ const config=JSON.parse(await readFile(configPath));assert.equal(configPath,config.output+'/worker-config.json');
+ const proof=JSON.parse(await readFile(config.output+'/public-credit-result.json'));
+ const selected=await verifyLiveProduction(configPath,{phase:'supervisor',invocation:proof.worker_invocation});
+ const startup=JSON.parse(await readFile(config.output+'/live-startup.json'));
+ requirePublicGoLiveProof(selected.trial,selected.digest,proof,startup,selected.unitState);
+ return {verified:true,event_id:selected.trial.destination.event_id,channel_id:selected.trial.destination.channel_id,worker_invocation:proof.worker_invocation};
+}
+
+// Read-only gate immediately before the operator's separately confirmed browser
+// action. This never starts a sender or activates a YouTube event.
+if(process.argv[1]===import.meta.filename){
+ try{console.log(JSON.stringify(await verifyPublicGoLiveProof(process.argv[2])));}
+ catch{console.error('Public proof not valid for Go live');process.exitCode=1;}
 }
