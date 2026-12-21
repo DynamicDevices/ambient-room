@@ -160,6 +160,8 @@ def authorise(config_path):
     # An independently bounded, exact production unit is mandatory. The
     # existing AF_UNIX-only development unit is deliberately ineligible.
     unit=trial['unit'];assert unit['name'].endswith('.service')
+    assert unit['properties']['UnsetEnvironment']=='NODE_OPTIONS NODE_PATH'
+    assert not any(key in os.environ for key in ('NODE_OPTIONS','NODE_PATH'))
     keys=set(unit['properties'])|{'ActiveEnterTimestampMonotonic','RuntimeMaxUSec','TimeoutStopUSec'}
     shown=subprocess.run(['/usr/bin/systemctl','--user','show',unit['name'],
                           *['-p'+key for key in sorted(keys)]],capture_output=True,timeout=5,check=True)

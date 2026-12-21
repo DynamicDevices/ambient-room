@@ -155,23 +155,35 @@ Mandatory CI covers isolated real-Paho import and deferred supervisor admission.
 The full-renderer hosted-CI limitation above remains explicitly deferred; the
 matching retained full-build receipt is checked again during final preparation.
 
-Review16e1fd3 returned a pass with five LOW observations. They are retained,
-not treated as fixed by the CI fixture correction:
+Review6431021156 on5214cb0 returned a pass with six LOW observations. The
+correction addresses each in source and mandatory CI:
 
-- Top-level completion does not require the separate broadcast-attempt receipt.
-  Do not accept `complete:true` alone as transmission or audience proof; actual
-  validated receipt and supervised viewer/listening evidence remain necessary.
-- The generated peer retains the original execution subject. The currently
-  admitted subject is that exact original; other-subject portability is deferred,
-  not permission to reuse this grant under another executor.
-- Near-expiry source admission can exhaust its staging margin and refuse.
-  Preserve that refusal; the existing floors do not promise a successful launch
-  near expiry and must never be relaxed or retried unchanged.
-- Stager/guard SSH calls do not all disable connection multiplexing explicitly.
-  This consistency hardening remains deferred; no fresh SSH-session proof is
-  claimed for those calls, and authentication alone never grants authority.
-- Hosted full-renderer/raster/font coverage remains deferred as described above;
-  the exact-source full host build is still a preparation prerequisite.
+- The stager's Node production verifier receives `verifier_env`, not inherited
+  Python/Node interpreter controls. CI inspects the actual call's AST.
+- The final production unit MUST explicitly sign and apply
+  `UnsetEnvironment=NODE_OPTIONS NODE_PATH`. Both production verifiers and
+  actual unit-property readback require it; the sender also rejects those
+  variables in its own environment. Old production proposals lacking this
+  property are ineligible, not implicitly amended. No unit was launched.
+- PyAV uses a manifest-backed finder, without adding site-packages to the
+  import path. It verifies source/native-extension bytes before loading and
+  refuses unlisted `av` modules. PyAV19's own finder comes from the verified
+  package source and exposes compiled modules from its verified native bundle.
+  CI covers real native imports, unlisted source rejection and source drift.
+- Completion now fails closed without a validated broadcast-attempt receipt,
+  preserving unknown receipt status. A receipt still is not viewer acceptance.
+- The generated peer embeds the selected signed execution subject, with exact
+  single-occurrence source replacement. CI checks a distinct fixture subject,
+  rejection of the old subject and ambiguous source refusal. This grants no
+  additional executor authority.
+- Every SSH invocation in the stager and source-guard path explicitly sets
+  `ControlMaster=no` and `ControlPath=none`, including configuration reads.
+  CI covers all stager SSH call sites and shared transport/guard construction.
+
+Hosted full-renderer/raster/font coverage remains deferred as described above;
+the exact-source full host build is still a preparation prerequisite. Near-expiry
+source staging can still refuse safely; preserve the existing floors/refusal
+and do not promise successful launch near expiry or retry unchanged.
 
 CI's isolated Paho import now uses an unchanged source-byte copy of the real
 installed CI dependency in a private, owned fixture. It does not chmod the

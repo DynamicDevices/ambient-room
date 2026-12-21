@@ -35,7 +35,7 @@ export async function prepareNativeLiveTrial(productionProposal,{priorProofPath}
  const pahoLoader=import.meta.dirname+'/source-paho-loader.py';files['source-paho-loader.py']=await readFile(pahoLoader);config.sources[pahoLoader]=sha(files['source-paho-loader.py']);
  for(const name of ['browser-room-peer.py','browser_room_transport.py','browser_qualification_media.py','room_state.py','room_mqtt.py','lamp_state.py','lamp_mqtt.py']){
   const path=work+'/scripts/guest/'+name,raw=await readFile(path);config.sources[path]=sha(raw);
-  files[name]=name==='browser-room-peer.py'?Buffer.from(await sourceOnlyPeer(raw.toString())):name==='browser_room_transport.py'?Buffer.from(sourceOnlyTransport(raw.toString())):raw;
+  files[name]=name==='browser-room-peer.py'?Buffer.from(await sourceOnlyPeer(raw.toString(),grant.authority.subject)):name==='browser_room_transport.py'?Buffer.from(sourceOnlyTransport(raw.toString())):raw;
  }
  const generated=out+'/source-peer.py';await writeFile(generated,files['browser-room-peer.py'],{flag:'wx',mode:0o600});config.sources[generated]=sha(files['browser-room-peer.py']);
  const body=import.meta.dirname+'/native-source-peer-body.py';config.sources[body]=sha(await readFile(body));

@@ -35,7 +35,8 @@ def bound_hashes(x):
   for v in x:bound_hashes(v)
 bound_hashes(g)
 target=g['resources']['proxmox']
-route=dict(line.split(' ',1) for line in subprocess.check_output(['ssh','-G',target['alias']],text=True,stderr=subprocess.DEVNULL).splitlines() if ' ' in line)
+SSH_NO_MULTIPLEX=['-o','ControlMaster=no','-o','ControlPath=none']
+route=dict(line.split(' ',1) for line in subprocess.check_output(['ssh',*SSH_NO_MULTIPLEX,'-G',target['alias']],text=True,stderr=subprocess.DEVNULL).splitlines() if ' ' in line)
 assert route['hostname']==target['address'] and route['user']==target['user']
 port=int(route['port']);assert 1<=port<=65535 and port==int(target.get('port',22))
 known_host=target['address'] if port==22 else '['+target['address']+']:'+str(port)
@@ -160,7 +161,7 @@ if sys.argv[1]=='--source-dependencies':
  # Read only existing installed package identities on the admitted CT105. No
  # import of Paho, broker connection, staging, credentials or unit operation.
  code=(Path(__file__).parent/'source-paho-loader.py').read_text()+'\nprint(json.dumps(snapshot_paho()))\n'
- args=['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+target['address'],target['alias'],'python3 -I -S -E -B -c '+shlex.quote(HOST)]
+ args=['ssh',*SSH_NO_MULTIPLEX,'-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+target['address'],target['alias'],'python3 -I -S -E -B -c '+shlex.quote(HOST)]
  run=subprocess.run(args,input=json.dumps({'target':target,'code':code,'package':None,'dependencies_only':True}).encode(),capture_output=True,timeout=50)
  assert run.returncode==0 and len(run.stdout)<=16384
  sys.stdout.buffer.write(run.stdout);raise SystemExit(0)
@@ -178,14 +179,14 @@ if len(sys.argv)>3:
  assert admitted_node(g)
  verifier=(Path(__file__).parent/'live-production-authority.mjs').as_uri()
  code="import {verifyLiveProduction} from "+json.dumps(verifier)+";const x=await verifyLiveProduction(process.argv[1]);console.log(JSON.stringify({cutoff:x.trial.cutoff_utc,stage:x.trial.source_stage_request}));"
- checked=json.loads(subprocess.check_output([node,'--input-type=module','-e',code,config_path],timeout=30))
+ checked=json.loads(subprocess.check_output([node,'--input-type=module','-e',code,config_path],timeout=30,env=verifier_env))
  assert checked['stage']=={'path':str(Path(sys.argv[1]).absolute()),'sha256':hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()}
  package['closure']['production_cutoff_utc']=checked['cutoff']
 if len(sys.argv)>2:
  stage=sys.argv[2];registration={'stage':stage,'unit':'ambient-'+stage.rsplit('/',1)[-1]+'.service'}
  assert 'registration' not in package or package['registration']==registration
  package['registration']=registration
-args=['ssh','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+target['address'],target['alias'],'python3 -I -S -E -B -c '+shlex.quote(HOST)]
+args=['ssh',*SSH_NO_MULTIPLEX,'-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+target['address'],target['alias'],'python3 -I -S -E -B -c '+shlex.quote(HOST)]
 run=subprocess.run(args,input=json.dumps({'target':target,'code':'EXPECTED_DIGEST='+repr(DIGEST)+'\n'+GUEST,'package':package}).encode(),capture_output=True,timeout=50)
 assert len(run.stdout)<=4096
 if run.stdout:print(run.stdout.decode(),end='')

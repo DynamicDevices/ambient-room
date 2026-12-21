@@ -18,3 +18,4 @@ import './review-wire-environment.test.mjs';
 import './review-final-boundary.test.mjs';
 import './review-launch-lifecycle.test.mjs';
 import './review-source-startup.test.mjs';
+import './review-low-hardening.test.mjs';

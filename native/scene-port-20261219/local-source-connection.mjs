@@ -17,10 +17,11 @@ import {SOURCE_VERIFY_MS,SOURCE_STOP_MS,SOURCE_FAILURE_READ_MS,SOURCE_FINISH_MS}
 import {knownHostName} from './ssh-known-host.mjs';
 import {requireSourceWindow} from './source-window.mjs';
 export const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
+export const nonMultiplexedSshArgs=args=>['-o','ControlMaster=no','-o','ControlPath=none',...args];
 // Repeated state JSON is losslessly compressed by the existing authenticated
 // SSH connection. No new endpoint, credential, trust or source-time change.
-const sourceSsh=grant=>['-T','-C','-o','ControlMaster=no','-o','ControlPath=none','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+grant.resources.proxmox.address,grant.resources.proxmox.alias];
-const run=async(tool,args,options={})=>{const r=await runCommand(tool,args,options);assert.equal(r.status,0,tool+' failed');return r.stdout;};
+const sourceSsh=grant=>nonMultiplexedSshArgs(['-T','-C','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no','-o','HostKeyAlias='+grant.resources.proxmox.address,grant.resources.proxmox.alias]);
+const run=async(tool,args,options={})=>{const r=await runCommand(tool,tool==='ssh'?nonMultiplexedSshArgs(args):args,options);assert.equal(r.status,0,tool+' failed');return r.stdout;};
 export async function verifySourceWindow(grant,{signal,cutoffUtc=null,stopSeconds=10}={}){
  requireSourceWindow(grant.resources.source_window.current_window,{cutoffUtc,stopSeconds});
  const path=grant.resources.local_media_placement.consumed_source_activation.path;

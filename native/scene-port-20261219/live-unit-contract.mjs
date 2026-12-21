@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later. Assisted-by: Briar.
 import assert from 'node:assert/strict';
+export const LIVE_INTERPRETER_UNSET='NODE_OPTIONS NODE_PATH';
+export function requireCleanLiveEnvironment(properties){
+ assert.equal(properties.UnsetEnvironment,LIVE_INTERPRETER_UNSET,'Signed unit must clear Node interpreter controls');
+}
 export function requireUnusedLiveUnit(state){
  assert.equal(state.LoadState,'not-found','Production unit name already exists');
  assert.equal(state.ActiveState,'inactive');assert.equal(state.MainPID,'0');

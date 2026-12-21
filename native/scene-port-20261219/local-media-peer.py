@@ -2,6 +2,8 @@
 # Finite local original receiver/media helper. No credentials or networking.
 import datetime
 import hashlib
+import importlib.abc
+import importlib.machinery
 import importlib.util
 import json
 import os
@@ -13,6 +15,38 @@ if sys.flags.optimize:
  raise RuntimeError('Python optimisation is forbidden for media admission')
 
 
+def install_pyav_imports(config):
+    site=Path(config['pyav_site'])
+    sources=config['sources']
+    assert site.is_absolute() and str(site/'av/__init__.py') in sources
+    assert not any(n=='av' or n.startswith('av.') for n in sys.modules), 'PyAV imported before admission'
+    def verified(path):
+        raw=path.read_bytes()
+        assert hashlib.sha256(raw).hexdigest()==sources[str(path)], 'PyAV import drift'
+        return raw
+    class BoundSource(importlib.abc.Loader):
+        def __init__(self,path):self.path=path
+        def create_module(self,spec):return None
+        def exec_module(self,module):
+            exec(compile(verified(self.path),str(self.path),'exec'),module.__dict__)
+    class BoundPyAV(importlib.abc.MetaPathFinder):
+        def find_spec(self,fullname,path=None,target=None):
+            if fullname!='av' and not fullname.startswith('av.'):return None
+            base=site.joinpath(*fullname.split('.'))
+            # Match Python's package-first/native-extension-before-source order.
+            suffixes=[*importlib.machinery.EXTENSION_SUFFIXES,'.py']
+            candidates=[(base/('__init__'+s),True) for s in suffixes]
+            candidates.extend((Path(str(base)+s),False) for s in suffixes)
+            for candidate,package in candidates:
+                if str(candidate) not in sources:continue
+                verified(candidate)
+                loader=BoundSource(candidate) if candidate.suffix=='.py' else importlib.machinery.ExtensionFileLoader(fullname,str(candidate))
+                return importlib.util.spec_from_file_location(fullname,candidate,loader=loader,
+                    submodule_search_locations=[str(base)] if package else None)
+            raise ModuleNotFoundError('Unbound PyAV module: '+fullname)
+    finder=BoundPyAV();sys.meta_path.insert(0,finder);return finder
+
+
 def load(config):
     assert os.getuid()==1000
     assert sys.dont_write_bytecode and sys.pycache_prefix=='/proc/ambient-room-no-bytecode', 'bytecode cache lookup must be disabled before imports'
@@ -20,11 +54,9 @@ def load(config):
     assert config['local_admission'] is True
     for path, digest in config['sources'].items():
         assert hashlib.sha256(Path(path).read_bytes()).hexdigest()==digest, path
-    # -I -S prevents startup hooks. Appending a verified package directory does
-    # not run site.addsitedir, .pth files, sitecustomize or usercustomize.
-    site=Path(config['pyav_site'])
-    assert site.is_absolute() and str(site/'av/__init__.py') in config['sources']
-    sys.path.append(str(site))
+    # -I -S prevents startup hooks; the finder admits only signed PyAV modules,
+    # never the site directory, unlisted modules, .pth hooks or bytecode.
+    install_pyav_imports(config)
     work=Path(config['worktree'])
     sys.path.insert(0,str(work/'scripts/guest'))
     import browser_room_transport as transport

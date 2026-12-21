@@ -118,6 +118,7 @@ try{
  }catch{result.source_cleanup=false;}
  if(!result.source_cleanup)result.complete=false;
  result.broadcast_attempted=await readBroadcastAttempt(out,{digest,unit:trial.unit.name,eventId:trial.destination.event_id});
+ if(result.broadcast_attempted!==true)result.complete=false;
  result.acknowledged_frames=result.frames;
  cleanup.close();result.absolute_cutoff_reached=Date.now()>=Date.parse(trial.cutoff_utc);result.finished_at=new Date().toISOString();await save('live-result.json',result);
 }
