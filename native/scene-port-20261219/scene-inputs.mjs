@@ -6,6 +6,20 @@ import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {dirname,join} from 'node:path';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+export async function scenePackageRoot(require,name){
+ try{return dirname(require.resolve(name+'/package.json'));}
+ catch(error){if(error.code!=='ERR_PACKAGE_PATH_NOT_EXPORTED')throw error;}
+ // Resolve the public entry without importing it. Some packages deliberately
+ // hide package.json; locate their own manifest above that resolved entry.
+ let directory=dirname(require.resolve(name));
+ while(true){
+  try{
+   const manifest=JSON.parse(await readFile(join(directory,'package.json'),'utf8'));
+   if(manifest.name===name)return directory;
+  }catch(error){if(error.code!=='ENOENT')throw error;}
+  const parent=dirname(directory);assert.notEqual(parent,directory,'Package manifest not found: '+name);directory=parent;
+ }
+}
 export const textureFontPaths=Object.freeze([
  '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
  '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
@@ -26,7 +40,7 @@ export async function sceneInputPaths(archive){
   else{assert(info.isFile());if(!jsOnly||/\.(js|json)$/.test(path))paths.push(path);}
  }
  await tree(archive+'/public',true);
- for(const name of packages)await tree(dirname(require.resolve(name+'/package.json')));
+ for(const name of packages)await tree(await scenePackageRoot(require,name));
  return [...new Set(paths)].sort();
 }
 export async function freezeSceneInputs(archive){
