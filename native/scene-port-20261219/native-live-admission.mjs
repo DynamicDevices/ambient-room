@@ -41,13 +41,15 @@ export class NativeLiveAdmission {
   const row=this.#rows.get(sequence);assert(row&&!row.drawn&&typeof translate==='function','Exactly one state draw per frame');
   assert(sequence===this.#output||this.#rows.get(sequence-1)?.drawn,'Native draws must remain ordered');
   let observed=this.#check(row.bytes,row.sha256,row.watermarks);const before=this.#mono();
-   const seconds=sequence*this.#frameUs/1000000;
-   assert(finite(before)&&before>=this.#lastDraw&&before-this.#origin>=seconds*1000&&before-this.#origin-seconds*1000<=MAX_LAG_MS,'Late or discontinuous native draw');
+  const frameMs=sequence*this.#frameUs/1000,seconds=sequence*this.#frameUs/1000000;
+  // Keep the cadence guard on exact integral milliseconds. A seconds roundtrip
+  // can put an on-time frame fractionally in the future; never add a tolerance.
+  assert(finite(before)&&before>=this.#lastDraw&&before-this.#origin>=frameMs&&before-this.#origin-frameMs<=MAX_LAG_MS,'Late or discontinuous native draw');
   // Translation runs ORIGINAL scene state math, not a second hand-written map.
   // Supply owned copies: a caller cannot mutate the retained source/playback.
-   const wire=translate(structuredClone(observed.snapshot),seconds,row.playback===null?null:structuredClone(row.playback));
+  const wire=translate(structuredClone(observed.snapshot),seconds,row.playback===null?null:structuredClone(row.playback));
   assert(Buffer.isBuffer(wire)&&wire.length>=32&&wire.length<=16777216&&wire.readUInt32LE()===wire.length-4,'Bounded native state wire required');
-   assert.equal(wire.toString('ascii',4,8),'ARF2');assert.equal(wire.readUInt32LE(8),sequence);assert.equal(wire.readDoubleLE(12),seconds);
+  assert.equal(wire.toString('ascii',4,8),'ARF2');assert.equal(wire.readUInt32LE(8),sequence);assert.equal(wire.readDoubleLE(12),seconds);
   observed=this.#check(row.bytes,row.sha256,row.watermarks);
   const after=this.#mono();assert(finite(after)&&after>=before&&after-before<=MAX_LAG_MS,'Native state preparation exceeded timing guard');
   row.started=before;row.wireSha=hash(wire);row.drawn=true;this.#lastDraw=before;
@@ -58,13 +60,13 @@ export class NativeLiveAdmission {
   assert.equal(stateWireSha256,row.wireSha,'Native state/output binding changed');
   assert(Buffer.isBuffer(payload)&&payload.length>0&&payload.length<=16777216);
   const bytes=Buffer.from(payload),after=this.#mono(),observed=this.#check(row.bytes,row.sha256,row.watermarks);
-   const header={schema:1,kind:'video',sequence,pts_us:sequence*this.#frameUs,duration_us:this.#frameUs,keyframe,source_sha256:this.#binding,observation_sha256:row.sha256,payload_sha256:hash(bytes)};
+  const header={schema:1,kind:'video',sequence,pts_us:sequence*this.#frameUs,duration_us:this.#frameUs,keyframe,source_sha256:this.#binding,observation_sha256:row.sha256,payload_sha256:hash(bytes)};
   this.#video.accept({header,payload:bytes},row.bytes,observed.bounds,{renderStartedMonoMs:row.started,admittedMonoMs:after});
   row.encoded=true;this.#output++;
-   return {header,payload:bytes,observationBytes:Buffer.from(row.bytes),render_started_mono_ms:row.started,encoded_mono_ms:after,output_lag_ms:after-this.#origin-sequence*this.#frameUs/1000};
+  return {header,payload:bytes,observationBytes:Buffer.from(row.bytes),render_started_mono_ms:row.started,encoded_mono_ms:after,output_lag_ms:after-this.#origin-sequence*this.#frameUs/1000};
  });}
  targetAck({sequence,pts_us,lag_ms}){return this.#guard(()=>{
-   const row=this.#rows.get(sequence);assert(row?.encoded&&sequence===this.#ack&&pts_us===sequence*this.#frameUs,'Missing/reordered target ACK');
+  const row=this.#rows.get(sequence);assert(row?.encoded&&sequence===this.#ack&&pts_us===sequence*this.#frameUs,'Missing/reordered target ACK');
   assert(finite(lag_ms)&&lag_ms>=0&&lag_ms<=MAX_LAG_MS,'Target admission lag guard');
   this.#rows.delete(sequence);this.#ack++;return {sequence};
  });}
