@@ -76,12 +76,60 @@ class ContractTests(unittest.TestCase):
         except RuntimeError as error:
             record=sender.safe_failure_record(error)
         self.assertEqual(record,{'complete':False,'phase':'native-live-sender',
-                                 'error':'refused-or-stopped','source_line':1})
+                                 'error':'refused-or-stopped','source_line':1,
+                                 'error_kind':'other','errno':None})
         self.assertNotIn(marker,json.dumps(record))
         try:
             raise RuntimeError(marker)
         except RuntimeError as error:
             self.assertIsNone(sender.safe_failure_record(error)['source_line'])
+
+    def test_numeric_failure_details_never_include_credentials_or_class_names(self):
+        marker='rtmps://invalid/PRIVATE-KEY'
+        secret_class=type('PRIVATE_KEY_CLASS',(OSError,),{})
+        for error,kind,number in [(secret_class(32,marker,marker),'os',32),
+                                  (TimeoutError(110,marker),'timeout',110),
+                                  (AssertionError(marker),'assertion',None),
+                                  (MemoryError(marker),'memory',None)]:
+            record=sender.safe_failure_record(error)
+            self.assertEqual(record['error_kind'],kind)
+            self.assertEqual(record['errno'],number)
+            self.assertNotIn(marker,json.dumps(record))
+            self.assertNotIn('PRIVATE_KEY_CLASS',json.dumps(record))
+        for number in [True,'PRIVATE-KEY',2**40]:
+            error=OSError();error.errno=number
+            self.assertIsNone(sender.safe_failure_record(error)['errno'])
+
+    def test_mux_refusal_survives_failing_trailer_cleanup_and_audio_still_closes(self):
+        writer=object.__new__(sender.LiveWriter)
+        writer.output=Mock();writer.audio=Mock()
+        cleanup=OSError(32,'rtmps://invalid/PRIVATE-KEY')
+        writer.output.close.side_effect=cleanup
+        primary=AssertionError('PRIVATE-KEY')
+        with patch.object(sender.LiveWriter,'__enter__',return_value=writer):
+            try:
+                with writer:
+                    exec(compile('raise primary',str(SOURCE),'exec'),{'primary':primary})
+            except AssertionError as caught:
+                self.assertIs(caught,primary)
+                record=sender.safe_failure_record(caught)
+            else:self.fail('primary refusal was suppressed')
+        self.assertIs(primary.__cause__,cleanup)
+        writer.output.close.assert_called_once();writer.audio.close.assert_called_once()
+        self.assertEqual(record['source_line'],1)
+        self.assertEqual(record['error_kind'],'assertion')
+        self.assertEqual(record['cause']['errno'],32)
+        self.assertNotIn('PRIVATE-KEY',json.dumps(record))
+
+    def test_close_only_refusal_is_not_suppressed(self):
+        writer=object.__new__(sender.LiveWriter)
+        writer.output=Mock();writer.audio=Mock()
+        cleanup=OSError(32,'PRIVATE-KEY');writer.output.close.side_effect=cleanup
+        with patch.object(sender.LiveWriter,'__enter__',return_value=writer):
+            with self.assertRaises(OSError) as caught:
+                with writer:pass
+        self.assertIs(caught.exception,cleanup)
+        writer.audio.close.assert_called_once()
 
     def test_address_family_order_does_not_change_exact_unit_permissions(self):
         expected={'RestrictAddressFamilies':'AF_UNIX AF_INET AF_INET6','MemoryMax':'536870912'}
