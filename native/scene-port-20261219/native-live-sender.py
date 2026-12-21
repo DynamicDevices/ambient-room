@@ -62,12 +62,23 @@ def safe_failure_record(error):
     # Fixed categories, numeric errno and lines from THIS bound source only.
     # Never serialize exception text/class names, traceback frames, locals,
     # paths, filenames, library logs or credential-bearing libav errors.
+    port=Path(__file__).resolve().parent
+    guest=port.parent.parent/'scripts/guest'
+    # Exact first-party paths only; output contains fixed labels, never paths.
+    sites={str(port/'local-media-peer.py'):'local-admission',
+           str(guest/'browser_room_transport.py'):'transport',
+           str(guest/'browser-room-peer.py'):'original-peer',
+           str(guest/'browser_qualification_media.py'):'media'}
     def safe_fields(value):
         line=None
+        site=None
         trace=value.__traceback__
         while trace is not None:
             if trace.tb_frame.f_code.co_filename==__file__:
                 line=trace.tb_lineno
+                site=None
+            elif trace.tb_frame.f_code.co_filename in sites:
+                site={'module':sites[trace.tb_frame.f_code.co_filename],'line':trace.tb_lineno}
             trace=trace.tb_next
         kind='other'
         for cls,label in [(TimeoutError,'timeout'),(MemoryError,'memory'),
@@ -75,7 +86,9 @@ def safe_failure_record(error):
             if isinstance(value,cls):kind=label;break
         number=value.errno if isinstance(value,OSError) else None
         if type(number) is not int or not -(2**31)<=number<2**31:number=None
-        return {'source_line':line,'error_kind':kind,'errno':number}
+        fields={'source_line':line,'error_kind':kind,'errno':number}
+        if site is not None:fields['failure_site']=site
+        return fields
     record={'complete':False,'phase':'native-live-sender',
             'error':'refused-or-stopped',**safe_fields(error)}
     # At most one explicit cause; no unbounded exception-chain traversal.
@@ -85,7 +98,7 @@ def safe_failure_record(error):
 
 def emit_failure_record(failure_fd,error):
     record=safe_failure_record(error)
-    details={key:record[key] for key in ('source_line','error_kind','errno','cause') if key in record}
+    details={key:record[key] for key in ('source_line','error_kind','errno','failure_site','cause') if key in record}
     # Keep the fixed wire prefix covered by the mandatory logging safety gate.
     os.write(failure_fd,b'{"complete":false,"phase":"native-live-sender","error":"refused-or-stopped",'+
              json.dumps(details,separators=(',',':')).encode('ascii')[1:]+b'\n')
