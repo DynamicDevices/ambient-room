@@ -28,14 +28,45 @@ class ContractTests(unittest.TestCase):
         authorise=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='authorise')
         query=next(n.value for n in ast.walk(authorise) if isinstance(n,ast.Assign)
                    and any(isinstance(t,ast.Name) and t.id=='keys' for t in n.targets))
-        requested=eval(compile(ast.Expression(query),'unit-query','eval'),{'unit':{'properties':{}}})
         used={n.slice.value for n in ast.walk(authorise) if isinstance(n,ast.Subscript)
               and isinstance(n.value,ast.Name) and n.value.id=='actual'
               and isinstance(n.slice,ast.Constant) and isinstance(n.slice.value,str)}
         expected={'ActiveState','SubState','MemoryMax','MemorySwapMax','TasksMax',
                   'CPUQuotaPerSecUSec','KillMode','Restart','LimitCORE','RestrictAddressFamilies'}
+        requested=eval(compile(ast.Expression(query),'unit-query','eval'),{'unit':{'properties':dict.fromkeys(expected)}})
         self.assertIn('ControlGroup',requested)
-        self.assertLessEqual(used,requested|expected)
+        self.assertLessEqual(used,requested)
+
+    def test_source_hash_loop_cannot_overwrite_verified_proposal_digest(self):
+        tree=ast.parse(SOURCE.read_text())
+        authorise=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='authorise')
+        loop=next(n for n in authorise.body if isinstance(n,ast.For)
+                  and isinstance(n.iter,ast.Call) and ast.unparse(n.iter)=="config['sources'].items()")
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'bound';path.write_bytes(b'bound source')
+            original='a'*64
+            scope={'config':{'sources':{str(path):hashlib.sha256(path.read_bytes()).hexdigest()}},
+                   'hashlib':hashlib,'Path':Path,'digest':original}
+            exec(compile(ast.Module(body=[loop],type_ignores=[]),'source-loop','exec'),scope)
+            self.assertEqual(scope['digest'],original)
+
+    def test_cpu_allowance_is_exact_and_shared(self):
+        self.assertEqual(sender.unit_cpu_contract({'properties':{'CPUQuotaPerSecUSec':'1s'}}),100)
+        for percent in (100,200):
+            self.assertEqual(sender.unit_cpu_contract({'cpu_quota_percent':percent,
+                             'properties':{'CPUQuotaPerSecUSec':str(percent//100)+'s'}}),percent)
+            sender.require_cpu_max(str(percent*1000)+' 100000',percent)
+            for value in ('max 100000','100000 0','0 100000','300000 100000','100000',
+                          '100000 100000 extra',str((300-percent)*1000)+' 100000'):
+                with self.subTest(percent=percent,value=value),self.assertRaises(AssertionError):
+                    sender.require_cpu_max(value,percent)
+        for percent in (None,True,'200',0,150,300):
+            with self.subTest(percent=percent),self.assertRaises(AssertionError):
+                sender.unit_cpu_contract({'cpu_quota_percent':percent,'properties':{'CPUQuotaPerSecUSec':'2s'}})
+        with self.assertRaises(AssertionError):
+            sender.unit_cpu_contract({'properties':{'CPUQuotaPerSecUSec':'2s'}})
+        with self.assertRaises(AssertionError):
+            sender.unit_cpu_contract({'cpu_quota_percent':200,'properties':{'CPUQuotaPerSecUSec':'1s'}})
 
     def test_refusal_exposes_only_fixed_fields_and_bound_source_line(self):
         marker='rtmps://invalid/PRIVATE-KEY'

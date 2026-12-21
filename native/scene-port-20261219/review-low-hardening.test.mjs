@@ -3,10 +3,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
-import {LIVE_INTERPRETER_UNSET,requireAddressFamilies,requireCleanLiveEnvironment,requireRunningLiveUnit} from './live-unit-contract.mjs';
+import {LIVE_INTERPRETER_UNSET,requireAddressFamilies,requireCleanLiveEnvironment,requireRunningLiveUnit,liveCpuContract,requireCpuMax} from './live-unit-contract.mjs';
 import {sourceOnlyPeer,sourceClosure} from './source-only-peer.mjs';
 import {nonMultiplexedSshArgs} from './local-source-connection.mjs';
 import {digest} from './guarded-unit.mjs';
+
+test('one-CPU default and separately signed two-CPU selection stay exact',async()=>{
+ assert.deepEqual(liveCpuContract({properties:{CPUQuotaPerSecUSec:'1s'}}),{percent:100,perSecond:'1s'});
+ for(const percent of [100,200]){
+  assert.deepEqual(liveCpuContract({cpu_quota_percent:percent,properties:{CPUQuotaPerSecUSec:(percent/100)+'s'}}),{percent,perSecond:(percent/100)+'s'});
+  requireCpuMax((percent*1000)+' 100000',percent);
+  for(const raw of ['max 100000','100000 0','0 100000','300000 100000','100000','100000 100000 extra',((300-percent)*1000)+' 100000'])assert.throws(()=>requireCpuMax(raw,percent));
+ }
+ for(const percent of [null,true,'200',0,150,300])assert.throws(()=>liveCpuContract({cpu_quota_percent:percent,properties:{CPUQuotaPerSecUSec:'2s'}}));
+ assert.throws(()=>liveCpuContract({properties:{CPUQuotaPerSecUSec:'2s'}}));
+ assert.throws(()=>liveCpuContract({cpu_quota_percent:200,properties:{CPUQuotaPerSecUSec:'1s'}}));
+ const worker=await readFile(new URL('./guarded-unit.mjs',import.meta.url),'utf8');
+ assert.match(worker,/production\?liveCpuContract\(production\.trial\.unit\):\{percent:100,perSecond:'1s'\}/);
+ assert.match(worker,/requireCpuMax\(await readFile\(cg\+'\/cpu.max','utf8'\),cpuLimit.percent\)/);
+});
 
 test('systemd family order is immaterial but the signed family set stays exact',async()=>{
  const expected='AF_UNIX AF_INET AF_INET6';

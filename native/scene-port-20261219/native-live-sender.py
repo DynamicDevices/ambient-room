@@ -33,6 +33,21 @@ CA_FILE='/etc/ssl/certs/ca-certificates.crt'
 CREDIT='h/t Hans Scharler — inspired by CheerLights Live / Dial-Up Dusk: https://cheerlights.com/live/'
 
 
+def unit_cpu_contract(unit):
+    percent=unit.get('cpu_quota_percent',100)
+    assert type(percent) is int and percent in (100,200), 'exact signed CPU allowance required'
+    assert unit['properties']['CPUQuotaPerSecUSec']==str(percent//100)+'s'
+    return percent
+
+
+def require_cpu_max(raw,percent):
+    assert type(percent) is int and percent in (100,200)
+    fields=raw.split()
+    assert len(fields)==2 and all(value.isascii() and value.isdecimal() for value in fields)
+    quota,period=map(int,fields)
+    assert quota>0 and period>0 and quota==period*(percent//100), 'kernel CPU allowance mismatch'
+
+
 def require_unit_properties(actual,expected):
     for key,value in expected.items():
         if key=='RestrictAddressFamilies':
@@ -180,11 +195,12 @@ def authorise(config_path):
             for item in value:bound(item)
     bound(grant)
     require_signed_ca(trial,config['sources'])
-    for source,digest in config['sources'].items():
-        assert hashlib.sha256(Path(source).read_bytes()).hexdigest()==digest
+    for source,source_digest in config['sources'].items():
+        assert hashlib.sha256(Path(source).read_bytes()).hexdigest()==source_digest
     # An independently bounded, exact production unit is mandatory. The
     # existing AF_UNIX-only development unit is deliberately ineligible.
     unit=trial['unit'];assert unit['name'].endswith('.service')
+    cpu_percent=unit_cpu_contract(unit)
     assert unit['properties']['UnsetEnvironment']=='NODE_OPTIONS NODE_PATH'
     assert not any(key in os.environ for key in ('NODE_OPTIONS','NODE_PATH'))
     keys=set(unit['properties'])|{'ControlGroup','ActiveEnterTimestampMonotonic','RuntimeMaxUSec','TimeoutStopUSec'}
@@ -195,14 +211,14 @@ def authorise(config_path):
     require_unit_properties(actual,unit['properties'])
     assert actual['ActiveState']=='active' and actual['SubState']=='running'
     assert actual['MemoryMax']=='536870912' and actual['MemorySwapMax']=='0' and actual['TasksMax']=='32'
-    assert actual['CPUQuotaPerSecUSec']=='1s' and actual['KillMode']=='control-group'
+    assert actual['CPUQuotaPerSecUSec']==str(cpu_percent//100)+'s' and actual['KillMode']=='control-group'
     assert actual['Restart']=='no'
     assert actual['LimitCORE']=='0' and resource.getrlimit(resource.RLIMIT_CORE)==(0,0)
     assert set(actual['RestrictAddressFamilies'].split())=={'AF_UNIX','AF_INET','AF_INET6'}
     cgroup=Path('/sys/fs/cgroup')/actual['ControlGroup'].lstrip('/')
     assert actual['ControlGroup'] and (cgroup/'memory.max').read_text().strip()=='536870912'
     assert (cgroup/'memory.swap.max').read_text().strip()=='0' and (cgroup/'pids.max').read_text().strip()=='32'
-    cpu=(cgroup/'cpu.max').read_text().split();assert cpu[0]==cpu[1]
+    require_cpu_max((cgroup/'cpu.max').read_text(),cpu_percent)
     assert ('0::'+actual['ControlGroup']) in Path('/proc/self/cgroup').read_text().splitlines()
     status=dict(line.split(':',1) for line in Path('/proc/self/status').read_text().splitlines() if ':' in line)
     assert status['NoNewPrivs'].strip()=='1' and status['Seccomp'].strip()=='2' and int(status['Seccomp_filters'])>=1
