@@ -12,7 +12,8 @@ const linear=c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4;
 const u32=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n);return b;};
 const floats=values=>{const b=Buffer.alloc(values.length*4);values.forEach((v,i)=>{assert(Number.isFinite(v));b.writeFloatLE(v,i*4);});return b;};
 
-export function dynamicScene(engine,fonts,{cacheNodeTransforms=true}={}){
+export function dynamicScene(engine,fonts,{cacheNodeTransforms=true,fps=20}={}){
+ assert(fps===10||fps===20,'Explicit native frame cadence required');
  const nodes=[];engine.scene.updateMatrixWorld(true);engine.scene.traverse(object=>nodes.push(object));
  assert(nodes.length>0&&nodes.length<=10000);const ids=new Map(nodes.map((n,i)=>[n,i]));
  const textures=[],textureIds=new Map(),draws=[],parts=[];let vertices=0,omitted=0,smoothed=0;
@@ -67,7 +68,7 @@ export function dynamicScene(engine,fonts,{cacheNodeTransforms=true}={}){
  const previousNodes=new Map(),previousNodeInputs=new Map(),previousMaterials=new Map();let sequence=0,previousShadowKey=null;
  return {asset,counts:{nodes:nodes.length,draws:draws.length,textures:textures.length,vertices,omitted_rug_instances:omitted},
   frame(snapshot,seconds,playback=null){
-   assert.equal(seconds,sequence/20,'Exact20fps native frame timeline');
+   assert.equal(seconds,sequence/fps,'Exact native profile frame timeline');
    const state=engine.sample(snapshot,seconds,playback),nodeUpdates=[],materialUpdates=[],textureUpdates=[];
    assert.equal(state.sequence,sequence,'Scene translator/frame sequence mismatch');
    for(const node of state.nodes){

@@ -50,7 +50,8 @@ Known source-route stalls may stop a live trial. There is no stale fallback,
 automatic restart, frame dropping or silent guard relaxation.
 
 A trial lasting at most 600 s **including setup and shutdown** can intentionally
-stop before the original 12000-frame/600 s media timeline completes. Its result
+stop before the configured 600 s media timeline completes (12000 frames at
+20 fps, or 6000 frames in the explicit native10 profile). Its result
 retains actual acknowledged counts, finite-stop reason, cleanup and incomplete
 sustained-media status. It must not be reported as a full sustained pass. Alex's
 picture/listening acceptance and actual YouTube playback remain separate.

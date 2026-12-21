@@ -26,20 +26,20 @@
     "-lva-drm"
   ],
   "sources": {
-    "geometry-diagnostic.cpp": "0e498e456d2693e81b6d793bbea1cc17f3e3ff48a5b453db59d50bad3e06f826",
-    "gpu-surface-probe.hpp": "8ae56b72ced1612ca6cc1a56b7c9a9e27ec818237c67cfd6a49db17dfacdc07f",
+    "geometry-diagnostic.cpp": "b1aa218299d766fd56d5d4e54a58b6a9367235face259c37a8147e7f177889dd",
+    "gpu-surface-probe.hpp": "53b5480ff2430d9693ac90145b947420ade44aa3b2fc9646ae06e05dab63c4a3",
     "native-frustum.hpp": "0b766f01021567376f17f6c63c631c44e88393d14e6db4dc9869798e0759d50c",
     "native-lighting.hpp": "3d8c82cb55f7fdd00e567d3bae03ae61b0cfb33fbb3b1c2d807aa16afdb2bd08",
     "native-primitives.hpp": "bb41f1d3fa2a6e04a739d371966e2ab780a8dad6a8c7de777c6b248d94f03328",
     "native-scene-profile.hpp": "69c36f420a2193940f0ccb00758d1074d2a7997c95dce677e23cdf0d1cbcb32c",
-    "native-state-test.cpp": "6aa598e7691f8fb10f9ef4fbebcf5504d2a027bce5edeb9025f3f592c9f9f9a4",
-    "native-state.hpp": "70a6b6f816eb91d8217f123e920f18e38d7945a0d762036d6fe86d03f393b4f1"
+    "native-state-test.cpp": "f006fd9e3f7fff6d969f93db90a418eaef45d1ba68e7e11c455dd69fd066e9c8",
+    "native-state.hpp": "2b797d510b2d67231b05c610ccb7c826f2477ce7b42f034c15512f619e0a684d"
   },
-  "binary_sha256": "f4a66efa347fa073f3623091a66e477af6ce6eb46090baab9d0691e30065600e",
+  "binary_sha256": "a50a9f2c39a732f58ca09072bd72518554686d744c972cc919dd7accb355662e",
   "retained_evidence": {
-    "directory": "review-four-fixes-build-EBnWXV",
-    "source_receipt_sha256": "146c29e85bcd8894b5686857bd9cb57c64a27d34c6c7865983b43380bc362507",
-    "unit_receipt_sha256": "193e99afdbdb109313645859191c84d915afe3f95fe4b2a9e91724a4a3001414"
+    "directory": "native10-candidate-build-FhgmFB",
+    "source_receipt_sha256": "9e2474f7a510ac21b1ff7c1a9dd6634e305d04ee16b305ba5a5a6b2450d681c7",
+    "unit_receipt_sha256": "4eb977c21a58637a583fa49ba4b16bc4b0f4d69e2f1c0e2ac68f6ca036754ba5"
   },
   "scope": "Full EGL/GLES/VAAPI renderer compiled and linked on the admitted host. Not hosted renderer compilation, GPU execution, trial or broadcast acceptance."
 }

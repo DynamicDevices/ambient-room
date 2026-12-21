@@ -3,19 +3,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {NativeLiveAdmission} from './native-live-admission.mjs';
-import {Native20PacketInbox} from './native-20fps-packets.mjs';
+import {sharedWorkerFrameLimit} from './guarded-unit.mjs';
+import {Native20PacketInbox,Native10PacketInbox} from './native-20fps-packets.mjs';
 import {adler0} from './native-packet-inbox-10fps-20261218.mjs';
 import {roomSource} from '../../public/room-contract.js';
-import {remoteNowBounds} from '../../scripts/browser-room-transport.mjs';
+import {remoteNowBounds,NATIVE10_MODE,frameDurationUs,qualificationLimits} from '../../scripts/browser-room-transport.mjs';
 const BASE=Date.parse('2026-12-19T20:00:00Z'),binding='a'.repeat(64);
 function snapshot(at=BASE,changes={},omit=[]){
  const values={'lights.tall':'on','lights.small':'on','lights.soldering':'off','lights.ceiling':'on','monitors.working':'off','monitors.soldering':'off','outside.time':'day','outside.weather':'clear','printers.a1':'idle','printers.h2c':'idle','panda.presence':'absent','riley.presence':'absent','christmas.mode':'off','wardrobe.door':'closed','scalextric.mode':'off','heating.demand':'off','heating.temperature':19.5,...changes};
  return Buffer.from(JSON.stringify({schema:1,records:Object.entries(values).filter(([channel])=>!omit.includes(channel)).map(([channel,value])=>({schema:1,channel,value,source:roomSource(channel),observed_at:new Date(at).toISOString(),expires_at:at+90000,...(channel==='heating.temperature'?{unit:'C'}:{})}))}));
 }
 const wire=(snapshot,seconds)=>{const b=Buffer.alloc(32);b.writeUInt32LE(28);b.write('ARF2',4);b.writeUInt32LE(Math.round(seconds*20),8);b.writeDoubleLE(seconds,12);return b;};
-function fixture(){const time={wall:BASE,mono:1000},clock={lowerMs:-1,upperMs:1,anchorWallMs:BASE,anchorMonoMs:1000};let clocks=0;
- const a=new NativeLiveAdmission({rendererBindingSha256:binding,originMonoMs:1000,monoNow:()=>time.mono,wallNow:()=>time.wall,clockNow:()=>{clocks++;return remoteNowBounds(clock,{wallMs:time.wall,monoMs:time.mono});}});
- const tick=sequence=>{time.wall=BASE+sequence*50;time.mono=1000+sequence*50;};
+function fixture(mode='ten-minute-qualification'){const time={wall:BASE,mono:1000},clock={lowerMs:-1,upperMs:1,anchorWallMs:BASE,anchorMonoMs:1000};let clocks=0;
+ const a=new NativeLiveAdmission({mode,rendererBindingSha256:binding,originMonoMs:1000,monoNow:()=>time.mono,wallNow:()=>time.wall,clockNow:()=>{clocks++;return remoteNowBounds(clock,{wallMs:time.wall,monoMs:time.mono});}});
+ const tick=sequence=>{time.wall=BASE+sequence*frameDurationUs(mode)/1000;time.mono=1000+sequence*frameDurationUs(mode)/1000;};
  const encode=(sequence,draw)=>a.encoded({sequence,payload:Buffer.from([0,0,1,0x65]),keyframe:sequence===0,stateWireSha256:draw.state_wire_sha256});
  return {a,time,tick,encode,get clocks(){return clocks;}};
 }
@@ -24,6 +25,33 @@ test('all12000 exact20fps frames use original admission and target ACKs',()=>{
  for(let i=0;i<12000;i++){f.tick(i);const staged=f.a.stage(snapshot(f.time.wall));assert.equal(staged.sequence,i);const d=f.a.beforeDraw(i,wire),o=f.encode(i,d);assert.equal(o.header.pts_us,i*50000);assert.equal(o.header.source_sha256,binding);f.a.targetAck({sequence:i,pts_us:i*50000,lag_ms:1});}
  const result=f.a.finish(12000);assert.equal(result.frames,12000);assert.equal(f.clocks,12000*4,'One clock interval per staging/pre-draw/post-translation/post-output validation, not per row');
  assert.throws(()=>f.a.stage(snapshot()),/failed\/ended/);
+});
+test('native10 admits6000 distinct100ms frames with unchanged source/clock/ACK gates',()=>{
+ const f=fixture(NATIVE10_MODE),limits=qualificationLimits(NATIVE10_MODE);
+ assert.equal(limits.frames,6000);assert.equal(limits.activeMs,602000);
+ assert.equal(frameDurationUs(),50000);assert.equal(qualificationLimits('ten-minute-qualification').frames,12000);
+ const wire10=(snapshot,seconds)=>{const b=wire(snapshot,seconds);b.writeUInt32LE(Math.round(seconds*10),8);return b;};
+ for(let i=0;i<6000;i++){
+  f.tick(i);assert.equal(f.a.stage(snapshot(f.time.wall)).seconds,i/10);
+  const d=f.a.beforeDraw(i,wire10),o=f.encode(i,d);
+  assert.equal(o.header.pts_us,i*100000);assert.equal(o.header.duration_us,100000);
+  f.a.targetAck({sequence:i,pts_us:i*100000,lag_ms:1});
+ }
+ assert.equal(f.a.finish(6000).frames,6000);assert.equal(f.clocks,6000*4);
+});
+test('the actual shared-worker gate admits native10 and rejects unknown modes',()=>{
+ assert.equal(sharedWorkerFrameLimit(NATIVE10_MODE),6000);
+ assert.equal(sharedWorkerFrameLimit('ten-minute-qualification'),12000);
+ assert.equal(sharedWorkerFrameLimit('diagnostic'),320);
+ for(const mode of [undefined,null,'native10','unbounded',6000])assert.throws(()=>sharedWorkerFrameLimit(mode));
+});
+test('ten-fps packet decoder refuses20fps metadata rather than retiming it',()=>{
+ const inbox=new Native10PacketInbox({onPacket:()=>assert.fail('wrong cadence emitted')});
+ assert.throws(()=>inbox.metadata(Buffer.from('#tb 0: 1/20\n')),/timestamp base/);
+});
+test('native10 preserves the original two-second draw lag refusal',()=>{
+ const f=fixture(NATIVE10_MODE);f.a.stage(snapshot());f.time.mono+=2001;f.time.wall+=2001;
+ assert.throws(()=>f.a.beforeDraw(0,wire),/Late or discontinuous/);
 });
 test('four TOTAL includes frames encoded but not yet acknowledged',()=>{
  const f=fixture();for(let i=0;i<4;i++){f.tick(i);f.a.stage(snapshot(f.time.wall));const d=f.a.beforeDraw(i,wire);f.encode(i,d);}

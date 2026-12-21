@@ -10,3 +10,6 @@ export class Native20PacketInbox extends NativePacketInbox {
   return super.record(line);
  }
 }
+
+// Original ten-fps decoder retains exact1/10 metadata, byte/checksum/FIFO gates.
+export {NativePacketInbox as Native10PacketInbox};

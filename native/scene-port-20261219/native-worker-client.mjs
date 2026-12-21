@@ -6,7 +6,7 @@ import {readFile} from 'node:fs/promises';
 import {once} from 'node:events';
 import {nativeMonoMs} from './native-clock-sample.mjs';
 import {guardedUnit,sha} from './guarded-unit.mjs';
-import {PacketDecoder,encodePacket,qualificationLimits} from '../../scripts/browser-room-transport.mjs';
+import {PacketDecoder,encodePacket,qualificationLimits,frameDurationUs} from '../../scripts/browser-room-transport.mjs';
 import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
 import {abortable,onAbort,writeBytes} from './finite-io.mjs';
 export {nativeMonoMs} from './native-clock-sample.mjs';
@@ -17,6 +17,7 @@ export async function admitReadyWorker(identity,ready,onReady){
 export async function withNativeSceneWorker({out,onReady=async()=>{},signal,cleanupSignal},body){
  signal?.throwIfAborted();
  const config=JSON.parse(await readFile(out+'/worker-config.json')),limits=qualificationLimits(config.mode);
+ const frameUs=frameDurationUs(config.mode);
  let result;
  const deadline=config.local_deadline_us?Number(BigInt(config.local_deadline_us))/1000:null;
  const seconds=deadline===null?(config.mode==='diagnostic'?170:770):Math.min(config.mode==='diagnostic'?170:770,Math.floor((deadline-nativeMonoMs())/1000)-12);
@@ -40,12 +41,12 @@ export async function withNativeSceneWorker({out,onReady=async()=>{},signal,clea
     const id=sequence++,bytes=Buffer.from(observationBytes);rows.set(id,{observation:bytes,encoded:false});
     const response=next();await write({schema:1,kind:'frame',sequence:id,playback},bytes);const reply=await response;
     assert.equal(reply.header.kind,'encoded');const h=reply.header.video;
-    assert.equal(h.sequence,id);assert.equal(h.pts_us,id*50000);assert.equal(h.duration_us,50000);assert.equal(h.payload_sha256,sha(reply.payload));assert.equal(h.observation_sha256,sha(bytes));if(id===0)assert(h.keyframe);
+    assert.equal(h.sequence,id);assert.equal(h.pts_us,id*frameUs);assert.equal(h.duration_us,frameUs);assert.equal(h.payload_sha256,sha(reply.payload));assert.equal(h.observation_sha256,sha(bytes));if(id===0)assert(h.keyframe);
     rows.get(id).encoded=true;
     return {header:h,payload:reply.payload,observationBytes:bytes,output_lag_ms:reply.header.output_lag_ms,state_wire_sha256:reply.header.state_wire_sha256,local_ack:reply.header.local_ack??null};
    },
    async targetAck(row){
-    assert(!finished&&row.sequence===ack&&row.pts_us===ack*50000&&rows.get(ack)?.encoded);
+    assert(!finished&&row.sequence===ack&&row.pts_us===ack*frameUs&&rows.get(ack)?.encoded);
     assert(Number.isFinite(row.lag_ms)&&row.lag_ms>=0&&row.lag_ms<=2000);
     await write({schema:1,kind:'ack',sequence:ack,pts_us:row.pts_us,lag_ms:row.lag_ms});rows.delete(ack++);
    },

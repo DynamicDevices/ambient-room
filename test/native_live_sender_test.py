@@ -161,7 +161,7 @@ class ContractTests(unittest.TestCase):
                    'credential':{'name':'fixture-key','path':'/fixture-credentials/fixture-key','destination_event_id':'fixture-event'},
                    'ca_file':{'sha256':hashlib.sha256(Path(sender.CA_FILE).read_bytes()).hexdigest()}}
             writer=sender.LiveWriter.__new__(sender.LiveWriter)
-            writer.config=config;writer.trial=trial;writer.audio=SimpleNamespace(streams=SimpleNamespace(audio=[object()]))
+            writer.config=config;writer.trial=trial;writer.fps=20;writer.audio=SimpleNamespace(streams=SimpleNamespace(audio=[object()]))
             video=SimpleNamespace(streams=SimpleNamespace(video=[SimpleNamespace(codec_context=SimpleNamespace(name='h264',width=1920,height=1080))]))
             def opening(value,*args,**kwargs):
                 if isinstance(value,str):
@@ -263,12 +263,18 @@ except ImportError:
 @unittest.skipIf(av is None,'PyAV supplied by the existing required CI environment')
 class RealMuxTests(unittest.TestCase):
     def test_two_real_access_units_and_stereo_aac_are_packet_copied(self):
+        self.exercise_packet_copy(20)
+
+    def test_native10_real_access_units_and_stereo_aac_are_packet_copied(self):
+        self.exercise_packet_copy(10)
+
+    def exercise_packet_copy(self,fps):
         # A real codec/mux boundary with an in-memory output. This is not a
         # native-GPU, sustained-source, YouTube or listening acceptance proof.
         real_open=av.open
         codec=av.CodecContext.create('libx264','w')
         codec.width=1920;codec.height=1080;codec.pix_fmt='yuv420p'
-        codec.time_base=Fraction(1,20);codec.framerate=Fraction(20)
+        codec.time_base=Fraction(1,fps);codec.framerate=Fraction(fps)
         codec.thread_count=1;codec.options={'preset':'ultrafast','tune':'zerolatency','bf':'0'}
         video=[]
         for index in range(2):
@@ -286,7 +292,7 @@ class RealMuxTests(unittest.TestCase):
             with real_open(str(stage/'results/audio-timeline.m4a'),'w',format='ipod') as audio:
                 stream=audio.add_stream('aac',rate=48000);stream.layout='stereo';stream.codec_context.thread_count=1
                 encoded=[]
-                for index in range(8):
+                for index in range(16 if fps==10 else 8):
                     frame=av.AudioFrame(format='fltp',layout='stereo',samples=1024)
                     frame.sample_rate=48000;frame.time_base=Fraction(1,48000);frame.pts=index*1024
                     for plane in frame.planes:plane.update(bytes(plane.buffer_size))
@@ -298,6 +304,7 @@ class RealMuxTests(unittest.TestCase):
                     packet.pts+=1024;packet.dts+=1024;audio.mux(packet)
             outputs=[]
             def controlled_open(value,*args,**kwargs):
+                if kwargs.get('format')=='h264':self.assertEqual(kwargs['options']['framerate'],str(fps))
                 if isinstance(value,str) and value.startswith('rtmps://'):
                     self.assertEqual(kwargs['options']['tls_verify'],'1')
                     self.assertEqual(kwargs['options']['ca_file'],sender.CA_FILE)
@@ -308,7 +315,7 @@ class RealMuxTests(unittest.TestCase):
             distribution=importlib.metadata.distribution('av')
             sources={str(Path(distribution.locate_file(p)).resolve()):hashlib.sha256(Path(distribution.locate_file(p)).read_bytes()).hexdigest()
                      for p in distribution.files if Path(distribution.locate_file(p)).is_file()}
-            config={'output':str(stage),'_live_proposal_sha256':'a'*64,'media_stage':str(stage),'sources':sources,'_live_pyav':{'version':'19.1.0','module':{'path':av.__file__}}}
+            config={'mode':'native-ten-minute-10fps' if fps==10 else 'ten-minute-qualification','output':str(stage),'_live_proposal_sha256':'a'*64,'media_stage':str(stage),'sources':sources,'_live_pyav':{'version':'19.1.0','module':{'path':av.__file__}}}
             trial={'unit':{'name':'fixture.service'},'credential':{'path':'/fixture-credentials/fixture-key','name':'fixture-key','destination_event_id':'fixture-event'},'destination':{'event_id':'fixture-event'},'ca_file':{'path':sender.CA_FILE,'sha256':hashlib.sha256(Path(sender.CA_FILE).read_bytes()).hexdigest()}}
             fake_info=SimpleNamespace(st_uid=sender.os.getuid(),st_mode=0o100400)
             guest=str(SOURCE.parents[2]/'scripts/guest')
@@ -316,7 +323,8 @@ class RealMuxTests(unittest.TestCase):
                 with sender.LiveWriter(config,trial,original) as writer:
                     for index,packet in enumerate(video):
                         payload=bytes(packet)
-                        self.assertEqual(writer.write_frame({'sequence':index,'pts_us':index*50000,'duration_us':50000,'keyframe':packet.is_keyframe},payload),len(payload))
+                        frame_us=1000000//fps
+                        self.assertEqual(writer.write_frame({'sequence':index,'pts_us':index*frame_us,'duration_us':frame_us,'keyframe':packet.is_keyframe},payload),len(payload))
                     self.assertEqual(writer.sequence,2)
                     with self.assertRaises(AssertionError):writer.write_frame({'sequence':3,'pts_us':150000,'duration_us':50000,'keyframe':False},b'bad')
             self.assertEqual(len(outputs),1)
@@ -325,6 +333,7 @@ class RealMuxTests(unittest.TestCase):
                 decoded=list(combined.decode(video=0))
                 self.assertEqual(len(decoded),2)
                 self.assertTrue(all((f.width,f.height)==(1920,1080) for f in decoded))
+                self.assertEqual([f.pts*f.time_base for f in decoded],[Fraction(0),Fraction(1,fps)])
 
 
 if __name__=='__main__':unittest.main()

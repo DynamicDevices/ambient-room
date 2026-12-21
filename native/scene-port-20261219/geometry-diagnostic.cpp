@@ -54,7 +54,8 @@ template<class T>static T read(std::ifstream& in){T value{};in.read(reinterpret_
 int main(int argc,char** argv){
  try{
   const bool surfaceProbe=argc==2&&std::string(argv[1])=="--gpu-surface-probe";
-  const bool livePackets=argc==3&&(std::string(argv[1])=="--scene-live-diagnostic"||std::string(argv[1])=="--scene-live-qualification");
+  const bool native10=argc==3&&std::string(argv[1])=="--scene-live-native10-qualification";
+  const bool livePackets=native10||(argc==3&&(std::string(argv[1])=="--scene-live-diagnostic"||std::string(argv[1])=="--scene-live-qualification"));
   const bool dynamic=livePackets||(argc==3&&(std::string(argv[1])=="--scene-state-probe"||std::string(argv[1])=="--scene-state-headroom"));
   const bool perspectivePreview=argc==3&&ambient_profile::perspectivePreview(argv[1]);
   const bool sceneEncode=dynamic||perspectivePreview||(argc==3&&(std::string(argv[1])=="--scene-encode-probe"||std::string(argv[1])=="--scene-headroom"));
@@ -147,7 +148,7 @@ int main(int argc,char** argv){
   uint32_t stateSequence=0;uint64_t nodeUpdates=0,materialUpdates=0,textureUpdates=0;
   auto drawRoom=[&](){
    if(dynamic){
-    const auto state=ambient_state::read(std::cin,stateSequence,uint32_t(nodes.size()),drawCount,textureSizes,lit);
+     const auto state=ambient_state::read(std::cin,stateSequence,uint32_t(nodes.size()),drawCount,textureSizes,lit,native10?10:20);
     for(const auto& n:state.nodes)nodes[n.id]=n;
     for(const auto& m:state.materials){draws[m.id].material=m.values;draws[m.id].visible=m.visible;}
     for(const auto& t:state.textures){glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,textures[t.id]);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,t.width,t.height,GL_RGBA,GL_UNSIGNED_BYTE,t.rgba.data());glGenerateMipmap(GL_TEXTURE_2D);}
@@ -160,7 +161,7 @@ int main(int argc,char** argv){
    if(dynamic)std::cerr<<"PORT_STATE_DRAWN "<<stateSequence++<<"\n"<<std::flush;
   };
   glUseProgram(pano);glUniform1i(glGetUniformLocation(pano,"perspectivePreview"),perspectivePreview);
-  if(sceneEncode){const int frames=livePackets?(std::string(argv[1])=="--scene-live-diagnostic"?320:12000):((std::string(argv[1])=="--scene-encode-probe"||std::string(argv[1])=="--scene-state-probe")?8:1200);gpuSurfaceProbe(display,output,frames,drawRoom,dynamic,livePackets);if(dynamic)std::cerr<<"PORT_STATE_COMPLETE frames="<<stateSequence<<" nodes="<<nodeUpdates<<" materials="<<materialUpdates<<" textures="<<textureUpdates<<" source_admitted=false\n";std::cerr<<"PORT_SCENE_ENCODE_DRAINED\n"<<std::flush;std::string finish;std::getline(std::cin,finish);require(finish=="FINISH","Native completion resource gate refused");}
+  if(sceneEncode){const int frames=native10?6000:livePackets?(std::string(argv[1])=="--scene-live-diagnostic"?320:12000):((std::string(argv[1])=="--scene-encode-probe"||std::string(argv[1])=="--scene-state-probe")?8:1200);gpuSurfaceProbe(display,output,frames,drawRoom,dynamic,livePackets,native10);if(dynamic)std::cerr<<"PORT_STATE_COMPLETE frames="<<stateSequence<<" nodes="<<nodeUpdates<<" materials="<<materialUpdates<<" textures="<<textureUpdates<<" source_admitted=false\n";std::cerr<<"PORT_SCENE_ENCODE_DRAINED\n"<<std::flush;std::string finish;std::getline(std::cin,finish);require(finish=="FINISH","Native completion resource gate refused");}
   else {drawRoom();
   std::vector<unsigned char> pixels(width*height*4);glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());require(glGetError()==GL_NO_ERROR,"Native diagnostic readback failed");bool colorWritten=false;for(size_t i=0;i<pixels.size();i+=4)colorWritten|=pixels[i]!=0||pixels[i+1]!=0||pixels[i+2]!=0;require(colorWritten,"Native diagnostic colour output is black after shadow rendering");std::cout<<"P6\n"<<width<<" "<<height<<"\n255\n";for(int y=height-1;y>=0;y--)for(int x=0;x<width;x++)std::cout.write(reinterpret_cast<char*>(pixels.data()+(y*width+x)*4),3);std::cout.flush();require(bool(std::cout),"Native diagnostic output failed");
   }

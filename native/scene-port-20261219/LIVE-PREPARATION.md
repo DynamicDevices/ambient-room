@@ -1,5 +1,22 @@
 # Offline native live preparation
 
+## Explicit native10 live profile
+
+New live preparation requires the signed native10 development profile and selects
+`native-ten-minute-10fps`: 1920x1080, ten distinct frames/second, 100000us packets,
+1/10 encoder timebase and6000 frames over600s. Existing diagnostic and20fps modes
+retain their original bounds. A shorter live trial retains its separately signed
+stop/cutoff; it does not run until600s merely because that is the media ceiling.
+The original stereo soundtrack remains on its sample clock; measured20Hz display
+levels are selected by media time, not slowed down with video. No drop/duplicate
+or retime fallback, lag/deadline/resource increase or new GPU architecture.
+
+Native source changes invalidate dependent20fps runtime proof. The retained proof
+is historical provenance, not10fps acceptance; a rebuilt candidate needs genuine
+final-source review/CI/protected integration and a NEW exact production approval.
+No old consumed live package or signature may be replayed. Actual YouTube ingest,
+advancing playback and Alex's picture/listening acceptance remain separate.
+
 ## Studio-first production verification
 
 This order needs explicit signed posture approval and a later exact production

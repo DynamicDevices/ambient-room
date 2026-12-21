@@ -14,9 +14,11 @@ import {deadlineSignal} from './finite-io.mjs';
 import {readBroadcastAttempt} from './broadcast-attempt.mjs';
 import {startupGate} from './startup-gate.mjs';
 import {liveWorkWindowMs} from './live-shutdown-budget.mjs';
+import {qualificationLimits,frameDurationUs} from '../../scripts/browser-room-transport.mjs';
 process.umask(0o077);
 const configuration=process.argv[2],selected=await verifyLiveProduction(configuration);
 const {grant,trial,config,digest}=selected,out=config.output;
+const limits=qualificationLimits(config.mode),fps=1000000/frameDurationUs(config.mode);
 const preImport=JSON.parse(await readFile(config.live_launcher.receipt));
 assert.equal(preImport.proposal_sha256,digest);assert.equal(preImport.controller_pid,process.pid);
 assert.equal(preImport.controller_sha256,config.sources[import.meta.filename]);assert.equal(preImport.verified_before_imports,true);
@@ -41,7 +43,7 @@ const stop=(reason='operator-stop')=>{
 const interrupt=()=>stop('operator-stop');
 process.once('SIGINT',interrupt);process.once('SIGTERM',interrupt);
 // Reserve the complete sequential shutdown path inside the absolute cutoff. This
-// intentional finite trial stop is NOT a successful 12000-frame qualification.
+// intentional finite trial stop is NOT a full configured-profile qualification.
 const cutoff=setTimeout(()=>{result.shutdown_reserve_started=true;stop('work-window-elapsed');},liveWorkWindowMs(selected.cutoffMonoMs,Number(process.hrtime.bigint()/1000n)/1000,trial.unit.stop_seconds));
 const startup=startupGate(Math.min(Number(process.hrtime.bigint()/1000n)/1000+150000,Number(BigInt(config.live_startup_deadline_us))/1000),()=>stop('startup-deadline'));
 try{
@@ -69,10 +71,11 @@ try{
   const origin=process.hrtime.bigint()/1000n;
   await encoder.begin({originUs:origin,clock:source.clock,rendererBindingSha256:config.renderer_binding_sha256});
   startup.begun();
-  await localFrameWindow({total:12000,submit:async index=>{
+   await localFrameWindow({total:limits.frames,submit:async index=>{
    if(abortError)throw abortError;
    const state=source.feed.current(),snapshot=JSON.parse(state.payload),music=snapshot.records.find(r=>r.channel==='monitors.soldering').value==='music';
-   const playback=music?playerSnapshot({playlist:[{id:'after-the-workbench',title:'After the Workbench',durationSeconds:audio.duration_seconds}],positionSeconds:(index/20)%audio.duration_seconds,playing:true,levels:audio.levels[index]}):null;
+    // Audio meters remain measured at20Hz; select by MEDIA time, not video index.
+    const playback=music?playerSnapshot({playlist:[{id:'after-the-workbench',title:'After the Workbench',durationSeconds:audio.duration_seconds}],positionSeconds:(index/fps)%audio.duration_seconds,playing:true,levels:audio.levels[index*20/fps]}):null;
    return encoder.frame(state.payload,playback);
   },onAccepted:async(frame,index)=>{
    source.feed.current();assert(frame.local_ack);await encoder.targetAck(frame.local_ack);

@@ -101,23 +101,31 @@ def prepare_long_audio(stage, save, copy_stream, measured_levels):
     return result
 
 
-def public_audio_metadata(metadata, sequence):
+def public_audio_metadata(metadata, sequence, mode='ten-minute-qualification'):
     # Keep every response inside the original metadata/message guard. The full
     # measured level table is private on disk, never one cumulative CDP packet.
-    require(type(sequence) is int and 0<=sequence<=12000,'bounded player level sequence required')
+    from browser_room_transport import qualification_limits, frame_duration_us
+    limits=qualification_limits(mode)
+    require(mode!='diagnostic','long-profile public metadata required')
+    require(type(sequence) is int and 0<=sequence<=limits['frames'],'bounded player level sequence required')
+    # Measurements remain20Hz; select at each admitted VIDEO-frame time.
+    stride=20//(1000000//frame_duration_us(mode));index=sequence*stride
     result={k:metadata[k] for k in ['accepted_audio_sha256','duration_seconds','cycle_samples','cycle_sample_rate']}
-    result['levels']=metadata['levels'][sequence:sequence+4]
+    result['levels']=metadata['levels'][index:index+4*stride:stride]
     require(len(json.dumps(result).encode())<=16384,'bounded soundtrack metadata required')
     return result
 
 
-def mux_long(stage, frames, copy_stream, video_packet_timing):
+def mux_long(stage, frames, copy_stream, video_packet_timing, mode='ten-minute-qualification'):
     import av
-    require(frames==12000,'exact ten-minute frame count required')
+    from browser_room_transport import qualification_limits, frame_duration_us
+    require(mode in ('ten-minute-qualification','native-ten-minute-10fps'),'exact long media profile required')
+    require(frames==qualification_limits(mode)['frames'],'exact ten-minute frame count required')
+    fps=1000000//frame_duration_us(mode)
     require((stage/'results/actual.h264').stat().st_size<=450000000,'cumulative video file overflow')
     expected=json.loads((stage/'results/audio.json').read_bytes())['packet_payload_digest']
     digest=hashlib.sha256();counts=[0,0]
-    with av.open(str(stage/'results/actual.h264'),format='h264',options={'framerate':'20'}) as video_in, \
+    with av.open(str(stage/'results/actual.h264'),format='h264',options={'framerate':str(fps)}) as video_in, \
          av.open(str(stage/'results/audio-timeline.m4a')) as audio_in, \
          av.open(str(stage/'results/preview.mp4'),'w',format='mp4',options={'movflags':'+faststart'}) as output:
         require(len(video_in.streams.video)==1 and len(audio_in.streams.audio)==1,'one video/audio stream required')
@@ -125,14 +133,14 @@ def mux_long(stage, frames, copy_stream, video_packet_timing):
         require(vi.codec_context.name=='h264' and vi.codec_context.width==1920 and vi.codec_context.height==1080,'actual1080p AVC required')
         require(ai.codec_context.name=='aac' and ai.codec_context.channels==2,'accepted stereo AAC required')
         vi.codec_context.thread_count=1;ai.codec_context.thread_count=1
-        vo,ao=copy_stream(output,vi),copy_stream(output,ai);vo.time_base=Fraction(1,20)
+        vo,ao=copy_stream(output,vi),copy_stream(output,ai);vo.time_base=Fraction(1,fps)
         def video_packets():
             for p in video_in.demux(vi):
                 if not p.size:continue
                 index=counts[0];require(index<frames and p.size<=MAX_ENCODED_BYTES,'bounded exact video required')
-                ticks,base=video_packet_timing(index,p.duration,mode='ten-minute-qualification')
+                ticks,base=video_packet_timing(index,p.duration,mode=mode)
                 p.pts=p.dts=ticks;p.time_base=base;p.stream=vo;counts[0]+=1
-                yield Fraction(index,20),0,p
+                yield Fraction(index,fps),0,p
         def audio_packets():
             for p in audio_in.demux(ai):
                 if not p.size:continue
@@ -141,7 +149,7 @@ def mux_long(stage, frames, copy_stream, video_packet_timing):
                 yield when,1,p
         # At most one packet from each stream is queued, never all450MB.
         for _,_,p in heapq.merge(video_packets(),audio_packets(),key=lambda row:(row[0],row[1])):output.mux(p)
-    require(counts==[12000,28125] and digest.hexdigest()==expected,'complete original AAC/video copy required')
+    require(counts==[frames,28125] and digest.hexdigest()==expected,'complete original AAC/video copy required')
     copied=hashlib.sha256();count=0
     with av.open(str(stage/'results/preview.mp4')) as combined:
         for p in combined.demux(combined.streams.audio[0]):

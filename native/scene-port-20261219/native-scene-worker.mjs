@@ -14,10 +14,10 @@ import {sceneState} from './scene-state.mjs';
 import {loadTextureFonts} from './texture-raster.mjs';
 import {dynamicScene} from './dynamic-scene.mjs';
 import {NativeLiveAdmission} from './native-live-admission.mjs';
-import {Native20PacketInbox} from './native-20fps-packets.mjs';
+import {Native20PacketInbox,Native10PacketInbox} from './native-20fps-packets.mjs';
 import {sampleNativeClock} from './native-clock-sample.mjs';
 import {localMediaClient} from './local-media-client.mjs';
-import {PacketDecoder,encodePacket,remoteNowBounds,qualificationLimits} from '../../scripts/browser-room-transport.mjs';
+import {PacketDecoder,encodePacket,remoteNowBounds,qualificationLimits,frameDurationUs,NATIVE10_MODE} from '../../scripts/browser-room-transport.mjs';
 import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
 import {abortable,writeBytes,terminateChild} from './finite-io.mjs';
 import {startupGate} from './startup-gate.mjs';
@@ -28,6 +28,7 @@ const cancellation=new AbortController(),signal=cancellation.signal;
 // unit. Tighten compiler concurrency; do not increase the shared task limit.
 process.env.GOMAXPROCS='1';
 const limits=qualificationLimits(config.mode),monoUs=()=>process.hrtime.bigint()/1000n,monoMs=()=>Number(monoUs())/1000;
+const frameUs=frameDurationUs(config.mode),fps=1000000/frameUs;
 let native,engine,localMedia=null,failure=null,origin=null,admission=null,ready=false,drained=false,finishSent=false,submitted=0,encoded=0,acked=0;
 const rows=new Map(),commands=new FourReplyInbox(new PacketDecoder());
 const timing={frames:0,translation_total_ms:0,translation_max_ms:0,encoded_wait_max_ms:0,last:[]};
@@ -61,7 +62,8 @@ async function complete(){
  const result={complete:true,mode:config.mode,frames:encoded,source_admitted:true,synthetic:config.synthetic===true,actual_media_acceptance:false,packets,admission:proof,local_acceptance:localAcceptance,resources:usage,timing,origin_us:String(origin)};
  await save('worker-result.json',result);await send({schema:1,kind:'worker_complete',result});
 }
-const inbox=new Native20PacketInbox({onPacket:packet=>{
+const PacketInbox=config.mode===NATIVE10_MODE?Native10PacketInbox:Native20PacketInbox;
+const inbox=new PacketInbox({onPacket:packet=>{
  try{
   const row=rows.get(packet.sequence);assert(row&&packet.sequence===encoded);row.packet=packet;
   publish(row);
@@ -108,9 +110,9 @@ try{
  for(const [path,hash]of Object.entries(config.sources)){signal.throwIfAborted();assert.equal(sha(await readFile(path)),hash,path);}
  assert.equal(sha(await readFile(config.binary)),config.build.candidate_sha256);
  if(config.local_admission)localMedia=await localMediaClient(config,grant,{signal});
- engine=await sceneState(config.sources,{productionConfigPath:config.live_production?process.argv[2]:null,signal});const fonts=await loadTextureFonts(config.sources),scene=dynamicScene(engine,fonts);signal.throwIfAborted();
+ engine=await sceneState(config.sources,{productionConfigPath:config.live_production?process.argv[2]:null,signal});const fonts=await loadTextureFonts(config.sources),scene=dynamicScene(engine,fonts,{fps});signal.throwIfAborted();
  const assetPath=config.output+'/worker-scene.bin';await writeFile(assetPath,scene.asset,{flag:'wx',mode:0o600});
- const mode=config.mode==='diagnostic'?'--scene-live-diagnostic':'--scene-live-qualification';
+ const mode=config.mode===NATIVE10_MODE?'--scene-live-native10-qualification':config.mode==='diagnostic'?'--scene-live-diagnostic':'--scene-live-qualification';
  signal.throwIfAborted();native=spawn(config.binary,[mode,assetPath],{stdio:['pipe','pipe','pipe']});nativeDone=once(native,'close');nativeDone.catch(fatal);
  native.once('error',fatal);native.stdin.on('error',fatal);
  native.stdout.on('data',bytes=>{try{inbox.video(bytes);}catch(e){fatal(e);}});
@@ -149,13 +151,13 @@ try{
    // Match original VideoAdmission exactly: only the long mode has a separate
    // active-completion cutoff (602s). Diagnostic 16s is MEDIA length, not an
    // additional 16s execution deadline; its 320-frame/2s-lag/whole gates apply.
-   if(config.mode==='ten-minute-qualification')activeTimer=setTimeout(()=>fatal(Error('Native worker active deadline')),limits.activeMs);
+   if(config.mode!=='diagnostic')activeTimer=setTimeout(()=>fatal(Error('Native worker active deadline')),limits.activeMs);
    await send({schema:1,kind:'begun',origin_us:String(origin)});
    setupTimer.begun();
   }else if(h.kind==='frame'){
    assert(admission&&submitted<limits.frames&&h.sequence===submitted);
    const staged=admission.stage(payload,h.playback??null);assert.equal(staged.sequence,submitted);
-   const due=Number(origin)/1000+submitted*50;while(monoMs()<due)await delay(Math.max(1,due-monoMs()),undefined,{signal});
+   const due=Number(origin)/1000+submitted*frameUs/1000;while(monoMs()<due)await delay(Math.max(1,due-monoMs()),undefined,{signal});
    const started=monoMs(),draw=admission.beforeDraw(submitted,(snapshot,seconds,playback)=>scene.frame(snapshot,seconds,playback)),translated=monoMs()-started;
    timing.frames++;timing.translation_total_ms+=translated;timing.translation_max_ms=Math.max(timing.translation_max_ms,translated);
    rows.set(submitted,{sequence:submitted,wireHash:draw.state_wire_sha256,drawn:false,published:false,translationMs:translated,writtenAt:monoMs()});submitted++;

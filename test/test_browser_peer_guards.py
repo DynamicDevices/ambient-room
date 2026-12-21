@@ -362,8 +362,15 @@ class PeerGuards(unittest.TestCase):
 class PeerMediaFixtures(unittest.TestCase):
     """Synthetic local regression media, NOT accepted artwork or live proof."""
     def test_short_final_aac_packet_has600seconds_of_padded_contiguous_copied_audio(self):
+        self.exercise_short_final_aac_packet(20,'ten-minute-qualification')
+
+    def test_native10_short_final_aac_packet_preserves600second_original_audio(self):
+        self.exercise_short_final_aac_packet(10,'native-ten-minute-10fps')
+
+    def exercise_short_final_aac_packet(self,fps,mode):
         import av
         import browser_qualification_media as media
+        frames=fps*600
         budget=peer.PeerDeadline(time.time()+550,seconds=500);budget.arm()
         try:
             with tempfile.TemporaryDirectory() as tmp:
@@ -400,24 +407,39 @@ class PeerMediaFixtures(unittest.TestCase):
                 # This exercises every streaming mux/decode packet without costly
                 # repeated synthetic encoding, and is never a scene fidelity proof.
                 with av.open(str(stage/'one.h264'),'w',format='h264') as output:
-                    stream=output.add_stream('libx264',rate=20)
+                    stream=output.add_stream('libx264',rate=fps)
                     stream.codec_context.width=1920;stream.codec_context.height=1080
                     stream.codec_context.pix_fmt='yuv420p';stream.codec_context.thread_count=1
                     stream.codec_context.options={'preset':'ultrafast','tune':'zerolatency'}
                     frame=av.VideoFrame(1920,1080,'yuv420p')
                     for plane in frame.planes:plane.update(bytes(plane.buffer_size))
-                    frame.pts=0;frame.time_base=Fraction(1,20)
+                    frame.pts=0;frame.time_base=Fraction(1,fps)
                     for packet in stream.encode(frame):output.mux(packet)
                     for packet in stream.encode():output.mux(packet)
                 encoded=(stage/'one.h264').read_bytes()
                 with (stage/'results/actual.h264').open('wb') as output:
-                    for _ in range(12000):output.write(encoded)
-                result=peer.mux_decode(stage,12000,'ten-minute-qualification')
+                    for _ in range(frames):output.write(encoded)
+                result=peer.mux_decode(stage,frames,mode)
                 self.assertTrue(result['full_decode']);self.assertTrue(result['stereo'])
-                self.assertEqual(result['decoded_video_frames'],12000)
+                self.assertEqual(result['decoded_video_frames'],frames)
+                self.assertEqual(result['video_fps'],fps)
                 self.assertEqual(result['decoded_audio_samples'],600*48000)
                 self.assertEqual(result['decoded_audio_end_seconds'],600)
-                with self.assertRaises(ValueError):media.mux_long(stage,11999,peer.copy_stream,peer.video_packet_timing)
+                # Check the combined file's real timestamps and original AAC
+                # packet payload, independently of the source timeline file.
+                counts=[0,0];combined_digest=__import__('hashlib').sha256()
+                with av.open(str(stage/'results/preview.mp4')) as combined:
+                    for packet in combined.demux():
+                        if not packet.size:continue
+                        if packet.stream.type=='video':
+                            self.assertEqual(packet.pts*packet.time_base,Fraction(counts[0],fps))
+                            self.assertEqual(packet.dts*packet.time_base,Fraction(counts[0],fps))
+                            counts[0]+=1
+                        elif packet.stream.type=='audio':
+                            media.packet_digest(combined_digest,packet);counts[1]+=1
+                self.assertEqual(counts,[frames,28125])
+                self.assertEqual(combined_digest.hexdigest(),metadata['packet_payload_digest'])
+                with self.assertRaises(ValueError):media.mux_long(stage,frames-1,peer.copy_stream,peer.video_packet_timing,mode=mode)
         finally:budget.close()
 
     def test_prepare_mux_and_full_decode_preserve_stereo_and_exact_timeline(self):

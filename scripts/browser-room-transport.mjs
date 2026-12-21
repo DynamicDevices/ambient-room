@@ -9,10 +9,15 @@ import {roomSnapshot,ROOM_MAX_SNAPSHOT_BYTES,LIVE_ROOM_CHANNELS,acceptRoomRecord
 
 export const MAX_ENCODED_BYTES=16*1024*1024;
 export const FRAME_US=50000;
+export const NATIVE10_MODE='native-ten-minute-10fps';
+export function frameDurationUs(mode='diagnostic'){
+ qualificationLimits(mode);return mode===NATIVE10_MODE?100000:FRAME_US;
+}
 export const MAX_LAG_MS=2000;
 // Exact signed modes, never caller-selected frame/byte/deadline overrides.
 export function qualificationLimits(mode='diagnostic'){
- assert(typeof mode==='string'&&['diagnostic','ten-minute-qualification'].includes(mode),'Known finite qualification mode required');
+ assert(typeof mode==='string'&&['diagnostic','ten-minute-qualification',NATIVE10_MODE].includes(mode),'Known finite qualification mode required');
+ if(mode===NATIVE10_MODE)return Object.freeze({mode,frames:6000,videoBytes:450000000,activeMs:602000,browserMs:780000,guestSeconds:900});
  return Object.freeze(mode==='diagnostic'
   ?{mode,frames:320,videoBytes:MAX_ENCODED_BYTES,activeMs:16000,browserMs:180000,guestSeconds:180}
   :{mode,frames:12000,videoBytes:450000000,activeMs:602000,browserMs:780000,guestSeconds:900});
@@ -149,12 +154,13 @@ export class VideoAdmission {
   assert(h&&Object.keys(h).length===videoFields.length&&videoFields.every(k=>Object.hasOwn(h,k)),'Exact video header required');
   assert(h.schema===1&&h.kind==='video'&&h.source_sha256===this.#source,'Wrong renderer/source');
   assert(Number.isSafeInteger(h.sequence)&&h.sequence===this.#next&&this.#next<this.#limits.frames,'Missing, reordered or excessive frame');
-  assert(h.pts_us===this.#next*FRAME_US&&h.duration_us===FRAME_US,'Wrong20fps timestamps');
+  const frameUs=frameDurationUs(this.#limits.mode);
+  assert(h.pts_us===this.#next*frameUs&&h.duration_us===frameUs,'Wrong signed-profile timestamps');
   assert(typeof h.keyframe==='boolean'&&(this.#next!==0||h.keyframe),'First frame must be a keyframe');
   assert(Buffer.isBuffer(payload)&&payload.length>0&&payload.length<=MAX_ENCODED_BYTES&&this.#bytes+payload.length<=this.#limits.videoBytes,'Encoded reply overflow');
   assert(digest(h.payload_sha256)&&sha(payload)===h.payload_sha256,'Encoded payload identity mismatch');
   assert(finite(renderStartedMonoMs)&&finite(admittedMonoMs)&&admittedMonoMs>=renderStartedMonoMs&&admittedMonoMs-renderStartedMonoMs<=MAX_LAG_MS,'Late or discontinuous frame');
-  const lag=admittedMonoMs-this.#origin-this.#next*50;
+  const lag=admittedMonoMs-this.#origin-this.#next*frameUs/1000;
   assert(this.#limits.mode==='diagnostic'||admittedMonoMs-this.#origin<=this.#limits.activeMs,'Finite active deadline exceeded');
   assert(renderStartedMonoMs>=this.#lastRender&&admittedMonoMs>=this.#lastAdmitted
     &&lag>=0&&lag<=MAX_LAG_MS,'Out-of-cadence or backward frame');
