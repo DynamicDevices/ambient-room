@@ -396,6 +396,7 @@ if __name__=='__main__':
     try:main()
     except BaseException as error:
         # Fixed labels and an integer only; no exception text or traceback.
-        os.write(failure_fd,(json.dumps(safe_failure_record(error))+'\n').encode('ascii'))
+        line=safe_failure_record(error)['source_line']
+        os.write(failure_fd,b'{"complete":false,"phase":"native-live-sender","error":"refused-or-stopped","source_line":'+json.dumps(line).encode('ascii')+b'}\n')
         raise SystemExit(1)
     finally:os.close(failure_fd)
