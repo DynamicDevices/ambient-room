@@ -2,7 +2,7 @@
 // Required CI only; no worker, GPU, source observer or networking.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {WorkerWireBudget} from './worker-wire-budget.mjs';
+import {WorkerWireBudget,signedEncodedVideoLimit} from './worker-wire-budget.mjs';
 import {ROOM_MAX_SNAPSHOT_BYTES} from '../../public/room-contract.js';
 const packet=(kind,payload=Buffer.alloc(0),sequence=0)=>{
  const header=Buffer.from(JSON.stringify({schema:1,kind,...(kind==='encoded'?{video:{sequence}}:{})}));
@@ -10,6 +10,18 @@ const packet=(kind,payload=Buffer.alloc(0),sequence=0)=>{
  return Buffer.concat([prefix,header,payload]);
 };
 const controls=()=>[packet('worker_ready'),packet('begun')];
+test('worker uses the signed qualification cap, not an absent renderer-media field',()=>{
+ const grant={resources:{qualification:{cumulative_encoded_video_bytes_max:450000000},native_renderer:{media:{}}}};
+ const bytes=signedEncodedVideoLimit(grant);
+ assert.equal(bytes,450000000);
+ assert.equal(new WorkerWireBudget(12000,bytes).videoBytes,450000000);
+ // A renderer-media value is not a substitute for the signed qualification cap.
+ for(const value of [undefined,null,0,-1,1.5,Infinity,'450000000',Number.MAX_SAFE_INTEGER+1]){
+  const invalid={resources:{qualification:{cumulative_encoded_video_bytes_max:value},native_renderer:{media:{cumulative_encoded_video_bytes_max:450000000}}}};
+  assert.throws(()=>signedEncodedVideoLimit(invalid),/Signed qualification/);
+ }
+ assert.throws(()=>signedEncodedVideoLimit({resources:{}}),/Signed qualification/);
+});
 test('raw cap excludes bounded framing with fragmented and coalesced packets',()=>{
  const data=Buffer.concat([...controls(),packet('encoded',Buffer.alloc(7)),packet('encoded',Buffer.alloc(3),1),packet('worker_complete')]);
  for(const size of [1,3,8,31,data.length]){

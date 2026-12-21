@@ -2,6 +2,11 @@
 import assert from 'node:assert/strict';
 import {ROOM_MAX_SNAPSHOT_BYTES} from '../../public/room-contract.js';
 import {MAX_ENCODED_BYTES} from '../../scripts/browser-room-transport.mjs';
+export function signedEncodedVideoLimit(grant){
+ const bytes=grant.resources?.qualification?.cumulative_encoded_video_bytes_max;
+ assert(Number.isSafeInteger(bytes)&&bytes>0,'Signed qualification cumulative encoded-video limit required');
+ return bytes;
+}
 // Count payload and framing independently without buffering video or creating
 // another frame queue. The original signed encoded-video cap is unchanged.
 export class WorkerWireBudget{
