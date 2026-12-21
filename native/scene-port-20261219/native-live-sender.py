@@ -59,16 +59,36 @@ def require_unit_properties(actual,expected):
 
 
 def safe_failure_record(error):
-    # Only a line number from THIS bound source. Never serialize exception
-    # text, traceback frames, locals, paths or credential-bearing libav errors.
-    line=None
-    trace=error.__traceback__
-    while trace is not None:
-        if trace.tb_frame.f_code.co_filename==__file__:
-            line=trace.tb_lineno
-        trace=trace.tb_next
-    return {'complete':False,'phase':'native-live-sender',
-            'error':'refused-or-stopped','source_line':line}
+    # Fixed categories, numeric errno and lines from THIS bound source only.
+    # Never serialize exception text/class names, traceback frames, locals,
+    # paths, filenames, library logs or credential-bearing libav errors.
+    def safe_fields(value):
+        line=None
+        trace=value.__traceback__
+        while trace is not None:
+            if trace.tb_frame.f_code.co_filename==__file__:
+                line=trace.tb_lineno
+            trace=trace.tb_next
+        kind='other'
+        for cls,label in [(TimeoutError,'timeout'),(MemoryError,'memory'),
+                          (AssertionError,'assertion'),(OSError,'os'),(ValueError,'value')]:
+            if isinstance(value,cls):kind=label;break
+        number=value.errno if isinstance(value,OSError) else None
+        if type(number) is not int or not -(2**31)<=number<2**31:number=None
+        return {'source_line':line,'error_kind':kind,'errno':number}
+    record={'complete':False,'phase':'native-live-sender',
+            'error':'refused-or-stopped',**safe_fields(error)}
+    # At most one explicit cause; no unbounded exception-chain traversal.
+    if error.__cause__ is not None:record['cause']=safe_fields(error.__cause__)
+    return record
+
+
+def emit_failure_record(failure_fd,error):
+    record=safe_failure_record(error)
+    details={key:record[key] for key in ('source_line','error_kind','errno','cause') if key in record}
+    # Keep the fixed wire prefix covered by the mandatory logging safety gate.
+    os.write(failure_fd,b'{"complete":false,"phase":"native-live-sender","error":"refused-or-stopped",'+
+             json.dumps(details,separators=(',',':')).encode('ascii')[1:]+b'\n')
 
 
 def shutdown_reserve(config):
@@ -306,8 +326,11 @@ class LiveWriter:
                     for chunk in iter(lambda:source.read(1048576),b''):h.update(chunk)
                 assert h.hexdigest()==self.config['sources'][path]
             return self
-        except BaseException:
-            if self.audio is not None:self.audio.close()
+        except BaseException as error:
+            try:
+                if self.audio is not None:self.audio.close()
+            except BaseException as cleanup_error:
+                raise error from cleanup_error
             raise
 
     def begin(self,first):
@@ -377,11 +400,21 @@ class LiveWriter:
             'audio_packet_payload_digest':self.audio_digest.hexdigest(),
             'viewer_playback_verified':False,'listener_acceptance':False})
 
-    def __exit__(self,*_):
+    def __exit__(self,kind,error,trace):
+        cleanup_error=None
         try:
             if self.output is not None:self.output.close()
-        finally:
+        except BaseException as failed:
+            cleanup_error=failed
+        try:
             if self.audio is not None:self.audio.close()
+        except BaseException as failed:
+            if cleanup_error is None:cleanup_error=failed
+        if cleanup_error is not None:
+            # A trailer/network close can fail after a mux/admission refusal.
+            # Preserve the original failure rather than replacing it with close.
+            if error is not None:raise error.with_traceback(trace) from cleanup_error
+            raise cleanup_error
 
 
 def arm_startup_deadline(config):
@@ -414,8 +447,7 @@ if __name__=='__main__':
     failure_fd=quiet_native_stderr()
     try:main()
     except BaseException as error:
-        # Fixed labels and an integer only; no exception text or traceback.
-        line=safe_failure_record(error)['source_line']
-        os.write(failure_fd,b'{"complete":false,"phase":"native-live-sender","error":"refused-or-stopped","source_line":'+json.dumps(line).encode('ascii')+b'}\n')
+        # Only the allowlisted record; never exception text or a traceback.
+        emit_failure_record(failure_fd,error)
         raise SystemExit(1)
     finally:os.close(failure_fd)
