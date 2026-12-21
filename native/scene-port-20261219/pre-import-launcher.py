@@ -87,7 +87,37 @@ def shutdown_reserve(config):
     return reserve/1000
 
 
-def main():
+def report_refusal(error, progress, stream):
+    # Never print arbitrary exception text, URLs, subprocess output or locals:
+    # those can contain credentials. Source locations and fixed reasons suffice.
+    safe_reasons = {
+        'wrong public event', 'audience credit missing',
+        'public event description unavailable', 'public event redirect refused',
+        'public event read failed', 'public event page bound',
+        'production preflight whole deadline', 'production window closed',
+        'insufficient preflight and shutdown window',
+    }
+    kinds = {'ValueError', 'RuntimeError', 'TimeoutError', 'HTTPError',
+             'URLError', 'JSONDecodeError', 'FileExistsError', 'FileNotFoundError',
+             'PermissionError', 'CalledProcessError', 'TimeoutExpired',
+             'KeyboardInterrupt', 'SystemExit'}
+    kind = type(error).__name__
+    result = {'phase': progress.get('phase', 'startup'),
+              'error_type': kind if kind in kinds else 'OtherError'}
+    if type(error) in (ValueError, RuntimeError, TimeoutError) and str(error) in safe_reasons:
+        result['reason'] = str(error)
+    trace = error.__traceback__
+    while trace:
+        if trace.tb_frame.f_code.co_filename == __file__:
+            result['location'] = {'function': trace.tb_frame.f_code.co_name,
+                                  'line': trace.tb_lineno}
+        trace = trace.tb_next
+    print('Production bootstrap refused: ' + json.dumps(result, ensure_ascii=True), file=stream)
+
+
+def main(progress=None):
+    progress = {} if progress is None else progress
+    progress['phase'] = 'configuration'
     if not (sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode) or sys.flags.optimize:
         raise RuntimeError('isolated no-site non-optimised bootstrap required')
     config_path=Path(sys.argv[1]);raw=config_path.read_bytes()
@@ -100,9 +130,11 @@ def main():
     if len(before)>1048576:raise ValueError('proposal bound')
     env={k:v for k,v in os.environ.items() if not k.startswith('PYTHON') and k not in ('NODE_OPTIONS','NODE_PATH')}
     verifier=str(home/'.agents/skills/ops-security/scripts/action-approval-gui')
+    progress['phase'] = 'signature-verification'
     checked=subprocess.run([verifier,'--verify',str(proposal)],capture_output=True,timeout=20,check=True,env=env)
     match=re.search(rb'^VERIFIED_PROPOSAL_SHA256=([a-f0-9]{64})$',checked.stdout,re.MULTILINE)
     if not match or proposal.read_bytes()!=before:raise ValueError('production signature required')
+    progress['phase'] = 'authority-and-configuration'
     grant=json.loads(before);trial=grant['resources']['native_live_trial'];digest=match[1].decode()
     if grant['proposal_sha256']!=digest or grant['authority']['signature_namespace']!='briar-ambient-native-live-trial':raise ValueError('exact production grant required')
     actor={'host':socket.gethostname(),'user':pwd.getpwuid(os.getuid()).pw_name,'uid':os.getuid(),'subject':config['execution_subject']}
@@ -121,6 +153,7 @@ def main():
     if trial['launcher']!=launcher or launcher['path']!=str(Path(__file__).absolute()):raise ValueError('exact signed launcher required')
     if launcher['receipt']!=config['output']+'/pre-import-verified.json':raise ValueError('owned pre-import receipt required')
     if launcher['controller']!=trial['controller']['path'] or config['sources'].get(launcher['controller'])!=trial['controller']['sha256']:raise ValueError('exact controller required')
+    progress['phase'] = 'source-closure'
     verify_closure(config['sources'])
     if config['sources'][launcher['path']]!=launcher['sha256']:raise ValueError('signed bootstrap digest mismatch')
     for path in [launcher['path'],launcher['controller'],launcher['node']]:
@@ -131,7 +164,9 @@ def main():
             for item in value.values():bound(item)
         elif isinstance(value,list):
             for item in value:bound(item)
+    progress['phase'] = 'recursive-grant-bindings'
     bound(grant)
+    progress['phase'] = 'production-window-and-gates'
     if not utc(trial['start_not_before_utc'])<=time.time()<utc(trial['cutoff_utc'])<=utc(grant['authority']['expires_at']):raise ValueError('production window closed')
     if trial['maximum_seconds_including_shutdown']!=600 or trial['automatic_restart'] is not False or utc(trial['cutoff_utc'])-utc(trial['start_not_before_utc'])>600:raise ValueError('finite supervised trial required')
     if trial['source_review_and_required_ci_passed'] is not True or trial['protected_integration_complete'] is not True:raise ValueError('final delivery gates required')
@@ -141,19 +176,23 @@ def main():
     remaining=min(10,preflight_end-time.monotonic())
     if remaining<=0:raise ValueError('insufficient preflight and shutdown window')
     signal.signal(signal.SIGALRM,expired);signal.setitimer(signal.ITIMER_REAL,remaining)
+    progress['phase'] = 'public-event-credit'
     try:credit_hash=verify_public_credit(trial)
     finally:signal.setitimer(signal.ITIMER_REAL,0)
     # This receipt is bookkeeping within the trusted desktop, NOT authority.
+    progress['phase'] = 'exclusive-pre-import-receipt'
     with open(launcher['receipt'],'x') as stream:
         os.chmod(launcher['receipt'],0o600)
         json.dump({'proposal_sha256':digest,'controller_pid':os.getpid(),'controller_sha256':config['sources'][launcher['controller']],'verified_before_imports':True,
                    'public_credit_verified':True,'event_id':trial['destination']['event_id'],'channel_id':trial['destination']['channel_id'],
                    'description_sha256':credit_hash,'checked_at':time.time()},stream)
+    progress['phase'] = 'controller-exec'
     os.execve(launcher['node'],[launcher['node'],'--max-old-space-size=256',launcher['controller'],str(config_path)],env)
 
 
 if __name__=='__main__':
-    try:main()
-    except BaseException:
-        print('Production bootstrap refused',file=sys.stderr)
+    progress = {'phase': 'startup'}
+    try:main(progress)
+    except BaseException as error:
+        report_refusal(error, progress, sys.stderr)
         raise SystemExit(1)
