@@ -23,6 +23,20 @@ sender=importlib.util.module_from_spec(spec);spec.loader.exec_module(sender)
 
 
 class ContractTests(unittest.TestCase):
+    def test_systemd_query_requests_every_property_used_by_authorisation(self):
+        tree=ast.parse(SOURCE.read_text())
+        authorise=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='authorise')
+        query=next(n.value for n in ast.walk(authorise) if isinstance(n,ast.Assign)
+                   and any(isinstance(t,ast.Name) and t.id=='keys' for t in n.targets))
+        requested=eval(compile(ast.Expression(query),'unit-query','eval'),{'unit':{'properties':{}}})
+        used={n.slice.value for n in ast.walk(authorise) if isinstance(n,ast.Subscript)
+              and isinstance(n.value,ast.Name) and n.value.id=='actual'
+              and isinstance(n.slice,ast.Constant) and isinstance(n.slice.value,str)}
+        expected={'ActiveState','SubState','MemoryMax','MemorySwapMax','TasksMax',
+                  'CPUQuotaPerSecUSec','KillMode','Restart','LimitCORE','RestrictAddressFamilies'}
+        self.assertIn('ControlGroup',requested)
+        self.assertLessEqual(used,requested|expected)
+
     def test_refusal_exposes_only_fixed_fields_and_bound_source_line(self):
         marker='rtmps://invalid/PRIVATE-KEY'
         code=compile('raise RuntimeError('+repr(marker)+')',str(SOURCE),'exec')
