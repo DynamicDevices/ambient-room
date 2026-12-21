@@ -10,7 +10,7 @@ import {liveDeadlines} from './live-deadline.mjs';
 import {requireContainedPath} from './contained-path.mjs';
 import {verifierEnvironment} from './verifier-environment.mjs';
 import {requireSourceWindow} from './source-window.mjs';
-import {requireUnusedLiveUnit,requireRunningLiveUnit,requireCleanLiveEnvironment} from './live-unit-contract.mjs';
+import {requireUnusedLiveUnit,requireRunningLiveUnit,requireCleanLiveEnvironment,liveCpuContract} from './live-unit-contract.mjs';
 import {authorityVerifier as verifier,proposalDirectory} from './runtime-selection.mjs';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 export function requireSignedCa(trial,sources){
@@ -75,8 +75,9 @@ export async function verifyLiveProduction(configPath,{phase='pre-launch',inside
  // Static settings are signed. Active/monotonic invocation facts are checked
  // independently at startup and again by the credential-bearing child.
  const p=unit.properties;
+ const cpuLimit=liveCpuContract(unit);
  requireCleanLiveEnvironment(p);
- for(const [k,v]of Object.entries({ActiveState:'active',SubState:'running',CPUQuotaPerSecUSec:'1s',MemoryMax:'536870912',MemorySwapMax:'0',TasksMax:'32',KillMode:'control-group',Restart:'no',LimitCORE:'0'}))assert.equal(p[k],v,k);
+ for(const [k,v]of Object.entries({ActiveState:'active',SubState:'running',CPUQuotaPerSecUSec:cpuLimit.perSecond,MemoryMax:'536870912',MemorySwapMax:'0',TasksMax:'32',KillMode:'control-group',Restart:'no',LimitCORE:'0'}))assert.equal(p[k],v,k);
  assert.deepEqual(new Set(p.RestrictAddressFamilies.split(' ')),new Set(['AF_UNIX','AF_INET','AF_INET6']));
  assert.equal(unit.stop_seconds,10);assert(Number.isSafeInteger(unit.runtime_seconds)&&unit.runtime_seconds>0&&unit.runtime_seconds+10<=600);
  let unitEnteredUs=null,unitState=null;

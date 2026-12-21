@@ -13,7 +13,7 @@ import {developmentProposal,developmentDigest,executionSubject,authorityVerifier
 import {requireAuthorityWindow} from './authority-window.mjs';
 import {WORKER_SHOW_MS,WORKER_STOP_MS} from './live-shutdown-budget.mjs';
 import {verifierEnvironment} from './verifier-environment.mjs';
-import {LIVE_INTERPRETER_UNSET,requireAddressFamilies} from './live-unit-contract.mjs';
+import {LIVE_INTERPRETER_UNSET,requireAddressFamilies,liveCpuContract,requireCpuMax} from './live-unit-contract.mjs';
 export const proposal=developmentProposal;
 export const digest=developmentDigest;
 export const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -72,7 +72,8 @@ export async function guardedUnit({out,name,tool,args,seconds=170,wholeDeadlineM
  const outputBound=wireBudget?.maximumWireBytes??rawOutputBound;
  const unit=production?.trial.unit.name??'ambient-room-native-encode-20261218-'+name+'-'+randomBytes(5).toString('hex')+'.service';
  const families=production?'AF_UNIX AF_INET AF_INET6':'AF_UNIX';
- const props=['NoNewPrivileges=yes','SystemCallFilter=@system-service','RestrictAddressFamilies='+families,'UMask=0077','CPUQuota=100%','MemoryMax=512M','MemorySwapMax=0','TasksMax=32','KillMode=control-group','RuntimeMaxSec='+seconds,'TimeoutStopSec=10','Restart=no'];
+ const cpuLimit=production?liveCpuContract(production.trial.unit):{percent:100,perSecond:'1s'};
+ const props=['NoNewPrivileges=yes','SystemCallFilter=@system-service','RestrictAddressFamilies='+families,'UMask=0077','CPUQuota='+cpuLimit.percent+'%','MemoryMax=512M','MemorySwapMax=0','TasksMax=32','KillMode=control-group','RuntimeMaxSec='+seconds,'TimeoutStopSec=10','Restart=no'];
  if(production)props.push('LimitCORE=0','UnsetEnvironment='+LIVE_INTERPRETER_UNSET,'LoadCredentialEncrypted='+production.trial.credential.name+':'+production.trial.credential.encrypted_blob.path);
  const argv=['--user','--pipe','--wait','--collect','--quiet','--service-type=exec','--unit='+unit,...props.map(p=>'--property='+p),'/usr/bin/setpriv','--no-new-privs','--inh-caps=-all','--ambient-caps=-all','--','/usr/bin/dash','-c','printf "NATIVE_GATE_READY\\n" >&2; IFS= read -r gate; [ "$gate" = "CONTINUE" ] || exit 90; exec "$@"','native-scene-gate',tool,...args];
  const receipt={name,unit,tool,tool_sha256:toolHash,args,argv,complete:false,started_at:new Date().toISOString()};
@@ -100,13 +101,13 @@ export async function guardedUnit({out,name,tool,args,seconds=170,wholeDeadlineM
   assert.equal(state.ActiveState,'active');assert.equal(state.SubState,'running');assert(/^[a-f0-9]{32}$/.test(state.InvocationID));
   const runtime=[Math.floor(seconds/60)?Math.floor(seconds/60)+'min':null,seconds%60?(seconds%60)+'s':null].filter(Boolean).join(' ');
   requireAddressFamilies(state.RestrictAddressFamilies,families);
-  for(const [key,value]of Object.entries({CPUQuotaPerSecUSec:'1s',MemoryMax:'536870912',MemorySwapMax:'0',TasksMax:'32',RuntimeMaxUSec:runtime,TimeoutStopUSec:'10s',KillMode:'control-group',UMask:'0077'}))assert.equal(state[key],value,key);
+  for(const [key,value]of Object.entries({CPUQuotaPerSecUSec:cpuLimit.perSecond,MemoryMax:'536870912',MemorySwapMax:'0',TasksMax:'32',RuntimeMaxUSec:runtime,TimeoutStopUSec:'10s',KillMode:'control-group',UMask:'0077'}))assert.equal(state[key],value,key);
   const dashHash=grant.resources.native_encoder.tool_bindings.find(x=>x.path==='/usr/bin/dash').sha256;receipt.wrapper=await processProof(receipt.pid,'/usr/bin/dash',dashHash);
   const parentArgs=(await readFile('/proc/'+receipt.wrapper.fields.PPid+'/cmdline','utf8')).split('\0');assert(parentArgs[0].endsWith('/systemd')&&parentArgs.includes('--user'));
   assert(state.ControlGroup.endsWith('/'+unit));assert((await readFile('/proc/'+receipt.pid+'/cgroup','utf8')).includes(state.ControlGroup));
   const cg='/sys/fs/cgroup'+state.ControlGroup;
   for(const [key,value]of [['memory.max','536870912'],['memory.swap.max','0'],['pids.max','32']])assert.equal((await readFile(cg+'/'+key,'utf8')).trim(),value);
-  const cpu=(await readFile(cg+'/cpu.max','utf8')).trim().split(/\s+/).map(Number);assert.equal(cpu[0],cpu[1]);
+  requireCpuMax(await readFile(cg+'/cpu.max','utf8'),cpuLimit.percent);
   await writeBytes(child.stdin,'CONTINUE\n',signal);
   if(generatedBuild||sharedWorker)await abortable(portReady,signal);else await abortable(new Promise(resolve=>setTimeout(resolve,75)),signal);
   receipt.executable=await processProof(receipt.pid,tool,toolHash);
