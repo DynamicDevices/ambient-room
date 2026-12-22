@@ -9,6 +9,7 @@ test('startup accepts bounded SPS/PPS only, never scene or partial codec data',(
  const header=Buffer.from('000000016742001f00000168ce','hex');
  assert.deepEqual(startupHeader('PORT_SCENE_CODEC_HEADER '+header.toString('hex')),header);
  for(const hex of ['', '0000016742', '00000168ce','000001674200000165ff00000168ce','10000001674200000168ce','00'.repeat(4097),'xyz'])assert.throws(()=>startupHeader('PORT_SCENE_CODEC_HEADER '+hex));
+ for(const hex of ['00000001e742001f00000168ce','000000016742001f000001e8ce',header.toString('hex')+'0000016742001f',header.toString('hex')+'00000168ce'])assert.throws(()=>startupHeader('PORT_SCENE_CODEC_HEADER '+hex));
 });
 test('supervisor admission gates preparation, which finishes before media origin',async()=>{
  const ready={header:{kind:'worker_ready',native_ready_us:'1'},payload:Buffer.alloc(0)},order=[];

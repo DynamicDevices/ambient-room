@@ -465,6 +465,13 @@ class LiveWriter:
             del target,key
             self.vo=self.original.copy_stream(self.output,vi)
             self.ao=self.original.copy_stream(self.output,ai)
+            if startup:
+                # add_stream_from_template copies stream codec parameters, not
+                # necessarily our mutations of its input codec context. Apply
+                # the SPS-verified values to the actual output before headers.
+                self.vo.codec_context.width=width;self.vo.codec_context.height=height
+                self.vo.codec_context.pix_fmt='yuv420p'
+                self.vo.codec_context.extradata=header
         self.vo.time_base=Fraction(1,1000000)
         # av.open(write) can defer its network/header operation until mux.
         # Force that operation now, before local_begun/the live origin, without

@@ -457,6 +457,8 @@ class RealMuxTests(unittest.TestCase):
                         self.assertEqual(writer.sequence,0);self.assertIsNone(writer.output)
                         writer.prepare(header)
                         self.assertTrue(writer.startup_ready)
+                        self.assertEqual((writer.vo.codec_context.width,writer.vo.codec_context.height),(1920,1080))
+                        self.assertEqual(writer.vo.codec_context.extradata,header)
                         self.assertEqual((writer.sequence,writer.audio_count),(0,0))
                         with self.assertRaises(AssertionError):writer.prepare(header)
                         first_payload=header+b''.join(b'\0\0\0\1'+n for n in nals if n[0]&31 not in (7,8))

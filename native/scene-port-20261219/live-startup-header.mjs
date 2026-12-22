@@ -9,8 +9,9 @@ export function startupHeader(line){
  while(offset<bytes.length){
   const n=bytes.subarray(offset,offset+4).equals(Buffer.from([0,0,0,1]))?4:bytes.subarray(offset,offset+3).equals(Buffer.from([0,0,1]))?3:0;
   assert(n&&offset+n<bytes.length,'AnnexB codec header required');
+  assert.equal(bytes[offset+n]&0x80,0,'NAL forbidden-zero bit');
   const type=bytes[offset+n]&31;assert(type===7||type===8,'Only SPS/PPS, never media');types.push(type);
   offset+=n+1;while(offset<bytes.length&&!bytes.subarray(offset,offset+3).equals(Buffer.from([0,0,1]))&&!bytes.subarray(offset,offset+4).equals(Buffer.from([0,0,0,1])))offset++;
  }
- assert(types.includes(7)&&types.includes(8),'SPS and PPS required');return bytes;
+ assert(types.length===2&&types.filter(t=>t===7).length===1&&types.filter(t=>t===8).length===1,'Exactly one SPS and one PPS required');return bytes;
 }

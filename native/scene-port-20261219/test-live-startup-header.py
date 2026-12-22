@@ -55,18 +55,28 @@ class StartupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             ca=Path(directory)/'ca';ca.write_bytes(b'fixture-ca');calls=[]
             w=self.writer(directory)
-            video_stream=NS(codec_context=NS(name='h264',width=1920,height=1080,thread_count=0))
+            video_stream=NS(codec_context=NS(name='h264',width=0,height=0,extradata=None,thread_count=0))
+            copied=[]
+            def copy_stream(*_):
+                # Model a template whose codecpar is still unset even after
+                # the input codec context was assigned verified dimensions.
+                stream=NS(time_base=None,codec_context=NS(width=0,height=0,pix_fmt=None,extradata=None))
+                copied.append(stream);return stream
             class Input:
                 streams=NS(video=[video_stream])
                 def __enter__(self):return self
                 def __exit__(self,*args):pass
             class Output:
-                def start_encoding(self):calls.append('headers')
+                def start_encoding(self):
+                    context=copied[0].codec_context
+                    assert (context.width,context.height,context.pix_fmt)==(1920,1080,'yuv420p')
+                    assert context.extradata==HEADER
+                    calls.append('headers')
                 def mux(self,*args):raise AssertionError('No media before origin')
             def open_container(target,*args,**kwargs):
                 if kwargs.get('format')=='h264':return Input()
                 calls.append('open');return Output()
-            w.av=NS(open=open_container);w.original=NS(copy_stream=lambda *_:NS(time_base=None))
+            w.av=NS(open=open_container);w.original=NS(copy_stream=copy_stream)
             info=NS(st_uid=os.getuid(),st_mode=0o100400)
             with patch.dict(os.environ,{'CREDENTIALS_DIRECTORY':directory}),patch.object(sender,'CA_FILE',str(ca)),patch.object(sender,'regular_bytes',return_value=(b'fixture-key',info)),patch.object(sender,'record_broadcast_attempt',side_effect=lambda *_:calls.append('intent')):
                 w.prepare(HEADER)
@@ -79,7 +89,8 @@ class StartupTests(unittest.TestCase):
             with patch.object(sender,'regular_bytes') as credential:
                 with self.assertRaises(AssertionError):invalid.prepare(fixture_startup_header(1280,720))
                 credential.assert_not_called()
-            w=self.writer(directory);w.av=NS(open=open_container);w.original=NS(copy_stream=lambda *_:NS(time_base=None))
+            copied.clear()
+            w=self.writer(directory);w.av=NS(open=open_container);w.original=NS(copy_stream=copy_stream)
             def refused(_):raise OSError('synthetic header refusal')
             with patch.dict(os.environ,{'CREDENTIALS_DIRECTORY':directory}),patch.object(sender,'CA_FILE',str(ca)),patch.object(sender,'regular_bytes',return_value=(b'fixture-key',info)),patch.object(sender,'record_broadcast_attempt'),patch.object(Output,'start_encoding',refused):
                 with self.assertRaises(OSError):w.prepare(HEADER)
