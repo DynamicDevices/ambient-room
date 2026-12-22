@@ -91,9 +91,17 @@ class StartupTests(unittest.TestCase):
                 credential.assert_not_called()
             copied.clear()
             w=self.writer(directory);w.av=NS(open=open_container);w.original=NS(copy_stream=copy_stream)
-            def refused(_):raise OSError('synthetic header refusal')
+            refusal=OSError(5,'rtmps://invalid/PRIVATE-KEY')
+            refusal.log=(16,'rtmp','Server error: rtmps://invalid/PRIVATE-KEY')
+            def refused(_):raise refusal
             with patch.dict(os.environ,{'CREDENTIALS_DIRECTORY':directory}),patch.object(sender,'CA_FILE',str(ca)),patch.object(sender,'regular_bytes',return_value=(b'fixture-key',info)),patch.object(sender,'record_broadcast_attempt'),patch.object(Output,'start_encoding',refused):
-                with self.assertRaises(OSError):w.prepare(HEADER)
+                with self.assertRaises(sender.HeaderPreparationFailure) as caught:w.prepare(HEADER)
+                self.assertIs(caught.exception.__cause__,refusal)
+                record=sender.safe_failure_record(caught.exception)
+                self.assertEqual(record['errno'],5)
+                self.assertEqual(record['libav_reason'],'rtmp-server-error')
+                self.assertGreaterEqual(record['operation_elapsed_ms'],0)
+                self.assertNotIn('PRIVATE-KEY',str(record))
                 self.assertFalse(w.startup_ready)
                 with self.assertRaises(AssertionError):w.prepare(HEADER)
 
