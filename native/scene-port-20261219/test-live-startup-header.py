@@ -10,9 +10,35 @@ from unittest.mock import patch
 
 spec=importlib.util.spec_from_file_location('sender',Path(__file__).with_name('native-live-sender.py'))
 sender=importlib.util.module_from_spec(spec);spec.loader.exec_module(sender)
-HEADER=bytes.fromhex('000000016742001f00000168ce')
+def fixture_startup_header(width=1920,height=1080,profile=66):
+    # Deterministic SPS syntax fixture, not an encoded scene or a decode proof.
+    def ue(value):
+        value=bin(value+1)[2:]
+        return '0'*(len(value)-1)+value
+    rows=(height+15)//16
+    bits=f'{profile:08b}1100000000101000'+ue(0)+ue(0)+ue(2)+ue(1)+'0'
+    bits+=ue(width//16-1)+ue(rows-1)+'111'+ue(0)+ue(0)+ue(0)+ue((rows*16-height)//2)+'01'
+    bits+='0'*((-len(bits))%8)
+    raw=int(bits,2).to_bytes(len(bits)//8,'big');escaped=bytearray();zeros=0
+    for value in raw:
+        if zeros==2 and value<=3:escaped.append(3);zeros=0
+        escaped.append(value);zeros=zeros+1 if value==0 else 0
+    return b'\0\0\0\1\x67'+bytes(escaped)+b'\0\0\0\1\x68\xce'
+
+HEADER=fixture_startup_header()
 
 class StartupTests(unittest.TestCase):
+    def test_dimensions_come_from_bounded_baseline_sps_not_assumed_size(self):
+        self.assertEqual(sender.startup_dimensions(HEADER),(1920,1080))
+        for header in (fixture_startup_header(1280,720),fixture_startup_header(1920,1088),
+                       fixture_startup_header(profile=77),HEADER[:7]+b'\0\0\0\1\x68\xce',
+                       b'\0\0\0\1\x67'+b'\0'*8+b'\0\0\0\1\x68\xce'):
+            with self.assertRaises(AssertionError):sender.startup_dimensions(header)
+        bits=sender.StartupBits(b'\x67\0\0\x03\x01')
+        self.assertEqual(bits.data,b'\0\0\x01')
+        with self.assertRaises(AssertionError):sender.StartupBits(b'\x67\0\0\x03')
+        with self.assertRaises(AssertionError):sender.StartupBits(b'\x67\0\0\x03\x04')
+
     def test_header_rejects_media_and_missing_configuration(self):
         sender.require_startup_header(HEADER)
         for value in (b'',b'\0\0\1\x67',b'\0\0\1\x68',HEADER+b'\0\0\1\x65frame',b'x'+HEADER,b'x'*4097):
@@ -49,6 +75,10 @@ class StartupTests(unittest.TestCase):
                 self.assertEqual((w.sequence,w.audio_count),(0,0))
                 with self.assertRaises(AssertionError):w.prepare(HEADER)
                 self.assertEqual(calls,['intent','open','headers'])
+            invalid=self.writer(directory)
+            with patch.object(sender,'regular_bytes') as credential:
+                with self.assertRaises(AssertionError):invalid.prepare(fixture_startup_header(1280,720))
+                credential.assert_not_called()
             w=self.writer(directory);w.av=NS(open=open_container);w.original=NS(copy_stream=lambda *_:NS(time_base=None))
             def refused(_):raise OSError('synthetic header refusal')
             with patch.dict(os.environ,{'CREDENTIALS_DIRECTORY':directory}),patch.object(sender,'CA_FILE',str(ca)),patch.object(sender,'regular_bytes',return_value=(b'fixture-key',info)),patch.object(sender,'record_broadcast_attempt'),patch.object(Output,'start_encoding',refused):

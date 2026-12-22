@@ -299,15 +299,77 @@ def quiet_native_stderr():
 
 def require_startup_header(data):
     assert isinstance(data,bytes) and 0<len(data)<=4096
-    types=[];offset=0
+    types=[];nals=[];offset=0
     while offset<len(data):
         n=4 if data[offset:offset+4]==b'\x00\x00\x00\x01' else 3 if data[offset:offset+3]==b'\x00\x00\x01' else 0
         assert n and offset+n<len(data)
-        kind=data[offset+n]&31
+        start=offset+n;kind=data[start]&31
+        assert not data[start]&128
         assert kind in (7,8), 'codec startup must contain no media frames'
         types.append(kind);offset+=n+1
         while offset<len(data) and data[offset:offset+3]!=b'\x00\x00\x01' and data[offset:offset+4]!=b'\x00\x00\x00\x01':offset+=1
+        nals.append(data[start:offset])
     assert 7 in types and 8 in types
+    return nals
+
+
+class StartupBits:
+    """Bounded SPS/PPS prefix reader; never decodes or invents a media frame."""
+    def __init__(self,nal):
+        rbsp=bytearray();zeros=0;encoded=nal[1:]
+        for index,value in enumerate(encoded):
+            if zeros==2 and value==3:
+                assert index+1<len(encoded) and encoded[index+1]<=3
+                zeros=0;continue
+            rbsp.append(value);zeros=zeros+1 if value==0 else 0
+        self.data=bytes(rbsp);self.at=0
+
+    def bits(self,count):
+        assert 0<=count<=32 and self.at+count<=len(self.data)*8
+        value=0
+        for _ in range(count):
+            value=(value<<1)|((self.data[self.at//8]>>(7-self.at%8))&1);self.at+=1
+        return value
+
+    def ue(self):
+        zeros=0
+        while self.bits(1)==0:
+            zeros+=1;assert zeros<=31
+        return (1<<zeros)-1+self.bits(zeros)
+
+
+def startup_dimensions(header):
+    # The owned VAAPI profile is explicitly constrained-baseline, progressive
+    # 8-bit 4:2:0. Read its SPS rather than asking a demuxer to discover a frame
+    # in a deliberately frame-free stream, or trusting assumed dimensions.
+    nals=require_startup_header(header)
+    sps=[n for n in nals if n[0]&31==7];pps=[n for n in nals if n[0]&31==8]
+    assert len(sps)==len(pps)==1
+    bits=StartupBits(sps[0])
+    assert bits.bits(8)==66, 'native startup requires the owned baseline profile'
+    assert bits.bits(8)&3==0 # reserved_zero_2bits
+    bits.bits(8) # level_idc; the exact encoder configuration remains hash-bound
+    sps_id=bits.ue();assert sps_id<=31
+    assert bits.ue()<=12 # log2_max_frame_num_minus4
+    order=bits.ue();assert order in (0,1,2)
+    if order==0:assert bits.ue()<=12
+    elif order==1:
+        bits.bits(1);bits.ue();bits.ue() # signed offsets need no interpretation
+        cycle=bits.ue();assert cycle<=255
+        for _ in range(cycle):bits.ue()
+    assert bits.ue()<=16 # max_num_ref_frames
+    bits.bits(1) # gaps_in_frame_num_value_allowed_flag
+    width_mbs=bits.ue()+1;height_mbs=bits.ue()+1
+    assert width_mbs<=120 and height_mbs<=68
+    assert bits.bits(1)==1, 'native startup must remain progressive'
+    bits.bits(1) # direct_8x8_inference_flag
+    crop=[bits.ue() for _ in range(4)] if bits.bits(1) else [0]*4
+    bits.bits(1) # vui_parameters_present_flag; VUI stays in the exact extradata
+    width=width_mbs*16-2*(crop[0]+crop[1])
+    height=height_mbs*16-2*(crop[2]+crop[3])
+    assert (width,height)==(1920,1080), 'codec startup dimensions must be 1920x1080'
+    picture=StartupBits(pps[0]);assert picture.ue()<=255 and picture.ue()==sps_id
+    return width,height
 
 
 class LiveWriter:
@@ -373,10 +435,17 @@ class LiveWriter:
 
     def _open(self,header,*,startup):
         assert self.output is None and not self.startup_ready and self.sequence==0 and self.audio_count==0
+        dimensions=startup_dimensions(header) if startup else None
         ai=self.audio.streams.audio[0]
         with self.av.open(io.BytesIO(header),format='h264',options={'framerate':str(self.fps)}) as video:
             assert len(video.streams.video)==1
             vi=video.streams.video[0]
+            if startup:
+                width,height=dimensions
+                assert vi.codec_context.name=='h264'
+                assert vi.codec_context.width in (0,width) and vi.codec_context.height in (0,height)
+                vi.codec_context.width=width;vi.codec_context.height=height
+                vi.codec_context.pix_fmt='yuv420p';vi.codec_context.extradata=header
             assert vi.codec_context.name=='h264' and vi.codec_context.width==1920 and vi.codec_context.height==1080
             vi.codec_context.thread_count=1
             credential=self.trial['credential']

@@ -4,12 +4,36 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {WorkerWireBudget,signedEncodedVideoLimit} from './worker-wire-budget.mjs';
 import {ROOM_MAX_SNAPSHOT_BYTES} from '../../public/room-contract.js';
-const packet=(kind,payload=Buffer.alloc(0),sequence=0)=>{
- const header=Buffer.from(JSON.stringify({schema:1,kind,...(kind==='encoded'?{video:{sequence}}:{})}));
+const packet=(kind,payload=Buffer.alloc(0),sequence=0,extra={})=>{
+ const header=Buffer.from(JSON.stringify({schema:1,kind,...(kind==='encoded'?{video:{sequence}}:kind==='worker_live_prepared'?{frames:0}:{}),...extra}));
  const prefix=Buffer.alloc(8);prefix.writeUInt32BE(header.length);prefix.writeUInt32BE(payload.length,4);
  return Buffer.concat([prefix,header,payload]);
 };
 const controls=()=>[packet('worker_ready'),packet('begun')];
+test('native10 live requires exactly four ordered controls, with unchanged raw cap',()=>{
+ const start=[packet('worker_ready'),packet('worker_live_prepared'),packet('begun')];
+ const complete=Buffer.concat([...start,packet('encoded',Buffer.alloc(10)),packet('worker_complete')]);
+ for(const size of [1,3,8,31,complete.length]){
+  const budget=new WorkerWireBudget(1,10,true);
+  for(let i=0;i<complete.length;i+=size)budget.push(complete.subarray(i,i+size));
+  budget.finish();assert.equal(budget.rawBytes,10);assert.equal(budget.controls.size,4);
+  assert.equal(budget.maximumWireBytes,10+5*(8+ROOM_MAX_SNAPSHOT_BYTES));
+ }
+ const invalid=[
+  [packet('worker_live_prepared')],
+  controls(), // native10 live may not skip preparation
+  [packet('worker_ready'),packet('worker_complete')],
+  [packet('worker_ready'),packet('worker_live_prepared'),packet('worker_live_prepared')],
+  [packet('worker_ready'),packet('worker_live_prepared',Buffer.alloc(0),0,{frames:1})],
+  [packet('worker_ready'),packet('worker_live_prepared',Buffer.alloc(1))],
+  [packet('worker_ready'),packet('worker_live_prepared'),packet('encoded',Buffer.alloc(1))],
+  [...start,packet('encoded',Buffer.alloc(11))],
+ ];
+ for(const packets of invalid)assert.throws(()=>new WorkerWireBudget(1,10,true).push(Buffer.concat(packets)));
+ const missing=new WorkerWireBudget(1,10,true);missing.push(Buffer.concat(start));assert.throws(()=>missing.finish());
+ assert.throws(()=>new WorkerWireBudget(1,10).push(Buffer.concat(start)),'Legacy rejects the new control');
+ assert.throws(()=>new WorkerWireBudget(1,10,'true'));
+});
 test('worker uses the signed qualification cap, not an absent renderer-media field',()=>{
  const grant={resources:{qualification:{cumulative_encoded_video_bytes_max:450000000},native_renderer:{media:{}}}};
  const bytes=signedEncodedVideoLimit(grant);

@@ -399,7 +399,7 @@ class RealMuxTests(unittest.TestCase):
         codec=av.CodecContext.create('libx264','w')
         codec.width=1920;codec.height=1080;codec.pix_fmt='yuv420p'
         codec.time_base=Fraction(1,fps);codec.framerate=Fraction(fps)
-        codec.thread_count=1;codec.options={'preset':'ultrafast','tune':'zerolatency','bf':'0'}
+        codec.thread_count=1;codec.options={'preset':'ultrafast','tune':'zerolatency','bf':'0','profile':'baseline'}
         video=[]
         for index in range(2):
             frame=av.VideoFrame(1920,1080,'yuv420p')
@@ -451,6 +451,7 @@ class RealMuxTests(unittest.TestCase):
                         nals=[n for n in re.split(b'\x00\x00\x00?\x01',first_payload) if n]
                         header=b''.join(b'\0\0\0\1'+n for n in nals if n[0]&31 in (7,8))
                         sender.require_startup_header(header)
+                        self.assertEqual(sender.startup_dimensions(header),(1920,1080))
                         with self.assertRaises(AssertionError):
                             writer.write_frame({'sequence':0,'pts_us':0,'duration_us':100000,'keyframe':True},first_payload)
                         self.assertEqual(writer.sequence,0);self.assertIsNone(writer.output)

@@ -209,6 +209,15 @@ Mandatory CI covers isolated real-Paho import and deferred supervisor admission.
 The full-renderer hosted-CI limitation above remains explicitly deferred; the
 matching retained full-build receipt is checked again during final preparation.
 
+Native10's startup SPS is read directly to verify the configured baseline,
+progressive 8-bit 4:2:0 1920x1080 profile before credential access. A frame-free
+H264 input can leave PyAV's discovered dimensions unset; only SPS-verified
+dimensions and exact SPS/PPS extradata are supplied to its packet-copy template.
+No dummy frame, fallback size, encoding or media-clock reset is used. The shared
+worker wire guard separately requires exactly one zero-frame preparation reply
+between ready and begun for production native10; legacy modes still require
+only their original three controls. Signed raw-video limits remain unchanged.
+
 Review6431021156 on5214cb0 returned a pass with six LOW observations. The
 correction addresses each in source and mandatory CI:
 
