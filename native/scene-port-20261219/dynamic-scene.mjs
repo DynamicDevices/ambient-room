@@ -8,6 +8,7 @@ import {rasterTexture} from './texture-raster.mjs';
 import {lightBytes} from './scene-lights.mjs';
 import {primitiveFlags,validPrimitiveCount,SPRITE} from './scene-primitives.mjs';
 import {linearSceneBackground} from './scene-background.mjs';
+import {MaterialRecordCache} from './material-record-cache.mjs';
 const linear=c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4;
 const u32=n=>{const b=Buffer.alloc(4);b.writeUInt32LE(n);return b;};
 const floats=values=>{const b=Buffer.alloc(values.length*4);values.forEach((v,i)=>{assert(Number.isFinite(v));b.writeFloatLE(v,i*4);});return b;};
@@ -31,10 +32,11 @@ export function dynamicScene(engine,fonts,{cacheNodeTransforms=true,fps=20}={}){
   assert(image.width>0&&image.height>0&&image.width<=1024&&image.height<=1024);
   const bytes=pixels(map),id=textures.length;textureIds.set(map,id);textures.push({map,bytes,hash:sha(bytes),paint_key:JSON.stringify(image.commands??null)});return id;
  }
- function material(draw){
+ function materialValues(draw){
   const m=draw.material,c=draw.rug??m.color?.toArray()??[1,1,1],e=m.emissive?.toArray()??[0,0,0];
-  return floats([...c.map((v,i)=>v*draw.tint[i]),...e.map(v=>v*(m.emissiveIntensity??1)),m.opacity??1]);
+  return [...c.map((v,i)=>v*draw.tint[i]),...e.map(v=>v*(m.emissiveIntensity??1)),m.opacity??1];
  }
+ const material=draw=>floats(materialValues(draw));
  // Include initially hidden meshes: later state must be able to reveal them.
  for(const object of nodes){
   const primitive=primitiveFlags(object);if(primitive===null)continue;const rug=object.isMesh?cleanRugPart(object):null;
@@ -65,7 +67,7 @@ export function dynamicScene(engine,fonts,{cacheNodeTransforms=true,fps=20}={}){
  assert.equal(omitted,1800);assert.equal(smoothed,6);assert(textures.reduce((n,t)=>n+t.bytes.length,0)<=16777216);
  const textureParts=textures.map(t=>Buffer.concat([u32(t.map.image.width),u32(t.map.image.height),u32(t.map.wrapS),u32(t.map.wrapT),u32(1),t.bytes]));
  const asset=Buffer.concat([Buffer.from('ART5'),u32(draws.length),u32(textures.length),u32(nodes.length),floats(linearSceneBackground(engine.scene)),...textureParts,...parts]);
- const previousNodes=new Map(),previousNodeInputs=new Map(),previousMaterials=new Map();let sequence=0,previousShadowKey=null;
+ const previousNodes=new Map(),previousNodeInputs=new Map(),previousMaterials=new Map(),materialRecords=new MaterialRecordCache();let sequence=0,previousShadowKey=null;
  return {asset,counts:{nodes:nodes.length,draws:draws.length,textures:textures.length,vertices,omitted_rug_instances:omitted},
   frame(snapshot,seconds,playback=null){
    assert.equal(seconds,sequence/fps,'Exact native profile frame timeline');
@@ -80,7 +82,7 @@ export function dynamicScene(engine,fonts,{cacheNodeTransforms=true,fps=20}={}){
     const object=nodes[node.id],record=Buffer.concat([u32(node.id),u32(node.visible?1:0),floats(node.matrix),floats(object.matrixWorld.clone().invert().transpose().toArray())]);
     if(!previousNodes.get(node.id)?.equals(record)){nodeUpdates.push(record);previousNodes.set(node.id,record);}
    }
-   for(let id=0;id<draws.length;id++){const draw=draws[id];assert.equal(primitiveFlags(draw.object),draw.primitive);const record=Buffer.concat([u32(id),u32(draw.material.visible?1:0),material(draw)]);
+   for(let id=0;id<draws.length;id++){const draw=draws[id];assert.equal(primitiveFlags(draw.object),draw.primitive);const record=materialRecords.record(id,draw.material.visible,materialValues(draw));
     if(!previousMaterials.get(id)?.equals(record)){materialUpdates.push(record);previousMaterials.set(id,record);}
    }
    const paints=new Map(state.textures.map(t=>[t.id,t.commands]));
