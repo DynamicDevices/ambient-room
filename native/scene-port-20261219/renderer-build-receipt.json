@@ -5,7 +5,7 @@
   "cleanup_accepted": true,
   "renderer_executed": false,
   "tests_executed": false,
-  "build_finished_at": "2026-12-22T10:07:03.692Z",
+  "build_finished_at": "2026-12-22T19:43:34.534Z",
   "compiler": {
     "path": "/usr/bin/c++",
     "sha256": "e6718f7e0c7d057c3ff77b550c603da9bc4030e3ede3c053705acce1293dbe4d"
@@ -26,7 +26,7 @@
     "-lva-drm"
   ],
   "sources": {
-    "geometry-diagnostic.cpp": "447caced4a04e8f14c60c82d242f5500a4adeb173094748eb49f9839a887fa14",
+    "geometry-diagnostic.cpp": "a13b463587a2367f68f0c037f7815d72dbb885ed91a7df2a97da814afbf5570f",
     "gpu-surface-probe.hpp": "827b734098c327586471f25b82cca7ddafa4fbabab17422112a4f740b697b9fd",
     "native-frustum.hpp": "0b766f01021567376f17f6c63c631c44e88393d14e6db4dc9869798e0759d50c",
     "native-lighting.hpp": "3d8c82cb55f7fdd00e567d3bae03ae61b0cfb33fbb3b1c2d807aa16afdb2bd08",
@@ -35,11 +35,11 @@
     "native-state-test.cpp": "f006fd9e3f7fff6d969f93db90a418eaef45d1ba68e7e11c455dd69fd066e9c8",
     "native-state.hpp": "2b797d510b2d67231b05c610ccb7c826f2477ce7b42f034c15512f619e0a684d"
   },
-  "binary_sha256": "73a114393a73df5eb55df334a45b5fb7b5b4040653c1cc81138b7757bcd93339",
+  "binary_sha256": "34c292b265c38a3f3d5229344f148a8c03f4cbd1bea30b15cb112654355e14c0",
   "retained_evidence": {
-    "directory": "native10-preconnect-final-build-Q8HPGY",
-    "source_receipt_sha256": "7236d27983b919a8ee1bfef66ff758f62f423c81c5cc2422f5cc815c3d74ac09",
-    "unit_receipt_sha256": "cd989169368c2402f7eff262ba3c01d815565eac1fe0481d394d454a0e1237eb"
+    "directory": "native10-material-cache-build-Vfadjb",
+    "source_receipt_sha256": "7da377c873b775dcbe7e105cca8edb9169b24192d930a7dada623955046a8fe3",
+    "unit_receipt_sha256": "ab6004f41fe44927ceb0cbef2e9f52ef48e616c573723f59494bb5214e4e3314"
   },
   "scope": "Full EGL/GLES/VAAPI renderer compiled and linked on the admitted host. Not hosted renderer compilation, GPU execution, trial or broadcast acceptance."
 }
