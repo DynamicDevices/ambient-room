@@ -198,7 +198,11 @@ root-owned source bytes from its existing installed Paho package. Preparation
 records that package manifest in the signed stage closure; no site hooks,
 bytecode lookup, broad import path or package installation is enabled.
 Supervisor signature/closure/process verification completes at worker-ready,
-before the media origin and first network packet. Frame-zero acceptance only
+before the media origin and first network packet. Native10 then requires an
+explicit controller `prepare_live` request and a zero-frame
+`worker_live_prepared` reply, before the controller chooses the media origin.
+Only this post-admission preparation may open RTMPS and finish codec/container
+headers; it never sends or acknowledges a scene frame. Frame-zero acceptance only
 records the genuine ACK. Results distinguish `work-window-elapsed` (the shutdown
 reserve) from `absolute_cutoff_reached`; neither changes the signed deadlines.
 Mandatory CI covers isolated real-Paho import and deferred supervisor admission.

@@ -33,7 +33,7 @@ const frameUs=frameDurationUs(config.mode),fps=1000000/frameUs;
 let native,engine,localMedia=null,failure=null,origin=null,admission=null,ready=false,drained=false,finishSent=false,submitted=0,encoded=0,acked=0;
 const rows=new Map(),commands=new FourReplyInbox(new PacketDecoder());
 const timing={frames:0,translation_total_ms:0,translation_max_ms:0,encoded_wait_max_ms:0,last:[]};
-let lines='',nativeStderr='',nativeDone,setupTimer,activeTimer,wholeTimer,grant,codecHeader=null;
+let lines='',nativeStderr='',nativeDone,setupTimer,activeTimer,wholeTimer,grant,codecHeader=null,livePrepared=false;
 let drainResolve,drainReject;
 const drainReady=new Promise((a,b)=>{drainResolve=a;drainReject=b;});drainReady.catch(()=>{});
 const save=(name,value)=>writeFile(config.output+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
@@ -139,17 +139,21 @@ try{
  });
  nativeDone.then(()=>{if(!finishSent){const e=Error('Native child exited before complete admission');nativeReadyReject(e);fatal(e);}});
  const nativeTick=await abortable(nativeReady,signal);
- // Establish RTMPS and write only codec/container headers under the original
- // startup deadline. No scene frame or once-only media origin exists yet.
- if(liveStartup){assert(localMedia&&codecHeader);await localMedia.prepareLive(codecHeader);}
+ // Report native readiness without credential use or network startup. The
+ // controller must finish supervisor admission before requesting preparation.
+ if(liveStartup)assert(localMedia&&codecHeader);
  ready=true;
  await save('worker-translation.json',{sources:{...engine.sources,...fonts.sources},translation_sha256:engine.translation_sha256,asset_sha256:sha(scene.asset),counts:scene.counts});
- await send({schema:1,kind:'worker_ready',native_ready_us:String(nativeTick),worker_ready_us:String(monoUs()),asset_sha256:sha(scene.asset),counts:scene.counts,synthetic:config.synthetic===true});
+ await send({schema:1,kind:'worker_ready',native_ready_us:String(nativeTick),worker_ready_us:String(monoUs()),asset_sha256:sha(scene.asset),counts:scene.counts,synthetic:config.synthetic===true,live_prepare_required:liveStartup});
  while(!failure){
   const {header:h,payload}=await commands.next();assert.equal(h.schema,1);
   assert(Date.now()<Date.parse(grant.authority.expires_at),'Absolute approval expiry');
-  if(h.kind==='begin'){
-   assert(ready&&origin===null&&payload.length===0);origin=BigInt(h.origin_us);assert(origin>=nativeTick&&origin<=monoUs()&&monoUs()-origin<=2000000n);
+  if(h.kind==='prepare_live'){
+   assert(liveStartup&&ready&&!livePrepared&&origin===null&&payload.length===0);
+   await localMedia.prepareLive(codecHeader);livePrepared=true;
+   await send({schema:1,kind:'worker_live_prepared',frames:0});
+  }else if(h.kind==='begin'){
+   assert(ready&&(!liveStartup||livePrepared)&&origin===null&&payload.length===0);origin=BigInt(h.origin_us);assert(origin>=nativeTick&&origin<=monoUs()&&monoUs()-origin<=2000000n);
    // The controller measures the guest exchange on this SAME hrtime axis.
    const clock=h.clock;assert(clock&&clock.anchorMonoMs<=monoMs());
    const clockNow=()=>remoteNowBounds(clock,sampleNativeClock());clockNow();

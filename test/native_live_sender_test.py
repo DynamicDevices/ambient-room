@@ -7,6 +7,7 @@ import hashlib
 import ast
 import io
 import json
+import re
 from pathlib import Path
 import tempfile
 import os
@@ -278,12 +279,13 @@ class ContractTests(unittest.TestCase):
     def test_first_connection_failure_still_records_attempt_without_secrets(self):
         from contextlib import nullcontext
         with tempfile.TemporaryDirectory() as directory:
-            config={'output':directory,'_live_proposal_sha256':'a'*64}
+            config={'mode':'ten-minute-qualification','output':directory,'_live_proposal_sha256':'a'*64}
             trial={'unit':{'name':'fixture.service'},'destination':{'event_id':'fixture-event'},
                    'credential':{'name':'fixture-key','path':'/fixture-credentials/fixture-key','destination_event_id':'fixture-event'},
                    'ca_file':{'sha256':hashlib.sha256(Path(sender.CA_FILE).read_bytes()).hexdigest()}}
             writer=sender.LiveWriter.__new__(sender.LiveWriter)
             writer.config=config;writer.trial=trial;writer.fps=20;writer.audio=SimpleNamespace(streams=SimpleNamespace(audio=[object()]))
+            writer.output=None;writer.startup_ready=False;writer.sequence=0;writer.audio_count=0
             video=SimpleNamespace(streams=SimpleNamespace(video=[SimpleNamespace(codec_context=SimpleNamespace(name='h264',width=1920,height=1080))]))
             def opening(value,*args,**kwargs):
                 if isinstance(value,str):
@@ -443,8 +445,22 @@ class RealMuxTests(unittest.TestCase):
             guest=str(SOURCE.parents[2]/'scripts/guest')
             with patch.dict(sender.os.environ,{'CREDENTIALS_DIRECTORY':'/fixture-credentials'}),patch.object(sys,'path',[guest,*sys.path]),patch.object(av,'open',side_effect=controlled_open),patch.object(sender,'regular_bytes',return_value=(b'fixture-not-a-stream-key',fake_info)):
                 with sender.LiveWriter(config,trial,original) as writer:
+                    first_payload=bytes(video[0])
+                    if fps==10:
+                        # Real SPS/PPS only: prepare must not mux a scene frame.
+                        nals=[n for n in re.split(b'\x00\x00\x00?\x01',first_payload) if n]
+                        header=b''.join(b'\0\0\0\1'+n for n in nals if n[0]&31 in (7,8))
+                        sender.require_startup_header(header)
+                        with self.assertRaises(AssertionError):
+                            writer.write_frame({'sequence':0,'pts_us':0,'duration_us':100000,'keyframe':True},first_payload)
+                        self.assertEqual(writer.sequence,0);self.assertIsNone(writer.output)
+                        writer.prepare(header)
+                        self.assertTrue(writer.startup_ready)
+                        self.assertEqual((writer.sequence,writer.audio_count),(0,0))
+                        with self.assertRaises(AssertionError):writer.prepare(header)
+                        first_payload=header+b''.join(b'\0\0\0\1'+n for n in nals if n[0]&31 not in (7,8))
                     for index,packet in enumerate(video):
-                        payload=bytes(packet)
+                        payload=first_payload if index==0 else bytes(packet)
                         frame_us=1000000//fps
                         self.assertEqual(writer.write_frame({'sequence':index,'pts_us':index*frame_us,'duration_us':frame_us,'keyframe':packet.is_keyframe},payload),len(payload))
                     self.assertEqual(writer.sequence,2)

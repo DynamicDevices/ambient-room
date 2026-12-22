@@ -56,4 +56,60 @@ class StartupTests(unittest.TestCase):
                 self.assertFalse(w.startup_ready)
                 with self.assertRaises(AssertionError):w.prepare(HEADER)
 
+    def test_peer_prepare_begin_first_frame_protocol(self):
+        # Exercise the actual peer loop with deterministic receiver/writer
+        # fixtures. This is CI protocol coverage, not source/media acceptance.
+        peer_spec=importlib.util.spec_from_file_location('startup_peer',Path(__file__).with_name('local-media-peer.py'))
+        peer=importlib.util.module_from_spec(peer_spec);peer_spec.loader.exec_module(peer)
+        header={'sequence':0,'pts_us':0,'observation_sha256':'observation'}
+        prepare=({'kind':'prepare_live'},HEADER)
+        begin=({'kind':'begin','origin_us':'1000000'},b'')
+        observation=({'kind':'local_observation','video':header},b'{}')
+        frame=({'kind':'local_video','video':header,'connected':True},b'ab')
+        finish=({'kind':'finish','frames':1},b'')
+        for packets,refused in (([prepare,begin,observation,frame,finish],False),
+                                ([begin],True),([prepare,prepare],True)):
+            calls=[];sent=[];packets=iter(packets)
+            class Writer:
+                startup_ready=False
+                def __enter__(self):return self
+                def __exit__(self,*_):pass
+                def prepare(self,payload):
+                    assert not self.startup_ready
+                    sender.require_startup_header(payload)
+                    calls.append('prepare');self.startup_ready=True
+                def write_frame(self,*_):
+                    assert self.startup_ready and calls==['prepare','begin']
+                    calls.append('frame');return 2
+                def finish(self,count):assert count==1
+            class Receiver:
+                sequence=0;limits={'frames':6000}
+                def __init__(self,*_,**__):calls.append('begin')
+                def remember(self,*_):return 'observation'
+                def admit(self,*_,**__):
+                    self.sequence+=1
+                    return {'sequence':0,'pts_us':0,'lag_ms':0}
+                def finish(self,count):
+                    assert count==self.sequence==1
+                    return {'frames':count}
+            def reply(_,h):
+                if h['kind']=='local_live_prepared':
+                    self.assertEqual(calls,['prepare'])
+                    self.assertEqual(h['frames'],0)
+                    self.assertEqual(h['header_sha256'],hashlib.sha256(HEADER).hexdigest())
+                if h['kind']=='local_ack':self.assertEqual(calls,['prepare','begin','frame'])
+                sent.append(h['kind'])
+            transport=NS(read_packet=lambda *_:next(packets),write_packet=reply,
+                         VideoReceiver=Receiver,MAX_ENCODED_BYTES=16777216)
+            config={'mode':'native-ten-minute-10fps','renderer_binding_sha256':'source','local_deadline_us':str(10**30)}
+            with patch.object(peer,'check_deadline'),patch.object(peer.signal,'setitimer'), \
+                 patch.object(peer.sys,'stdout',NS(buffer=object())), \
+                 patch.object(peer.time,'time',return_value=100.),patch.object(peer.time,'monotonic',return_value=1.):
+                if refused:
+                    with self.assertRaises(AssertionError):peer.accept(config,NS(),transport,Path('/unused'),writer_factory=Writer)
+                else:
+                    peer.accept(config,NS(save=lambda *_:None),transport,Path('/unused'),writer_factory=Writer)
+            if refused:self.assertNotIn('local_ack',sent)
+            else:self.assertEqual(sent,['local_ready','local_live_prepared','local_begun','local_ack','local_complete'])
+
 if __name__=='__main__':unittest.main()
