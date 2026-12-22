@@ -54,7 +54,8 @@ template<class T>static T read(std::ifstream& in){T value{};in.read(reinterpret_
 int main(int argc,char** argv){
  try{
   const bool surfaceProbe=argc==2&&std::string(argv[1])=="--gpu-surface-probe";
-  const bool native10=argc==3&&std::string(argv[1])=="--scene-live-native10-qualification";
+  const bool liveStartup=argc==3&&std::string(argv[1])=="--scene-live-native10-startup";
+  const bool native10=liveStartup||(argc==3&&std::string(argv[1])=="--scene-live-native10-qualification");
   const bool livePackets=native10||(argc==3&&(std::string(argv[1])=="--scene-live-diagnostic"||std::string(argv[1])=="--scene-live-qualification"));
   const bool dynamic=livePackets||(argc==3&&(std::string(argv[1])=="--scene-state-probe"||std::string(argv[1])=="--scene-state-headroom"));
   const bool perspectivePreview=argc==3&&ambient_profile::perspectivePreview(argv[1]);
@@ -161,7 +162,7 @@ int main(int argc,char** argv){
    if(dynamic)std::cerr<<"PORT_STATE_DRAWN "<<stateSequence++<<"\n"<<std::flush;
   };
   glUseProgram(pano);glUniform1i(glGetUniformLocation(pano,"perspectivePreview"),perspectivePreview);
-  if(sceneEncode){const int frames=native10?6000:livePackets?(std::string(argv[1])=="--scene-live-diagnostic"?320:12000):((std::string(argv[1])=="--scene-encode-probe"||std::string(argv[1])=="--scene-state-probe")?8:1200);gpuSurfaceProbe(display,output,frames,drawRoom,dynamic,livePackets,native10);if(dynamic)std::cerr<<"PORT_STATE_COMPLETE frames="<<stateSequence<<" nodes="<<nodeUpdates<<" materials="<<materialUpdates<<" textures="<<textureUpdates<<" source_admitted=false\n";std::cerr<<"PORT_SCENE_ENCODE_DRAINED\n"<<std::flush;std::string finish;std::getline(std::cin,finish);require(finish=="FINISH","Native completion resource gate refused");}
+  if(sceneEncode){const int frames=native10?6000:livePackets?(std::string(argv[1])=="--scene-live-diagnostic"?320:12000):((std::string(argv[1])=="--scene-encode-probe"||std::string(argv[1])=="--scene-state-probe")?8:1200);gpuSurfaceProbe(display,output,frames,drawRoom,dynamic,livePackets,native10,liveStartup);if(dynamic)std::cerr<<"PORT_STATE_COMPLETE frames="<<stateSequence<<" nodes="<<nodeUpdates<<" materials="<<materialUpdates<<" textures="<<textureUpdates<<" source_admitted=false\n";std::cerr<<"PORT_SCENE_ENCODE_DRAINED\n"<<std::flush;std::string finish;std::getline(std::cin,finish);require(finish=="FINISH","Native completion resource gate refused");}
   else {drawRoom();
   std::vector<unsigned char> pixels(width*height*4);glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());require(glGetError()==GL_NO_ERROR,"Native diagnostic readback failed");bool colorWritten=false;for(size_t i=0;i<pixels.size();i+=4)colorWritten|=pixels[i]!=0||pixels[i+1]!=0||pixels[i+2]!=0;require(colorWritten,"Native diagnostic colour output is black after shadow rendering");std::cout<<"P6\n"<<width<<" "<<height<<"\n255\n";for(int y=height-1;y>=0;y--)for(int x=0;x<width;x++)std::cout.write(reinterpret_cast<char*>(pixels.data()+(y*width+x)*4),3);std::cout.flush();require(bool(std::cout),"Native diagnostic output failed");
   }

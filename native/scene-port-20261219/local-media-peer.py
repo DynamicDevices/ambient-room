@@ -83,8 +83,15 @@ def accept(config, original, transport, stage, *, writer_factory=None):
         while True:
             check_deadline(config)
             h,payload=transport.read_packet(sys.stdin.buffer)
-            if h.get('kind')=='begin':
+            if h.get('kind')=='prepare_live':
+                assert writer_factory and receiver is None and anchor is None and pending is None
+                assert 0<len(payload)<=4096
+                video.prepare(payload)
+                check_deadline(config)
+                transport.write_packet(output,{'schema':1,'kind':'local_live_prepared','header_sha256':hashlib.sha256(payload).hexdigest(),'frames':0})
+            elif h.get('kind')=='begin':
                 assert receiver is None and pending is None and not payload
+                assert not writer_factory or config['mode']!='native-ten-minute-10fps' or video.startup_ready
                 origin=int(h['origin_us'])/1000000
                 assert 0<=time.monotonic()-origin<=2
                 receiver=transport.VideoReceiver(config['renderer_binding_sha256'],origin,mode=config['mode'])

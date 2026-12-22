@@ -22,7 +22,7 @@ test('slow supervisor verification completes before media origin or begin',async
  assert.match(controller,/shutdown_reserve_started=true;stop\('work-window-elapsed'\)/);
  assert.doesNotMatch(controller,/stop\('signed-trial-cutoff'\)|result\.cutoff_reached=/);
  const client=await readFile(new URL('./native-worker-client.mjs',import.meta.url),'utf8');
- assert(client.indexOf('await admitReadyWorker(identity,ready,onReady)')<client.indexOf('const api='));
+ assert(client.indexOf('await admitReadyWorker(identity,ready,onReady,async()=>')<client.indexOf('const api='));
 });
 test('real Paho imports under the exact isolated no-site source flags',async()=>{
  const path=new URL('./test-source-paho-loader.py',import.meta.url).pathname;

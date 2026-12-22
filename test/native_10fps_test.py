@@ -77,7 +77,7 @@ class Native10Tests(unittest.TestCase):
         spec=importlib.util.spec_from_file_location('sender_native10_ci',ROOT/'native/scene-port-20261219/native-live-sender.py')
         sender=importlib.util.module_from_spec(spec);spec.loader.exec_module(sender)
         writer=sender.LiveWriter.__new__(sender.LiveWriter)
-        writer.fps=10;writer.frame_us=100000;writer.sequence=1
+        writer.fps=10;writer.frame_us=100000;writer.sequence=1;writer.startup_ready=True
         packet=SimpleNamespace();writer.av=SimpleNamespace(Packet=lambda payload:packet)
         writer.vo=object();writer.output=SimpleNamespace(mux=Mock());writer.emit_audio=Mock()
         self.assertEqual(writer.write_frame({'sequence':1,'pts_us':100000,'duration_us':100000,'keyframe':False},b'fixture'),7)

@@ -14,7 +14,7 @@ import {requireAuthorityWindow} from './authority-window.mjs';
 import {WORKER_SHOW_MS,WORKER_STOP_MS} from './live-shutdown-budget.mjs';
 import {verifierEnvironment} from './verifier-environment.mjs';
 import {LIVE_INTERPRETER_UNSET,requireAddressFamilies,liveCpuContract,requireCpuMax} from './live-unit-contract.mjs';
-import {qualificationLimits} from '../../scripts/browser-room-transport.mjs';
+import {qualificationLimits,NATIVE10_MODE} from '../../scripts/browser-room-transport.mjs';
 export const proposal=developmentProposal;
 export const digest=developmentDigest;
 export const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -42,11 +42,12 @@ export async function guardedUnit({out,name,tool,args,seconds=170,wholeDeadlineM
  const cancellation=new AbortController(),signal=cancellation.signal;
  const unlinkParent=onAbort(parentSignal,error=>cancellation.abort(error));signal.throwIfAborted();
  try{
- let production=null,sharedFrames=0;
+ let production=null,sharedFrames=0,livePrepareRequired=false;
  if(sharedWorker){
   assert.equal(args[2],out+'/worker-config.json');
   const config=JSON.parse(await readFile(args[2]));
   sharedFrames=sharedWorkerFrameLimit(config.mode);
+  livePrepareRequired=Boolean(config.live_production)&&config.mode===NATIVE10_MODE;
   if(config.live_production){
    production=await verifyLiveProduction(args[2],{signal});
    seconds=production.trial.unit.runtime_seconds;
@@ -67,13 +68,14 @@ export async function guardedUnit({out,name,tool,args,seconds=170,wholeDeadlineM
   assert.deepEqual(args,['--max-old-space-size=256',import.meta.dirname+'/native-scene-worker.mjs',out+'/worker-config.json']);
   const config=JSON.parse(await readFile(args[2]));assert.equal(config.output,out);assert.equal(sharedWorkerFrameLimit(config.mode),sharedFrames);
   assert.equal(Boolean(config.live_production),Boolean(production),'Exact production grant/unit required for live sender');
+  assert.equal(Boolean(config.live_production)&&config.mode===NATIVE10_MODE,livePrepareRequired);
   assert.equal(config.sources[args[1]],sha(await readFile(args[1])));assert(config.build.complete&&config.build.cleanup_accepted&&config.build.tool==='/usr/bin/c++');
   assert.equal(config.build.candidate_sha256,sha(await readFile(config.binary)));
   for(const [path,hash]of Object.entries(config.sources))assert.equal(sha(await readFile(path)),hash,path);
  }
  if(encodedVideo)assert((sharedWorker||generatedBuild&&['--scene-encode-probe','--scene-headroom','--scene-perspective-preview','--scene-state-probe','--scene-state-headroom','--scene-live-diagnostic','--scene-live-qualification','--scene-live-native10-qualification'].includes(args[0]))&&outputPath,'Only explicit owned encoded scene modes get the signed cumulative video bound');
  const rawOutputBound=encodedVideo?signedEncodedVideoLimit(grant):16777216;
- const wireBudget=sharedWorker?new WorkerWireBudget(sharedFrames,rawOutputBound):null;
+ const wireBudget=sharedWorker?new WorkerWireBudget(sharedFrames,rawOutputBound,livePrepareRequired):null;
  const outputBound=wireBudget?.maximumWireBytes??rawOutputBound;
  const unit=production?.trial.unit.name??'ambient-room-native-encode-20261218-'+name+'-'+randomBytes(5).toString('hex')+'.service';
  const families=production?'AF_UNIX AF_INET AF_INET6':'AF_UNIX';
