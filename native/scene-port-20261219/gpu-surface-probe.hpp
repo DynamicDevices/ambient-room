@@ -6,6 +6,7 @@
 #include <functional>
 #include <thread>
 #include <iomanip>
+#include <cstring>
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
@@ -18,7 +19,8 @@ struct ProbeCodec{
  AVBufferRef *device=nullptr,*frames=nullptr;AVCodecContext* codec=nullptr;AVFrame* frame=nullptr;AVPacket* packet=nullptr;
  ~ProbeCodec(){av_packet_free(&packet);av_frame_free(&frame);avcodec_free_context(&codec);av_buffer_unref(&frames);av_buffer_unref(&device);}
 };
-static void gpuSurfaceProbe(EGLDisplay display,GLuint roomTexture=0,int frameCount=8,const std::function<void()>& render={},bool dynamicState=false,bool livePackets=false,bool native10=false){
+static void gpuSurfaceProbe(EGLDisplay display,GLuint roomTexture=0,int frameCount=8,const std::function<void()>& render={},bool dynamicState=false,bool livePackets=false,bool native10=false,bool liveStartup=false){
+ require(!liveStartup||(native10&&livePackets),"Header startup is only the explicit native10 live mode");
  require(native10?(livePackets&&roomTexture&&frameCount==6000):livePackets?(frameCount==320||frameCount==12000):(frameCount==8||frameCount==1200),"Only exact finite native profiles supported");
  const int fps=native10?10:roomTexture?20:10; // Legacy profiles unchanged.
  const char* extensions=eglQueryString(display,EGL_EXTENSIONS);require(extensions&&std::string(extensions).find("EGL_EXT_image_dma_buf_import")!=std::string::npos,"EGL DMA-BUF import unavailable");
@@ -33,15 +35,22 @@ static void gpuSurfaceProbe(EGLDisplay display,GLuint roomTexture=0,int frameCou
  const AVCodec* encoder=avcodec_find_encoder_by_name("h264_vaapi");require(encoder,"Exact h264_vaapi encoder unavailable");p.codec=avcodec_alloc_context3(encoder);require(p.codec,"Codec allocation");
  p.codec->width=1920;p.codec->height=1080;p.codec->pix_fmt=AV_PIX_FMT_VAAPI;p.codec->time_base={1,fps};p.codec->framerate={fps,1};p.codec->bit_rate=6000000;p.codec->gop_size=fps*2;p.codec->max_b_frames=0;p.codec->profile=AV_PROFILE_H264_CONSTRAINED_BASELINE;p.codec->level=40;p.codec->thread_count=1;p.codec->hw_frames_ctx=av_buffer_ref(p.frames);
  p.codec->color_range=AVCOL_RANGE_MPEG;p.codec->color_primaries=AVCOL_PRI_BT709;p.codec->colorspace=AVCOL_SPC_BT709;p.codec->color_trc=AVCOL_TRC_IEC61966_2_1;
+ if(liveStartup)p.codec->flags|=AV_CODEC_FLAG_GLOBAL_HEADER;
  AVDictionary* options=nullptr;av_dict_set(&options,"async_depth","1",0);const int opened=avcodec_open2(p.codec,encoder,&options);const bool leftovers=av_dict_count(options)!=0;av_dict_free(&options);avcheck(opened,"VAAPI encoder open");require(!leftovers,"Unsupported encoder option");
  p.frame=av_frame_alloc();p.packet=av_packet_alloc();require(p.frame&&p.packet,"Frame/packet allocation");
+ if(liveStartup){
+  require(p.codec->extradata&&p.codec->extradata_size>0&&p.codec->extradata_size<=4096,"Bounded codec-only startup header required");
+  std::cerr<<"PORT_SCENE_CODEC_HEADER ";
+  for(int i=0;i<p.codec->extradata_size;i++)std::cerr<<std::hex<<std::setw(2)<<std::setfill('0')<<unsigned(p.codec->extradata[i]);
+  std::cerr<<std::dec<<std::setfill(' ')<<"\n"<<std::flush;
+ }
  GLuint fbo=0,vao=0;glGenFramebuffers(1,&fbo);glGenVertexArrays(1,&vao);glBindVertexArray(vao);glBindFramebuffer(GL_FRAMEBUFFER,fbo);glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);
  // Four coloured quadrants with frame-index luminance. Conversion uses the
  // source sRGB transfer, BT709 matrix and limited-range NV12, all on the GPU.
  const GLuint convert=program("#version 300 es\nvoid main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0.,1.);}","#version 300 es\nprecision highp float;uniform int plane,frame;uniform bool useScene;uniform sampler2D roomTexture;out vec4 color;void main(){vec2 uv=gl_FragCoord.xy/(plane==0?vec2(1920.,1080.):vec2(960.,540.));float k=.15+.05*float(frame);vec3 c=useScene?texture(roomTexture,vec2(uv.x,1.-uv.y)).rgb:(uv.x<.5?(uv.y<.5?vec3(k,0.,0.):vec3(0.,k,0.)):(uv.y<.5?vec3(0.,0.,k):vec3(k)));float y=(16.+219.*dot(c,vec3(.2126,.7152,.0722)))/255.;float u=(128.+224.*dot(c,vec3(-.114572,-.385428,.5)))/255.;float v=(128.+224.*dot(c,vec3(.5,-.454153,-.045847)))/255.;color=plane==0?vec4(y,0.,0.,1.):vec4(u,v,0.,1.);}");
  glUseProgram(convert);const GLint planeLocation=glGetUniformLocation(convert,"plane"),frameLocation=glGetUniformLocation(convert,"frame");
  int packets=0;uint64_t output=0;
- auto drain=[&](){for(;;){const int status=avcodec_receive_packet(p.codec,p.packet);if(status==AVERROR(EAGAIN)||status==AVERROR_EOF)break;avcheck(status,"VAAPI packet");require(p.packet->size>0&&p.packet->size<=16777216,"Encoded message bound");require(p.packet->pts==packets&&p.packet->dts==packets,"Encoded frame order changed");if(packets==0)require(p.packet->flags&AV_PKT_FLAG_KEY,"Initial encoded frame is not keyframe");output+=p.packet->size;require(output<=(livePackets&&frameCount==320?16777216:450000000),"Encoded cumulative bound");std::cout.write(reinterpret_cast<char*>(p.packet->data),p.packet->size);if(livePackets){std::cout.flush();std::cerr<<"0, "<<packets<<", "<<packets<<", 1, "<<p.packet->size<<", 0x"<<std::hex<<av_adler32_update(0,p.packet->data,p.packet->size)<<std::dec<<"\n"<<std::flush;}require(bool(std::cout),"Encoded output failed");packets++;av_packet_unref(p.packet);}};
+ auto drain=[&](){for(;;){const int status=avcodec_receive_packet(p.codec,p.packet);if(status==AVERROR(EAGAIN)||status==AVERROR_EOF)break;avcheck(status,"VAAPI packet");require(p.packet->size>0&&p.packet->size<=16777216,"Encoded message bound");require(p.packet->pts==packets&&p.packet->dts==packets,"Encoded frame order changed");if(packets==0)require(p.packet->flags&AV_PKT_FLAG_KEY,"Initial encoded frame is not keyframe");if(liveStartup&&packets==0){const int n=p.codec->extradata_size,old=p.packet->size;require(old<=16777216-n,"Initial header message bound");avcheck(av_grow_packet(p.packet,n),"Initial header packet");std::memmove(p.packet->data+n,p.packet->data,old);std::memcpy(p.packet->data,p.codec->extradata,n);}output+=p.packet->size;require(output<=(livePackets&&frameCount==320?16777216:450000000),"Encoded cumulative bound");std::cout.write(reinterpret_cast<char*>(p.packet->data),p.packet->size);if(livePackets){std::cout.flush();std::cerr<<"0, "<<packets<<", "<<packets<<", 1, "<<p.packet->size<<", 0x"<<std::hex<<av_adler32_update(0,p.packet->data,p.packet->size)<<std::dec<<"\n"<<std::flush;}require(bool(std::cout),"Encoded output failed");packets++;av_packet_unref(p.packet);}};
  using Clock=std::chrono::steady_clock;auto origin=Clock::now();
  if(livePackets){
   std::cerr<<"#tb 0: 1/"<<fps<<"\nPORT_SCENE_ENCODER_READY "<<std::chrono::duration_cast<std::chrono::microseconds>(origin.time_since_epoch()).count()<<"\n"<<std::flush;

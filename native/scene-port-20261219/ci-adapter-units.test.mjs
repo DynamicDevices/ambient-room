@@ -6,6 +6,7 @@ await configurePythonCiEnvironment();
 import './aac-copy-timeline.test.mjs';
 import './clean-rug.test.mjs';
 import './local-frame-window.test.mjs';
+import './live-startup-header.test.mjs';
 import './native-clock-sample.test.mjs';
 import './native-live-admission.test.mjs';
 import './native10-live-profile.test.mjs';

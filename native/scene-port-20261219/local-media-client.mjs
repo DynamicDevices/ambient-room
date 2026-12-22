@@ -37,6 +37,12 @@ export async function localMediaClient(config,grant,{signal}={}){
  await writeFile(config.output+'/local-admission-process.json',JSON.stringify(identity,null,2)+'\n',{flag:'wx',mode:0o600});
  return {
   identity,
+  async prepareLive(header){
+   assert(live&&Buffer.isBuffer(header)&&header.length>0&&header.length<=4096);
+   const reply=next();await write({schema:1,kind:'prepare_live'},header);
+   const r=await reply;assert.equal(r.header.kind,'local_live_prepared');
+   assert.equal(r.header.header_sha256,sha(header));assert.equal(r.header.frames,0);
+  },
   async begin(origin){const reply=next();await write({schema:1,kind:'begin',origin_us:String(origin)});const r=await reply;assert.equal(r.header.kind,'local_begun');assert.equal(r.header.origin_us,String(origin));},
   async admit(frame){
    const reply=next();

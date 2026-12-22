@@ -17,6 +17,7 @@ import {NativeLiveAdmission} from './native-live-admission.mjs';
 import {Native20PacketInbox,Native10PacketInbox} from './native-20fps-packets.mjs';
 import {sampleNativeClock} from './native-clock-sample.mjs';
 import {localMediaClient} from './local-media-client.mjs';
+import {startupHeader} from './live-startup-header.mjs';
 import {PacketDecoder,encodePacket,remoteNowBounds,qualificationLimits,frameDurationUs,NATIVE10_MODE} from '../../scripts/browser-room-transport.mjs';
 import {FourReplyInbox} from './four-reply-inbox-20261218.mjs';
 import {abortable,writeBytes,terminateChild} from './finite-io.mjs';
@@ -32,7 +33,7 @@ const frameUs=frameDurationUs(config.mode),fps=1000000/frameUs;
 let native,engine,localMedia=null,failure=null,origin=null,admission=null,ready=false,drained=false,finishSent=false,submitted=0,encoded=0,acked=0;
 const rows=new Map(),commands=new FourReplyInbox(new PacketDecoder());
 const timing={frames:0,translation_total_ms:0,translation_max_ms:0,encoded_wait_max_ms:0,last:[]};
-let lines='',nativeStderr='',nativeDone,setupTimer,activeTimer,wholeTimer,grant;
+let lines='',nativeStderr='',nativeDone,setupTimer,activeTimer,wholeTimer,grant,codecHeader=null;
 let drainResolve,drainReject;
 const drainReady=new Promise((a,b)=>{drainResolve=a;drainReject=b;});drainReady.catch(()=>{});
 const save=(name,value)=>writeFile(config.output+'/'+name,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
@@ -112,7 +113,8 @@ try{
  if(config.local_admission)localMedia=await localMediaClient(config,grant,{signal});
  engine=await sceneState(config.sources,{productionConfigPath:config.live_production?process.argv[2]:null,signal});const fonts=await loadTextureFonts(config.sources),scene=dynamicScene(engine,fonts,{fps});signal.throwIfAborted();
  const assetPath=config.output+'/worker-scene.bin';await writeFile(assetPath,scene.asset,{flag:'wx',mode:0o600});
- const mode=config.mode===NATIVE10_MODE?'--scene-live-native10-qualification':config.mode==='diagnostic'?'--scene-live-diagnostic':'--scene-live-qualification';
+ const liveStartup=Boolean(config.live_production)&&config.mode===NATIVE10_MODE;
+ const mode=liveStartup?'--scene-live-native10-startup':config.mode===NATIVE10_MODE?'--scene-live-native10-qualification':config.mode==='diagnostic'?'--scene-live-diagnostic':'--scene-live-qualification';
  signal.throwIfAborted();native=spawn(config.binary,[mode,assetPath],{stdio:['pipe','pipe','pipe']});nativeDone=once(native,'close');nativeDone.catch(fatal);
  native.once('error',fatal);native.stdin.on('error',fatal);
  native.stdout.on('data',bytes=>{try{inbox.video(bytes);}catch(e){fatal(e);}});
@@ -125,6 +127,8 @@ try{
    while((at=lines.indexOf('\n'))!==-1){const line=lines.slice(0,at);lines=lines.slice(at+1);
     if(line==='PORT_SCENE_GATE_READY'){
      nativeProof().then(async proof=>{await save('worker-native-admission.json',proof);gateSent=monoUs();await write(native.stdin,Buffer.from('GONATIVE\n'));},fatal);
+    }else if(line.startsWith('PORT_SCENE_CODEC_HEADER ')){
+     assert(liveStartup&&codecHeader===null&&origin===null,'Once-only production codec header');codecHeader=startupHeader(line);
     }else if(line.startsWith('PORT_SCENE_ENCODER_READY ')){
      const tick=BigInt(line.slice('PORT_SCENE_ENCODER_READY '.length));assert(gateSent!==undefined&&tick>=gateSent&&tick<=monoUs(),'Shared monotonic axis required');nativeReadyResolve(tick);
     }else if(line.startsWith('PORT_STATE_DRAWN ')){
@@ -134,7 +138,11 @@ try{
   }catch(e){nativeReadyReject(e);fatal(e);}
  });
  nativeDone.then(()=>{if(!finishSent){const e=Error('Native child exited before complete admission');nativeReadyReject(e);fatal(e);}});
- const nativeTick=await abortable(nativeReady,signal);ready=true;
+ const nativeTick=await abortable(nativeReady,signal);
+ // Establish RTMPS and write only codec/container headers under the original
+ // startup deadline. No scene frame or once-only media origin exists yet.
+ if(liveStartup){assert(localMedia&&codecHeader);await localMedia.prepareLive(codecHeader);}
+ ready=true;
  await save('worker-translation.json',{sources:{...engine.sources,...fonts.sources},translation_sha256:engine.translation_sha256,asset_sha256:sha(scene.asset),counts:scene.counts});
  await send({schema:1,kind:'worker_ready',native_ready_us:String(nativeTick),worker_ready_us:String(monoUs()),asset_sha256:sha(scene.asset),counts:scene.counts,synthetic:config.synthetic===true});
  while(!failure){

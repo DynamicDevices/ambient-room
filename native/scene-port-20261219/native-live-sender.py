@@ -297,6 +297,19 @@ def quiet_native_stderr():
     return failure_fd
 
 
+def require_startup_header(data):
+    assert isinstance(data,bytes) and 0<len(data)<=4096
+    types=[];offset=0
+    while offset<len(data):
+        n=4 if data[offset:offset+4]==b'\x00\x00\x00\x01' else 3 if data[offset:offset+3]==b'\x00\x00\x01' else 0
+        assert n and offset+n<len(data)
+        kind=data[offset+n]&31
+        assert kind in (7,8), 'codec startup must contain no media frames'
+        types.append(kind);offset+=n+1
+        while offset<len(data) and data[offset:offset+3]!=b'\x00\x00\x01' and data[offset:offset+4]!=b'\x00\x00\x00\x01':offset+=1
+    assert 7 in types and 8 in types
+
+
 class LiveWriter:
     """One video access unit and one AAC lookahead; synchronous real mux ACK."""
     def __init__(self,config,trial,original):
@@ -308,6 +321,7 @@ class LiveWriter:
         self.frame_us=frame_duration_us(config['mode']);self.fps=1000000//self.frame_us
         self.output=None;self.audio=None;self.sequence=0;self.audio_count=0
         self.audio_digest=hashlib.sha256();self.pending=None
+        self.startup_ready=False;self.startup_header=None
 
     def __enter__(self):
         try:
@@ -346,9 +360,21 @@ class LiveWriter:
                 raise error from cleanup_error
             raise
 
+    def prepare(self,header):
+        assert self.config['mode']=='native-ten-minute-10fps'
+        require_startup_header(header)
+        self._open(header,startup=True)
+
     def begin(self,first):
+        # Preserve the separately defined legacy20fps path. Only the new
+        # native10 production path can request header-only pre-origin setup.
+        assert self.config['mode']!='native-ten-minute-10fps'
+        self._open(first,startup=False)
+
+    def _open(self,header,*,startup):
+        assert self.output is None and not self.startup_ready and self.sequence==0 and self.audio_count==0
         ai=self.audio.streams.audio[0]
-        with self.av.open(io.BytesIO(first),format='h264',options={'framerate':str(self.fps)}) as video:
+        with self.av.open(io.BytesIO(header),format='h264',options={'framerate':str(self.fps)}) as video:
             assert len(video.streams.video)==1
             vi=video.streams.video[0]
             assert vi.codec_context.name=='h264' and vi.codec_context.width==1920 and vi.codec_context.height==1080
@@ -371,6 +397,12 @@ class LiveWriter:
             self.vo=self.original.copy_stream(self.output,vi)
             self.ao=self.original.copy_stream(self.output,ai)
         self.vo.time_base=Fraction(1,1000000)
+        # av.open(write) can defer its network/header operation until mux.
+        # Force that operation now, before local_begun/the live origin, without
+        # sending any packet or claiming a frame acknowledgement.
+        if startup:self.output.start_encoding()
+        self.startup_header=header if startup else None
+        self.startup_ready=True
         self.pending=next(self.audio_packets,None)
 
     def emit_audio(self,before):
@@ -390,6 +422,10 @@ class LiveWriter:
         if self.output is None:
             assert self.sequence==0 and header['keyframe']
             self.begin(payload)
+        assert self.startup_ready
+        if self.sequence==0:
+            assert header['keyframe']
+            if self.startup_header is not None:assert payload.startswith(self.startup_header)
         self.emit_audio(Fraction(self.sequence,self.fps))
         packet=self.av.Packet(payload)
         packet.pts=packet.dts=header['pts_us'];packet.duration=self.frame_us
