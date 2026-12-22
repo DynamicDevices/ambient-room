@@ -58,6 +58,46 @@ def require_unit_properties(actual,expected):
             assert actual[key]==value,key
 
 
+def fixed_libav_reason(error):
+    # PyAV can retain the final libav error even with AV_LOG_QUIET. Consume
+    # only that existing record in memory: never enable logging/capture, keep
+    # raw text, stringify the exception, or publish a URL/component supplied
+    # by libav. Missing/unrecognised evidence remains explicitly unknown.
+    try:
+        log=getattr(error,'log',None)
+    except Exception:
+        return 'unavailable'
+    if not isinstance(log,tuple) or len(log)!=3:return 'unavailable'
+    level,component,message=log
+    if type(level) is not int or type(component) is not str or type(message) is not str:return 'unavailable'
+    # Non-blocking output reduction only, not a new execution/acceptance cap.
+    if len(component)>128 or len(message)>4096:return 'unclassified'
+    component=component.lower().strip();message=message.lower().strip()
+    if component in ('rtmp','rtmps'):
+        if message.startswith('server error:'):return 'rtmp-server-error'
+        if message.startswith('handshake failed'):return 'rtmp-handshake-error'
+    if component=='tls':
+        if message.startswith(('peer certificate cannot be authenticated','certificate verification failed')):return 'tls-certificate-error'
+        if message.startswith(('tls handshake failed','error in the pull function','error in the push function')):return 'tls-transport-error'
+    if component=='tcp':
+        if message.startswith('failed to resolve hostname'):return 'dns-resolution-error'
+        if message.startswith('connection timed out'):return 'connection-timeout'
+        if message.startswith('connection refused'):return 'connection-refused'
+    if component=='flv':
+        if message.startswith('dimensions not set'):return 'flv-dimensions-missing'
+        if message.startswith('invalid extradata'):return 'flv-extradata-invalid'
+    return 'unclassified'
+
+
+class HeaderPreparationFailure(OSError):
+    def __init__(self,error,elapsed_ms):
+        number=error.errno
+        if type(number) is not int or not -(2**31)<=number<2**31:number=None
+        super().__init__(number,'redacted live header refusal')
+        self.elapsed_ms=elapsed_ms
+        self.libav_reason=fixed_libav_reason(error)
+
+
 def safe_failure_record(error):
     # Fixed categories, numeric errno and lines from THIS bound source only.
     # Never serialize exception text/class names, traceback frames, locals,
@@ -88,6 +128,10 @@ def safe_failure_record(error):
         if type(number) is not int or not -(2**31)<=number<2**31:number=None
         fields={'source_line':line,'error_kind':kind,'errno':number}
         if site is not None:fields['failure_site']=site
+        if isinstance(value,HeaderPreparationFailure):
+            fields['operation']='rtmps-flv-header-preparation'
+            fields['operation_elapsed_ms']=value.elapsed_ms
+            fields['libav_reason']=value.libav_reason
         return fields
     record={'complete':False,'phase':'native-live-sender',
             'error':'refused-or-stopped',**safe_fields(error)}
@@ -98,7 +142,7 @@ def safe_failure_record(error):
 
 def emit_failure_record(failure_fd,error):
     record=safe_failure_record(error)
-    details={key:record[key] for key in ('source_line','error_kind','errno','failure_site','cause') if key in record}
+    details={key:record[key] for key in ('source_line','error_kind','errno','failure_site','cause','operation','operation_elapsed_ms','libav_reason') if key in record}
     # Keep the fixed wire prefix covered by the mandatory logging safety gate.
     os.write(failure_fd,b'{"complete":false,"phase":"native-live-sender","error":"refused-or-stopped",'+
              json.dumps(details,separators=(',',':')).encode('ascii')[1:]+b'\n')
@@ -476,7 +520,14 @@ class LiveWriter:
         # av.open(write) can defer its network/header operation until mux.
         # Force that operation now, before local_begun/the live origin, without
         # sending any packet or claiming a frame acknowledgement.
-        if startup:self.output.start_encoding()
+        if startup:
+            started=time.monotonic_ns()
+            try:self.output.start_encoding()
+            except OSError as error:
+                # Preserve actual errno and a fixed reason, not the credential
+                # URL or library text. No retry, new timeout or media origin.
+                elapsed_ms=(time.monotonic_ns()-started)//1000000
+                raise HeaderPreparationFailure(error,elapsed_ms) from error
         self.startup_header=header if startup else None
         self.startup_ready=True
         self.pending=next(self.audio_packets,None)

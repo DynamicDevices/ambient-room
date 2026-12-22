@@ -24,6 +24,52 @@ sender=importlib.util.module_from_spec(spec);spec.loader.exec_module(sender)
 
 
 class ContractTests(unittest.TestCase):
+    def test_header_reason_is_fixed_and_never_exposes_libav_text(self):
+        marker='rtmps://invalid/PRIVATE-KEY'
+        cases=[(('rtmp','Server error: '+marker),'rtmp-server-error'),
+               (('rtmps','Handshake failed: '+marker),'rtmp-handshake-error'),
+               (('tls','Certificate verification failed: '+marker),'tls-certificate-error'),
+               (('tls','Error in the pull function: '+marker),'tls-transport-error'),
+               (('tcp','Failed to resolve hostname '+marker),'dns-resolution-error'),
+               (('tcp','Connection timed out '+marker),'connection-timeout'),
+               (('tcp','Connection refused '+marker),'connection-refused'),
+               (('flv','dimensions not set '+marker),'flv-dimensions-missing'),
+               (('flv','Invalid extradata '+marker),'flv-extradata-invalid'),
+               ((marker,'Server error: '+marker),'unclassified'),
+               (('rtmp',marker),'unclassified')]
+        for (component,message),reason in cases:
+            original=OSError(5,marker,marker);original.log=(16,component,message)
+            wrapped=sender.HeaderPreparationFailure(original,2031)
+            wrapped.__cause__=original
+            record=sender.safe_failure_record(wrapped)
+            self.assertEqual(record['errno'],5)
+            self.assertEqual(record['operation'],'rtmps-flv-header-preparation')
+            self.assertEqual(record['operation_elapsed_ms'],2031)
+            self.assertEqual(record['libav_reason'],reason)
+            self.assertEqual(record['cause']['errno'],5)
+            self.assertNotIn(marker,json.dumps(record))
+            read_fd,write_fd=os.pipe()
+            try:
+                sender.emit_failure_record(write_fd,wrapped)
+                wire=os.read(read_fd,4096)
+            finally:os.close(read_fd);os.close(write_fd)
+            self.assertEqual(json.loads(wire),record)
+            self.assertNotIn(marker.encode(),wire)
+
+    def test_missing_or_malformed_libav_evidence_stays_unknown(self):
+        marker='PRIVATE-KEY'
+        for log in (None,(),(16,'tcp'),(16,'tcp',object()),(True,'tcp','Connection refused'),
+                    [16,'rtmp','Server error: '+marker]):
+            error=OSError(5,marker);error.log=log
+            self.assertEqual(sender.fixed_libav_reason(error),'unavailable')
+        for log in ((16,'x'*129,'Server error: '+marker),(16,'tcp','Connection refused'+'x'*4097)):
+            error=OSError(5,marker);error.log=log
+            self.assertEqual(sender.fixed_libav_reason(error),'unclassified')
+        class BadLog(OSError):
+            @property
+            def log(self):raise ValueError(marker)
+        self.assertEqual(sender.fixed_libav_reason(BadLog(5,marker)),'unavailable')
+
     def test_systemd_query_requests_every_property_used_by_authorisation(self):
         tree=ast.parse(SOURCE.read_text())
         authorise=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='authorise')
